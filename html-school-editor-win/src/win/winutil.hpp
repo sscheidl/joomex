@@ -101,7 +101,7 @@ struct FileState {
 
 // The size of the Recycle Bin of the drive that holds `path`, in bytes: the size set in its properties (or the
 // policy "maximum Recycle Bin size", whichever is smaller), else Windows' default of 5 % of the drive. Nothing if
-// the drive cannot be told (a network path), then only the shell's own answer counts.
+// the drive cannot be told (a network path); recycleFile then refuses the file (fail closed).
 std::optional<ULONGLONG> recycleBinCapacity(const std::wstring& path);
 
 // Moves the file `path` (a resolved path, also "\?\…") into the Windows Recycle Bin with the shell's
