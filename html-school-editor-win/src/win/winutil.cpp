@@ -63,8 +63,9 @@ namespace {
 
 // The resolved path of an open handle: normalized long names, as a DOS path ("\\?\D:\…" or
 // "\\?\UNC\server\share\…"). Some network redirectors cannot normalize; then the path as opened.
-std::optional<std::wstring> finalPathOf(HANDLE h) {
+std::optional<std::wstring> finalPathOf(HANDLE h, bool allowOpenedName = true) {
     for (const DWORD flags : {FILE_NAME_NORMALIZED | VOLUME_NAME_DOS, FILE_NAME_OPENED | VOLUME_NAME_DOS}) {
+        if (!allowOpenedName && (flags & FILE_NAME_OPENED)) break;
         std::wstring buf(512, L'\0');
         for (int attempt = 0; attempt < 2; ++attempt) {
             const DWORD n = GetFinalPathNameByHandleW(h, buf.data(), static_cast<DWORD>(buf.size()), flags);
@@ -108,14 +109,20 @@ DWORD checkParentWithin(const std::wstring& path, const std::wstring& rootFinal)
     return within(rootFinal, *final) ? ERROR_SUCCESS : ERROR_OUTSIDE_PROJECT;
 }
 
-DWORD CheckedFile::open(const std::wstring& path, const std::wstring& rootFinal) {
-    h_ = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING, FILE_FLAG_SEQUENTIAL_SCAN, nullptr);
+DWORD CheckedFile::open(const std::wstring& path, const std::wstring& rootFinal, bool forDeletion) {
+    if (forDeletion && rootFinal.empty()) return ERROR_PATH_NOT_FOUND;
+    // Deletion checks the actual directory entry and holds it against writes and renames until the call returns.
+    const DWORD access = GENERIC_READ | (forDeletion ? DELETE : 0);
+    const DWORD share = forDeletion ? FILE_SHARE_READ : FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE;
+    const DWORD flags = forDeletion ? FILE_FLAG_OPEN_REPARSE_POINT : FILE_FLAG_SEQUENTIAL_SCAN;
+    h_ = CreateFileW(path.c_str(), access, share, nullptr, OPEN_EXISTING, flags, nullptr);
     if (h_ == INVALID_HANDLE_VALUE) return GetLastError();
     BY_HANDLE_FILE_INFORMATION info{};
     if (!GetFileInformationByHandle(h_, &info)) return GetLastError();
     if (info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) return ERROR_FILE_NOT_FOUND;
+    if (forDeletion && (info.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT)) return ERROR_OUTSIDE_PROJECT;
     if (!rootFinal.empty()) {
-        const auto final = finalPathOf(h_);
+        const auto final = finalPathOf(h_, !forDeletion);
         if (!final || !within(rootFinal, *final)) return ERROR_OUTSIDE_PROJECT;
     }
     size_ = (static_cast<ULONGLONG>(info.nFileSizeHigh) << 32) | info.nFileSizeLow;
@@ -126,6 +133,12 @@ DWORD CheckedFile::open(const std::wstring& path, const std::wstring& rootFinal)
 
 CheckedFile::~CheckedFile() {
     if (h_ != INVALID_HANDLE_VALUE) CloseHandle(h_);
+}
+
+DWORD CheckedFile::remove() {
+    FILE_DISPOSITION_INFO disposition{TRUE};
+    if (!SetFileInformationByHandle(h_, FileDispositionInfo, &disposition, sizeof(disposition))) return GetLastError();
+    return ERROR_SUCCESS;
 }
 
 ReadResult CheckedFile::readAll(std::size_t maxBytes) {

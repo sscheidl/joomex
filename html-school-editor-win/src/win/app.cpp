@@ -707,7 +707,7 @@ void App::createPreview() {
                         previewZoomKey(zoomDir);
                         return S_OK;
                     }
-                    const char* name = (ctrl && key == 'S') ? "save" : (ctrl && key == 'F') ? "find" : key == VK_F3 ? "findNext" : nullptr;
+                    const char* name = (ctrl && key == 'S') ? "save" : (ctrl && key == 'F') ? "find" : (ctrl && key == 'P') ? "print" : key == VK_F3 ? "findNext" : nullptr;
                     if (!name || !uiController_) return S_OK;
                     a->put_Handled(TRUE);
                     uiController_->MoveFocus(COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC);
@@ -913,6 +913,20 @@ void App::onUiMessage(const Json& m) {
         if (const auto segs = pathSegments(m.at("page").str())) copyPicture(m.at("token").str(), *segs, m.at("op").num());
     } else if (type == "viewInBrowser") {
         if (const auto segs = pathSegments(m.at("path").str())) viewInBrowser(*segs);
+    } else if (type == "revealPage") {
+        if (const auto segs = pathSegments(m.at("path").str()); segs && kindOf(segs->back()) == FileKind::Page) revealPage(*segs);
+    } else if (type == "deletePage") {
+        const auto segs = pathSegments(m.at("path").str());
+        const auto& text = m.at("base").str();
+        const auto base = parseFingerprint(text);
+        const double id = m.at("id").num();
+        if (segs && kindOf(segs->back()) == FileKind::Page && (text.empty() || base)) deletePage(*segs, base, id);
+        else post(Json::object().set("type", "deletedPage").set("id", id).set("message", "Der Dateiname oder der Stand der Datei ist ungültig."));
+    } else if (type == "printCode") {
+        ComPtr<ICoreWebView2_16> printable;
+        if (!ui_ || FAILED(ui_.As(&printable)) || FAILED(printable->ShowPrintUI(COREWEBVIEW2_PRINT_DIALOG_KIND_BROWSER))) {
+            postError("Drucken hat nicht geklappt", "Die Druckvorschau konnte nicht geöffnet werden.");
+        }
     } else if (type == "rescue") {
         const double id = m.at("id").num();
         if (const auto segs = pathSegments(m.at("path").str())) rescue(*segs, m.at("text").str(), id);
@@ -1261,6 +1275,58 @@ void App::viewInBrowser(const Segments& segs) {
             if (r <= 32) postError("Der Browser konnte nicht geöffnet werden", "Öffne die Datei im Explorer mit einem Doppelklick.");
         });
     })) postError("Der Browser wurde nicht geöffnet", kWorkersBusy);
+}
+
+void App::revealPage(const Segments& segs) {
+    const auto bound = boundary_;
+    const UINT64 gen = projectGen_;
+    const std::wstring path = joinPath(root_, segs);
+    if (!fileWorkers_.submit([this, path, bound, gen]() {
+        const auto rootFinal = rootOf(bound);
+        CheckedFile file;
+        const DWORD e = rootFinal.empty() ? ERROR_PATH_NOT_FOUND : file.open(path, rootFinal);
+        const auto folder = e == ERROR_SUCCESS ? resolvedPath(parentOf(path)) : std::nullopt;
+        const bool inside = folder && (CompareStringOrdinal(folder->c_str(), -1, rootFinal.c_str(), -1, TRUE) == CSTR_EQUAL
+                                       || within(rootFinal, *folder));
+        runLater([this, gen, e, folder, inside]() {
+            if (gen != projectGen_) return;
+            if (!inside) {
+                postError("Der Ordner wurde nicht geöffnet", errorText(e != ERROR_SUCCESS ? e : ERROR_OUTSIDE_PROJECT));
+                return;
+            }
+            // The shell expects a regular DOS or UNC folder name.
+            const std::wstring shellPath = folder->starts_with(L"\\\\?\\UNC\\") ? L"\\\\" + folder->substr(8)
+                                         : folder->starts_with(L"\\\\?\\") ? folder->substr(4) : *folder;
+            if (reinterpret_cast<INT_PTR>(ShellExecuteW(window_, L"explore", shellPath.c_str(), nullptr, nullptr, SW_SHOWNORMAL)) <= 32) {
+                postError("Der Ordner konnte nicht geöffnet werden", "Versuche es direkt im Explorer.");
+            }
+        });
+    })) postError("Der Ordner wurde nicht geöffnet", kWorkersBusy);
+}
+
+void App::deletePage(const Segments& segs, std::optional<Fingerprint> base, double id) {
+    const auto bound = boundary_;
+    const UINT64 gen = projectGen_;
+    const std::wstring path = joinPath(root_, segs);
+    if (!fileWorkers_.submit([this, path, bound, gen, base, id]() {
+        std::string message;
+        {
+            CheckedFile file;
+            DWORD e = file.open(path, rootOf(bound), true);
+            if (e == ERROR_SUCCESS && base) {
+                const auto contents = file.readAll(kMaxPageBytes);
+                e = contents.error;
+                if (e == ERROR_SUCCESS && fingerprintOf(contents.bytes) != *base) message = "Die Datei wurde inzwischen geändert. Öffne sie neu und prüfe sie vor dem Löschen.";
+            }
+            if (e == ERROR_SUCCESS && message.empty()) e = file.remove();
+            if (e != ERROR_SUCCESS) message = errorText(e);
+        }  // release the handle before scanning the folder again
+        runLater([this, gen, id, message = std::move(message)]() {
+            if (gen != projectGen_) return;
+            post(Json::object().set("type", "deletedPage").set("id", id).set("message", message));
+            if (message.empty()) rescan();
+        });
+    }, true)) post(Json::object().set("type", "deletedPage").set("id", id).set("message", kWorkersBusy));
 }
 
 // ================================================================ page view

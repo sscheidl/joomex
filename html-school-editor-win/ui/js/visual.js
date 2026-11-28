@@ -14,6 +14,7 @@ const TYPING = /^insert(?:Text|CompositionText|Paragraph|LineBreak|ReplacementTe
 const ALIGN = ['left', 'center', 'right', 'justify'];
 const SEEN = 'img, svg, video, audio, iframe, object, embed, input, select, textarea, button, hr, [data-se-box]';
 const LINK = new Set(['a']);
+const INLINE_FORMAT = new Set(['b', 'strong', 'i', 'em', 'u', 's', 'strike', 'sup', 'sub', 'mark', 'span', 'font']);
 // A colour of the palette's grid or of the colour dialog, as the editor writes it (see keepHexColors).
 const HEX_COLOR = /^color: #[0-9a-f]{6}$/;
 // The size of a new picture in percent of the width, as the size step writes it (see insertPicture).
@@ -41,6 +42,8 @@ export function createVisualEditor(els, editor, actions) {
   let picked = null;  // a picture or a table chosen as a whole (wishes W9, W12), or null
   let zoom = 100;     // display zoom of the page in percent (wish W2); never part of the code
   let keptTitle = null;  // a typed title that could not be applied; it stays until applied or reset with Esc
+  let caretPad = null;   // a line for the edit caret only, never part of the saved page
+  let tableTail = null;  // a place to type after a table, written only when the pupil adds content
 
   function projectUrl(address) {
     if (!base || !address || /[\\\u0000-\u001f]/.test(address)) return '';
@@ -91,6 +94,9 @@ export function createVisualEditor(els, editor, actions) {
 
   function render(offsets) {
     clearTimeout(timer);
+    removeCaretPad();
+    tableTail?.remove();
+    tableTail = null;
     const next = actions.document();
     if (next !== owner) {
       owner = next;
@@ -114,7 +120,10 @@ export function createVisualEditor(els, editor, actions) {
           if (picked) { if (picked.isConnected) picked.setAttribute(PICKED, ''); else picked = null; }
           if (offsets && offsets.length === 2) {
             const a = previewPosOf(view, offsets[0]), b = previewPosOf(view, offsets[1]);
-            if (a && b) doc.getSelection().setBaseAndExtent(a.node, a.offset, b.node, b.offset);
+            if (a && b) {
+              doc.getSelection().setBaseAndExtent(a.node, a.offset, b.node, b.offset);
+              if (offsets[0] === offsets[1]) showCaretLine(a, offsets[0]);
+            }
           }
         }
       } catch { view = undefined; editing = false; }
@@ -134,6 +143,9 @@ export function createVisualEditor(els, editor, actions) {
   function commit(kind, onlyInserts = false) {
     if (!current()) { render(); return; }
     try {
+      removeCaretPad();
+      if (tableTail && !tableTail.hasChildNodes()) tableTail.remove();
+      tableTail = null;
       const sel = doc.getSelection();
       const points = sel && sel.rangeCount && doc.body.contains(sel.anchorNode) && doc.body.contains(sel.focusNode)
         ? [{ node: sel.anchorNode, offset: sel.anchorOffset }, { node: sel.focusNode, offset: sel.focusOffset }] : [];
@@ -148,6 +160,41 @@ export function createVisualEditor(els, editor, actions) {
       render();
       actions.message('Diese Änderung lässt sich hier nicht sicher übernehmen. Versuche es links im HTML-Code.', true);
       return false;
+    }
+  }
+
+  function removeCaretPad() {
+    caretPad?.remove();
+    caretPad = null;
+  }
+
+  function showCaretLine({ node, offset }, sourceOffset) {
+    if (node.nodeType !== 1 || offset !== node.childNodes.length || node === doc.body) return;
+    if (node.lastChild?.localName !== 'br' && (node.hasChildNodes() || blockOf(node, doc.body) !== node)) return;
+    caretPad = node.appendChild(doc.createElement('br'));
+    info.set(caretPad, { t: { lead: sourceOffset } });
+    doc.getSelection().collapse(node, offset);
+  }
+
+  function dropBrowserBreakPad(type) {
+    const range = getRange(doc);
+    if (!range?.collapsed || range.startContainer.nodeType !== 1) return;
+    const node = range.startContainer;
+    // An empty wrapper may be removed after Enter, which moves the caret behind its sole <br>.
+    const pad = type === 'insertParagraph' ? node.firstChild : node.childNodes[range.startOffset];
+    if (pad?.localName !== 'br' || pad.nextSibling || info.has(pad)) return;
+    // Chromium puts its own <br> after the caret of an empty block or after an inserted terminal <br>.
+    if (type === 'insertLineBreak') {
+      if (pad.previousSibling?.localName === 'br') pad.remove();
+      return;
+    }
+    pad.remove();
+    // Enter at the end of formatted text can leave an empty clone around the caret in the new paragraph.
+    for (let empty = node; INLINE_FORMAT.has(empty.localName) && !info.has(empty) && !empty.hasChildNodes();) {
+      const parent = empty.parentNode;
+      doc.getSelection().collapse(parent, Array.prototype.indexOf.call(parent.childNodes, empty));
+      empty.remove();
+      empty = parent;
     }
   }
 
@@ -264,7 +311,6 @@ export function createVisualEditor(els, editor, actions) {
     if (part.length !== count || /[^ \u00a0]/.test(part)) return;
     node.data = end ? d.slice(0, d.length - count) : d.slice(count);
   }
-  const keepVisible = (block) => { if (!block.textContent && !block.querySelector(SEEN + ', br')) block.append(doc.createElement('br')); };
 
   // After the input: only if the split happened where it was planned (the block of the caret was split into it
   // and the block behind it, or a line break stands at the caret in that block).
@@ -279,8 +325,6 @@ export function createVisualEditor(els, editor, actions) {
       if (block === doc.body || block === plan.block || block.previousElementSibling !== plan.block || !isEditableAt(block)) return;
       cut(textAtEdge(plan.block, true), plan.tail, true);
       cut(textAtEdge(block, false), plan.head, false);
-      keepVisible(plan.block);
-      keepVisible(block);
     } else {
       const { startContainer: c, startOffset: o } = range;
       const br = c.nodeType === 3 ? (o === 0 ? c.previousSibling : null) : c.childNodes[o - 1];
@@ -385,11 +429,13 @@ export function createVisualEditor(els, editor, actions) {
       if (href) run((range) => linkProblem(doc, range) || insertLink(env, range, href, '', newTab), saved);
       else actions.message(mail ? 'Die E-Mail-Adresse ist ungültig. Sie sieht so aus: name@example.de' : 'Die Link-Adresse ist ungültig.', true);
     } else if (command === 'table') {
-      const value = await actions.fields('Tabelle einfügen', [{ label: 'Zeilen', value: '3' }, { label: 'Spalten', value: '2' }]);
+      const value = await actions.fields('Tabelle einfügen', [
+        { label: 'Zeilen', value: '3' }, { label: 'Spalten', value: '2' }, { label: 'Erste Zeile als Kopfzeile', check: true },
+      ]);
       if (!value) return;
       const [rows, cols] = value.map(Number);
       if (Number.isInteger(rows) && Number.isInteger(cols) && rows > 0 && rows <= 25 && cols > 0 && cols <= 12) {
-        run((range) => insertTable(env, range, { rows, cols, head: true, border: true }), saved);
+        run((range) => insertTable(env, range, { rows, cols, head: value[2], border: true }), saved);
       } else actions.message('Wähle 1 bis 25 Zeilen und 1 bis 12 Spalten.', true);
     }
   }
@@ -554,7 +600,20 @@ export function createVisualEditor(els, editor, actions) {
     // A click below the page's content (the body is only as tall as its content, as in the browser) puts the
     // caret at the end of the page's text.
     doc.addEventListener('pointerdown', (e) => {
-      if (e.target !== doc.documentElement || !current()) return;
+      if ((e.target !== doc.documentElement && e.target !== doc.body) || !current()) return;
+      const lastBlock = tableTail?.previousElementSibling || doc.body.lastElementChild;
+      if (lastBlock?.localName === 'table' && e.clientY >= lastBlock.getBoundingClientRect().bottom) {
+        e.preventDefault();
+        removeCaretPad();
+        if (!tableTail) {
+          tableTail = doc.createElement('p');
+          lastBlock.after(tableTail);
+        }
+        doc.body.focus({ preventScroll: true });
+        showCaretLine({ node: tableTail, offset: 0 }, info.get(lastBlock)?.t?.end ?? view.body.closeStart);
+        return;
+      }
+      if (e.target !== doc.documentElement) return;
       e.preventDefault();
       // the end of the last text that is shown and can be edited (not a hidden paragraph, not a locked box)
       const walker = doc.createTreeWalker(doc.body, 4 /* NodeFilter.SHOW_TEXT */);
@@ -592,7 +651,10 @@ export function createVisualEditor(els, editor, actions) {
     doc.addEventListener('input', (e) => {
       if (composing) return;
       if (e.inputType === 'insertParagraph') { dropEmptyLists(env); dropEmptyLinks(); }
-      if (e.inputType === 'insertParagraph' || e.inputType === 'insertLineBreak') tidySplit(e.inputType);
+      if (e.inputType === 'insertParagraph' || e.inputType === 'insertLineBreak') {
+        tidySplit(e.inputType);
+        dropBrowserBreakPad(e.inputType);
+      }
       commit(inputKind || 'vis-type', TYPING.test(e.inputType));
       // a space typed in the page: Enter right after it may take it away (see planSplit)
       typedSpace = e.inputType === 'insertText' && (e.data === ' ' || e.data === NBSP) && current() ? { text: editor.text, at: srcCaret() } : null;

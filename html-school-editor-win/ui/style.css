@@ -104,6 +104,7 @@ section, aside { display: flex; flex-direction: column; min-width: 0; min-height
 aside { border-right: 1px solid var(--line); background: #f5f8fa; }
 .paneHead { display: flex; align-items: center; gap: 10px; padding: 6px 12px; border-bottom: 1px solid var(--line); background: var(--panel); min-height: 36px; }
 .paneHead button.small { margin-left: auto; display: inline-flex; align-items: center; gap: 5px; }
+#bPrint { margin-left: 0; }
 .paneHead button.small .ic { width: 15px; height: 15px; }
 .paneHead h2 { margin: 0; font-size: 15px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #projectPane .paneHead { padding: 6px 6px 6px 12px; }
@@ -122,6 +123,8 @@ aside { border-right: 1px solid var(--line); background: #f5f8fa; }
 #files li.page:hover { background: var(--hover-bg); }
 #files li.current { background: var(--selected-bg); color: var(--accent-hover); font-weight: 600; }
 #files li .kind { display: inline-block; width: 1.3em; color: var(--soft); }
+#fileMenu { position: fixed; z-index: 21; padding: 4px; background: #fff; border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 6px 24px rgba(0, 0, 0, .2); }
+#fileMenu button { display: block; width: 100%; border: 0; text-align: left; }
 
 #findBar { display: flex; gap: 4px; align-items: center; padding: 4px 8px; border-bottom: 1px solid var(--line); background: #fff9db; }
 #findText { flex: 1; min-width: 6em; font: inherit; padding: 2px 6px; border: 1px solid var(--line); border-radius: 4px; }
@@ -224,3 +227,10 @@ dialog.help { max-width: min(660px, 92vw); width: 660px; max-height: 90vh; }
 dialog p.note { font-size: 13px; color: var(--soft); }
 dialog .err { min-height: 1.2em; margin: 8px 0 0; color: #c92a2a; font-size: 14px; }
 .buttons { display: flex; justify-content: flex-end; gap: 8px; margin-top: 16px; flex-wrap: wrap; }
+
+@media screen { #printCode { display: none; } }
+@media print {
+  html, body { display: block; height: auto; overflow: visible; background: #fff; color: #000; }
+  body > :not(#printCode) { display: none !important; }
+  #printCode { margin: 0; font: 10pt/1.45 Consolas, "Courier New", monospace; tab-size: 2; white-space: pre-wrap; overflow-wrap: anywhere; }
+}

@@ -44,7 +44,10 @@ test('branding: the name Markup Ninja, the wordmark with its logo, the title and
   assert.equal(info.alt, '', 'decorative next to the name');
   assert.ok(info.w > 0, 'the logo loads');
   assert.deepEqual(info.box, [30, 30]);
-  assert.equal(info.src, 'https://app.example/assets/ninja-logo.svg');
+  assert.equal(info.src, 'https://app.example/assets/ninja-logo-dark.svg');
+  assert.equal(await ui.page.getAttribute('#bTheme', 'aria-pressed'), 'true');
+  await ui.page.click('#bTheme');
+  assert.equal(await logo.getAttribute('src'), 'assets/ninja-logo.svg');
   assert.equal(await ui.page.$eval('.brand .w1', (e) => getComputedStyle(e).color), 'rgb(20, 32, 51)', 'Markup in navy');
   assert.equal(await ui.page.$eval('.brand .w2', (e) => getComputedStyle(e).color), 'rgb(14, 116, 144)', 'Ninja in deep teal');
   assert.equal(await ui.page.textContent('#versionBottom'), 'Markup Ninja 0.1.0-test');
@@ -54,6 +57,7 @@ test('branding: the name Markup Ninja, the wordmark with its logo, the title and
 
 test('branding: the palette of the brief, and its contrasts', async () => {
   const ui = await open();
+  await ui.page.click('#bTheme');
   const style = (sel, prop) => ui.page.$eval(sel, (e, p) => getComputedStyle(e)[p], prop);
   assert.equal(await style('#bSave', 'backgroundColor'), 'rgb(14, 116, 144)', 'primary action in deep teal');
   assert.equal(await style('#bPicture', 'color'), 'rgb(21, 94, 117)');

@@ -36,6 +36,51 @@ test('start, project list, opening a page with BOM and CRLF, notes, page view la
   assert.deepEqual(ui.errors, []);
 });
 
+test('the HTML file menu opens its folder and deletes only after confirmation', async () => {
+  const ui = await openUi(browser);
+  await ui.deliver(PROJECT);
+  await ui.opened({ type: 'opened', path: 'index.html', name: 'index.html', data: b64(PAGE) });
+  const row = ui.page.locator('#files [data-path="index.html"]');
+  await row.click({ button: 'right' });
+  await ui.page.getByRole('button', { name: 'Ordner im Explorer öffnen' }).click();
+  assert.deepEqual(await ui.last('revealPage'), { type: 'revealPage', path: 'index.html' });
+  await row.focus();
+  await ui.page.keyboard.press('Shift+F10');
+  await ui.page.click('#bDeleteFile');
+  await ui.page.waitForSelector('dialog[open]');
+  assert.match(await ui.page.textContent('#dlgBody'), /index\.html.*endgültig löschen/);
+  await ui.answer('#dlg button[value="cancel"]');
+  assert.equal(await ui.count('deletePage'), 0);
+  await row.click({ button: 'right' });
+  await ui.page.click('#bDeleteFile');
+  await ui.answer('#dlg button[value="delete"]');
+  const request = await ui.last('deletePage');
+  assert.equal(request.path, 'index.html');
+  assert.equal(await ui.page.isDisabled('#bSave'), true);
+  await ui.deliver({ type: 'deletedPage', id: request.id });
+  assert.equal(await row.count(), 0);
+  assert.equal(await ui.text(), '');
+  assert.deepEqual(ui.errors, []);
+});
+
+test('printing uses only current source text, including edits that have not been saved', async () => {
+  const ui = await openUi(browser);
+  await ui.deliver(PROJECT);
+  await ui.opened({ type: 'opened', path: 'index.html', name: 'index.html', data: b64(PAGE) });
+  await ui.page.focus('#src');
+  await ui.page.keyboard.press('Control+End');
+  await ui.page.keyboard.type('<!-- neu -->');
+  await ui.page.keyboard.press('Control+p');
+  assert.equal(await ui.count('printCode'), 1);
+  assert.equal(await ui.page.textContent('#printCode'), await ui.text());
+  assert.equal(await ui.page.locator('#printCode img').count(), 0, 'markup is printed as text');
+  await ui.page.emulateMedia({ media: 'print' });
+  assert.equal(await ui.page.isVisible('#printCode'), true);
+  assert.equal(await ui.page.isVisible('#top'), false);
+  assert.equal(await ui.page.isVisible('#work'), false);
+  assert.deepEqual(ui.errors, []);
+});
+
 test('typing, preview after a pause, saving keeps BOM and CRLF, undo', async () => {
   const ui = await openUi(browser);
   await ui.deliver(PROJECT);

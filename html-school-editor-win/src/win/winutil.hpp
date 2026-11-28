@@ -88,12 +88,13 @@ class CheckedFile {
 public:
     // With an empty `rootFinal` no check is made (only for files outside any project, such as a picture
     // to copy in).
-    DWORD open(const std::wstring& path, const std::wstring& rootFinal);
+    DWORD open(const std::wstring& path, const std::wstring& rootFinal, bool forDeletion = false);
     ~CheckedFile();
     ULONGLONG size() const { return size_; }
     FILETIME time() const { return time_; }
     FileIdentity identity() const { return identity_; }
     ReadResult readAll(std::size_t maxBytes);
+    DWORD remove();  // acts on the checked handle opened for deletion
 
 private:
     HANDLE h_ = INVALID_HANDLE_VALUE;
