@@ -36,13 +36,8 @@ constexpr DWORD ERROR_OUTSIDE_PROJECT = 0x20000001;
 // Application error: the file cannot go into the Recycle Bin (a drive without one, such as some network
 // drives, or a file too large for it), so it was left where it is.
 constexpr DWORD ERROR_NO_RECYCLE_BIN = 0x20000002;
-
-// Moves the file `path` (a resolved path, also "\\?\…") into the Windows Recycle Bin with the shell's
-// IFileOperation and no window of its own. Where the shell says beforehand that it can only delete the file for
-// good (a drive without a Recycle Bin), the operation is stopped before that happens and ERROR_NO_RECYCLE_BIN
-// comes back. The shell does not say so for a file larger than the Recycle Bin: callers keep large files away,
-// and `forGood` reports such a delete after the fact.
-DWORD recycleFile(const std::wstring& path, bool* forGood = nullptr);
+// Application error: another file stands under the checked name now, so nothing was deleted.
+constexpr DWORD ERROR_FILE_REPLACED_MEANWHILE = 0x20000003;
 
 // Where `path` (a file or a folder) really leads, all links followed; nothing if it cannot be opened.
 std::optional<std::wstring> resolvedPath(const std::wstring& path);
@@ -93,6 +88,23 @@ struct FileIdentity {
     bool operator==(const FileIdentity&) const = default;
 };
 
+// The size of the Recycle Bin of the drive that holds `path`, in bytes: the size set in its properties (or the
+// policy "maximum Recycle Bin size", whichever is smaller), else Windows' default of 5 % of the drive. Nothing if
+// the drive cannot be told (a network path), then only the shell's own answer counts.
+std::optional<ULONGLONG> recycleBinCapacity(const std::wstring& path);
+
+// Moves the file `path` (a resolved path, also "\\?\…") into the Windows Recycle Bin with the shell's
+// IFileOperation and no window of its own; it never lets Windows delete the file for good, as far as that can be
+// known before:
+// * a drive whose Recycle Bin is switched off or missing: the shell says so before deleting, the operation is
+//   stopped there, ERROR_NO_RECYCLE_BIN;
+// * a file larger than the Recycle Bin: the shell does not say so (measured 2026-11-28) and would delete it for
+//   good, so its size right before the delete is compared with recycleBinCapacity, ERROR_NO_RECYCLE_BIN;
+// * another file under the name (`expected`, the identity of the checked file): checked again right before the
+//   shell deletes, ERROR_FILE_REPLACED_MEANWHILE.
+// Should the shell still delete for good, `forGood` says so afterwards.
+DWORD recycleFile(const std::wstring& path, const FileIdentity& expected, bool* forGood = nullptr);
+
 // An open file whose resolved path was checked against the project folder.
 class CheckedFile {
 public:
@@ -104,8 +116,8 @@ public:
     FILETIME time() const { return time_; }
     FileIdentity identity() const { return identity_; }
     ReadResult readAll(std::size_t maxBytes);
-    // Closes the handle and moves the checked file into the Recycle Bin (see recycleFile); only for a file opened
-    // for deletion.
+    // Closes the handle and moves the checked file into the Recycle Bin (see recycleFile, which makes sure it is
+    // still the same file); only for a file opened for deletion.
     DWORD recycle(bool* forGood = nullptr);
 
 private:

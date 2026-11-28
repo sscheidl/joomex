@@ -178,6 +178,13 @@ export function createVisualEditor(els, editor, actions) {
 
   function dropBrowserBreakPad(type) {
     const range = getRange(doc);
+    if (type === 'insertParagraph' && range?.collapsed) {
+      // Enter right behind a <br> of the code: Chromium adds its own <br> after it in the paragraph before the
+      // caret, which would show as a second empty line there (found with the review of beta.2).
+      const here = blockOf(range.startContainer, doc.body);
+      const last = here !== doc.body ? here.previousElementSibling?.lastChild : null;
+      if (last?.localName === 'br' && !info.has(last) && last.previousSibling?.localName === 'br' && info.has(last.previousSibling)) last.remove();
+    }
     if (!range?.collapsed || range.startContainer.nodeType !== 1) return;
     const node = range.startContainer;
     // An empty wrapper may be removed after Enter, which moves the caret behind its sole <br>.
@@ -287,10 +294,24 @@ export function createVisualEditor(els, editor, actions) {
     return to - from;
   }
 
-  // A paragraph the browser shows with no height: no text, nothing seen, no line break of the code (the edit
-  // caret's own line does not count).
-  const unseenParagraph = (el) => el?.localName === 'p' && !el.textContent && !el.querySelector(SEEN)
-    && ![...el.querySelectorAll('br')].some((br) => br !== caretPad && info.has(br));
+  // Whether the browser shows nothing of `range` inside `block`: no text but white space it collapses (a block that
+  // keeps its spaces shows them; a no-break space is text), nothing seen, no line break of the code (the edit
+  // caret's own line does not count). Review of beta.2 (Codex, 2026-11-28): a written <br> before the caret is
+  // content, and a paragraph of spaces is empty.
+  function showsNothing(block, range) {
+    const text = range.toString();
+    if (keepsSpaces(block) ? text : text.replace(/[ \t\n\r\f]/g, '')) return false;
+    const inside = (el) => range.intersectsNode(el);
+    return ![...block.querySelectorAll(SEEN)].some(inside)
+      && ![...block.querySelectorAll('br')].some((br) => br !== caretPad && info.has(br) && inside(br));
+  }
+  // A paragraph the browser shows with no height
+  const unseenParagraph = (el) => {
+    if (el?.localName !== 'p') return false;
+    const all = doc.createRange();
+    all.selectNodeContents(el);
+    return showsNothing(el, all);
+  };
   // Enter that would put a second empty paragraph next to an empty one (owner's decision of 2026-11-28): the
   // browser shows neither, so the pupil would press Enter again and again and only fill the code with <p></p>.
   function secondEmptyParagraph() {
@@ -303,7 +324,7 @@ export function createVisualEditor(els, editor, actions) {
       const r = doc.createRange();
       if (atStart) { r.setStart(block, 0); r.setEnd(range.startContainer, range.startOffset); }
       else { r.setStart(range.startContainer, range.startOffset); r.setEnd(block, block.childNodes.length); }
-      return !r.toString() && !r.cloneContents().querySelector(SEEN);
+      return showsNothing(block, r);
     };
     return (part(true) && unseenParagraph(block.previousElementSibling)) || (part(false) && unseenParagraph(block.nextElementSibling));
   }

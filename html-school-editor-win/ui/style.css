@@ -109,6 +109,14 @@ aside { border-right: 1px solid var(--line); background: #f5f8fa; }
 .paneHead h2 { margin: 0; font-size: 15px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* the names of the code and the page stay whole; the hint next to them gives way first (owner's wish of 2026-11-28) */
 #srcPane .paneHead h2, #pvPane .paneHead h2 { flex-shrink: 0; }
+/* a very narrow pane (the divider dragged far): the buttons in its head show their symbol only, with their name in
+   the tooltip and for screen readers (review of beta.2, Codex, 2026-11-28) */
+#srcPane .paneHead, #pvPane .paneHead { container-type: inline-size; }
+@container (max-width: 330px) {
+  .paneHead button.small > span { display: none; }
+  .paneHead button.small { padding-left: 6px; padding-right: 6px; }
+}
+.helpVersion { margin: 0 0 6px; text-align: center; font-weight: 600; color: var(--soft); }
 #projectPane .paneHead { padding: 6px 6px 6px 12px; }
 #projectPane .paneHead h2 { flex: 1; }
 #work.folded #projectPane .paneHead { padding: 6px 2px; }

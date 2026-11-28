@@ -138,24 +138,48 @@ CheckedFile::~CheckedFile() {
 
 DWORD CheckedFile::recycle(bool* forGood) {
     if (final_.empty()) return ERROR_PATH_NOT_FOUND;
-    // The shell works with the path; the check's handle is closed first, so nothing of ours stands in its way. A
-    // change in the moment between goes into the Recycle Bin with the file and can be taken back from there.
+    // The shell works with the path, so the check's handle is closed first (nothing of ours stands in its way);
+    // recycleFile checks right before the delete that the name still holds this file.
     CloseHandle(h_);
     h_ = INVALID_HANDLE_VALUE;
-    return recycleFile(final_, forGood);
+#ifdef HSE_TEST_HOOKS
+    // Test build only: a pause between the check and the move, to replace the file in it.
+    wchar_t delay[16]{};
+    const DWORD n = GetEnvironmentVariableW(L"HSE_TEST_RECYCLE_DELAY_MS", delay, 16);
+    if (n && n < 16) Sleep(static_cast<DWORD>(std::clamp(_wtoi(delay), 0, 15000)));
+#endif
+    return recycleFile(final_, identity_, forGood);
 }
 
 // ---------------------------------------------------------------- the Recycle Bin
 
 namespace {
 
-// Watches the one delete of recycleFile. The shell clears TSF_DELETE_RECYCLE_IF_POSSIBLE for an item it can
-// only delete for good (a drive without a Recycle Bin, a file too large for it); that delete is stopped before
-// it happens. The sink lives on the stack for one PerformOperations call.
+std::wstring dosName(const std::wstring& path) {
+    return path.starts_with(L"\\\\?\\UNC\\") ? L"\\\\" + path.substr(8) : path.starts_with(L"\\\\?\\") ? path.substr(4) : path;
+}
+
+// What the file under `path` is now (the name itself, no link followed), or nothing if it cannot be opened.
+std::optional<std::pair<FileIdentity, ULONGLONG>> identityOf(const std::wstring& path) {
+    Handle f(CreateFileW(path.c_str(), FILE_READ_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING,
+                         FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_BACKUP_SEMANTICS, nullptr));
+    BY_HANDLE_FILE_INFORMATION info{};
+    if (!f.ok() || !GetFileInformationByHandle(f.h, &info)) return std::nullopt;
+    if (info.dwFileAttributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT)) return std::nullopt;
+    return std::pair{FileIdentity{info.dwVolumeSerialNumber, (static_cast<ULONGLONG>(info.nFileIndexHigh) << 32) | info.nFileIndexLow},
+                     (static_cast<ULONGLONG>(info.nFileSizeHigh) << 32) | info.nFileSizeLow};
+}
+
+// Watches the one delete of recycleFile and stops it before it happens when Windows would delete the file for
+// good or when the name holds another file now. The sink lives on the stack for one PerformOperations call.
 class RecycleSink final : public IFileOperationProgressSink {
 public:
-    bool seen = false;       // the shell came to the delete
-    bool permanent = false;  // it would have deleted the file for good
+    FileIdentity expected;
+    std::optional<ULONGLONG> capacity;  // of the drive's Recycle Bin, if known
+    bool seen = false;                  // the shell came to the delete
+    bool permanent = false;             // it would have deleted the file for good
+    bool replaced = false;              // another file stands under the name
+    bool recycled = false;              // the shell reported the item it created in the Recycle Bin
     HRESULT result = E_FAIL;
 
     IFACEMETHODIMP QueryInterface(REFIID riid, void** ppv) override {
@@ -170,18 +194,26 @@ public:
     IFACEMETHODIMP_(ULONG) AddRef() override { return ++refs_; }
     IFACEMETHODIMP_(ULONG) Release() override { return --refs_; }
 
-    IFACEMETHODIMP PreDeleteItem(DWORD flags, IShellItem*) override {
+    IFACEMETHODIMP PreDeleteItem(DWORD flags, IShellItem* item) override {
         seen = true;
-        if (flags & TSF_DELETE_RECYCLE_IF_POSSIBLE) return S_OK;
-        permanent = true;
-        return HRESULT_FROM_WIN32(ERROR_CANCELLED);
+        // the shell clears this flag where it can only delete for good (a drive without a Recycle Bin)
+        if (!(flags & TSF_DELETE_RECYCLE_IF_POSSIBLE)) { permanent = true; return HRESULT_FROM_WIN32(ERROR_CANCELLED); }
+        LPWSTR name = nullptr;
+        std::optional<std::pair<FileIdentity, ULONGLONG>> now;
+        if (item && SUCCEEDED(item->GetDisplayName(SIGDN_FILESYSPATH, &name)) && name) {
+            now = identityOf(name);
+            CoTaskMemFree(name);
+        }
+        if (!now || !(now->first == expected)) { replaced = true; return HRESULT_FROM_WIN32(ERROR_CANCELLED); }
+        // but not for a file larger than the Recycle Bin (measured 2026-11-28: the flag stays, the file is deleted)
+        if (capacity && now->second > *capacity) { permanent = true; return HRESULT_FROM_WIN32(ERROR_CANCELLED); }
+        return S_OK;
     }
     IFACEMETHODIMP PostDeleteItem(DWORD, IShellItem*, HRESULT hr, IShellItem* inBin) override {
         result = hr;
         recycled = inBin != nullptr;
         return S_OK;
     }
-    bool recycled = false;   // the shell reported the item it created in the Recycle Bin
     IFACEMETHODIMP StartOperations() override { return S_OK; }
     IFACEMETHODIMP FinishOperations(HRESULT) override { return S_OK; }
     IFACEMETHODIMP PreRenameItem(DWORD, IShellItem*, LPCWSTR) override { return S_OK; }
@@ -208,11 +240,41 @@ DWORD win32Of(HRESULT hr) {
 
 }  // namespace
 
-DWORD recycleFile(const std::wstring& path, bool* forGood) {
+std::optional<ULONGLONG> recycleBinCapacity(const std::wstring& path) {
+#ifdef HSE_TEST_HOOKS
+    // Test build only: a Recycle Bin of this many bytes, to measure the refusal without changing Windows' settings.
+    wchar_t test[32]{};
+    if (GetEnvironmentVariableW(L"HSE_TEST_RECYCLE_BIN_BYTES", test, 32) && test[0]) return _wcstoui64(test, nullptr, 10);
+#endif
+    const std::wstring dos = dosName(path);
+    wchar_t mount[MAX_PATH + 1]{}, volume[MAX_PATH + 1]{};
+    ULARGE_INTEGER total{};
+    if (!GetVolumePathNameW(dos.c_str(), mount, MAX_PATH) || !GetVolumeNameForVolumeMountPointW(mount, volume, MAX_PATH)
+        || !GetDiskFreeSpaceExW(mount, nullptr, &total, nullptr))
+        return std::nullopt;
+    ULONGLONG capacity = total.QuadPart / 20;  // Windows' default: 5 % of the drive
+    const std::wstring v = volume;
+    const auto open = v.find(L'{'), close = v.find(L'}');
+    if (open != std::wstring::npos && close != std::wstring::npos && close > open) {
+        // the size set in the Recycle Bin's properties, in MB, per drive and user
+        const std::wstring key = L"Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\BitBucket\\Volume\\" + v.substr(open, close - open + 1);
+        DWORD mb = 0, n = sizeof(mb);
+        if (RegGetValueW(HKEY_CURRENT_USER, key.c_str(), L"MaxCapacity", RRF_RT_REG_DWORD, nullptr, &mb, &n) == ERROR_SUCCESS)
+            capacity = static_cast<ULONGLONG>(mb) << 20;
+    }
+    for (HKEY root : {HKEY_LOCAL_MACHINE, HKEY_CURRENT_USER}) {
+        // the policy "Maximum allowed Recycle Bin size", in percent of the drive
+        DWORD percent = 0, n = sizeof(percent);
+        if (RegGetValueW(root, L"Software\\Microsoft\\Windows\\CurrentVersion\\Policies\\Explorer", L"RecycleBinSize", RRF_RT_REG_DWORD, nullptr,
+                         &percent, &n) == ERROR_SUCCESS)
+            capacity = std::min(capacity, total.QuadPart / 100 * percent);
+    }
+    return capacity;
+}
+
+DWORD recycleFile(const std::wstring& path, const FileIdentity& expected, bool* forGood) {
     if (forGood) *forGood = false;
-    // the shell expects a regular DOS or UNC name
-    const std::wstring shellPath = path.starts_with(L"\\\\?\\UNC\\") ? L"\\\\" + path.substr(8)
-                                 : path.starts_with(L"\\\\?\\") ? path.substr(4) : path;
+    const std::wstring shellPath = dosName(path);  // the shell expects a regular DOS or UNC name
     // a worker thread: its own apartment for the shell's objects, for this call only
     const HRESULT init = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
     if (FAILED(init) && init != RPC_E_CHANGED_MODE) return win32Of(init);
@@ -226,6 +288,8 @@ DWORD recycleFile(const std::wstring& path, bool* forGood) {
     if (FAILED(hr)) return win32Of(hr);
     IShellItem* item = nullptr;
     RecycleSink sink;
+    sink.expected = expected;
+    sink.capacity = recycleBinCapacity(path);
     hr = op->SetOperationFlags(FOF_ALLOWUNDO | FOF_NO_UI | FOFX_RECYCLEONDELETE | FOFX_EARLYFAILURE);
     if (SUCCEEDED(hr)) hr = SHCreateItemFromParsingName(shellPath.c_str(), nullptr, IID_PPV_ARGS(&item));
     if (SUCCEEDED(hr)) hr = op->DeleteItem(item, &sink);
@@ -234,14 +298,12 @@ DWORD recycleFile(const std::wstring& path, bool* forGood) {
     if (SUCCEEDED(hr)) op->GetAnyOperationsAborted(&aborted);
     if (item) item->Release();
     op->Release();
+    if (sink.replaced) return ERROR_FILE_REPLACED_MEANWHILE;
     if (sink.permanent) return ERROR_NO_RECYCLE_BIN;
     if (FAILED(hr)) return win32Of(hr);
     if (!sink.seen || aborted) return ERROR_CANCELLED;
     if (FAILED(sink.result)) return win32Of(sink.result);
-    // Measured on Windows 11 (2026-11-28): a file larger than the Recycle Bin is announced as "recycle if possible"
-    // and then deleted for good. The caller keeps such files away (the page size limit); should it happen anyway,
-    // it is reported, never called a move into the Recycle Bin.
-    if (forGood) *forGood = !sink.recycled;
+    if (forGood) *forGood = !sink.recycled;  // should Windows still have deleted it for good, it is said
     return ERROR_SUCCESS;
 }
 
@@ -434,6 +496,9 @@ std::string errorText(DWORD e) {
             return "Die Datei ist zu groß.";
         case ERROR_WRITE_PROTECT:
             return "Das Laufwerk ist schreibgeschützt.";
+        case ERROR_FILE_REPLACED_MEANWHILE:
+            return "Unter diesem Namen liegt inzwischen eine andere Datei. Damit nichts Falsches gelöscht wird, bleibt sie liegen. "
+                   "Öffne die Datei neu und prüfe sie vor dem Löschen.";
         case ERROR_NO_RECYCLE_BIN:
             return "Diese Datei kann nicht in den Papierkorb: Das Laufwerk hat keinen Papierkorb (wie manche Netzlaufwerke) "
                    "oder die Datei ist dafür zu groß. Damit nichts endgültig verloren geht, bleibt sie liegen. Frag deine "

@@ -11,6 +11,7 @@
 #include <random>
 
 #include "../core/paths.hpp"
+#include "../core/menu.hpp"
 #include "../core/zoom.hpp"
 
 #ifndef HSE_VERSION
@@ -523,6 +524,63 @@ bool lockDown(ICoreWebView2* view, bool scripts) {
     return true;
 }
 
+// The engine's context menu in the interface keeps only the editing commands and "Drucken" (src/core/menu.hpp);
+// where none of them fits, no menu opens.
+HRESULT onUiContextMenu(ICoreWebView2ContextMenuRequestedEventArgs* a) {
+    ComPtr<ICoreWebView2ContextMenuItemCollection> items;
+    UINT32 count = 0;
+    if (FAILED(a->get_MenuItems(&items)) || !items || FAILED(items->get_Count(&count))) {
+        a->put_Handled(TRUE);  // a menu that cannot be checked is not shown
+        return S_OK;
+    }
+    std::vector<MenuEntry> entries;
+    for (UINT32 i = 0; i < count; ++i) {
+        ComPtr<ICoreWebView2ContextMenuItem> item;
+        COREWEBVIEW2_CONTEXT_MENU_ITEM_KIND kind = COREWEBVIEW2_CONTEXT_MENU_ITEM_KIND_SUBMENU;
+        LPWSTR name = nullptr;
+        if (SUCCEEDED(items->GetValueAtIndex(i, &item)) && item) {
+            item->get_Kind(&kind);
+            item->get_Name(&name);
+        }
+        entries.push_back({kind == COREWEBVIEW2_CONTEXT_MENU_ITEM_KIND_SEPARATOR ? MenuEntry::Kind::Separator
+                           : kind == COREWEBVIEW2_CONTEXT_MENU_ITEM_KIND_SUBMENU ? MenuEntry::Kind::Submenu
+                                                                               : MenuEntry::Kind::Command,
+                           take(name)});
+    }
+    const auto kept = keptMenuEntries(entries);
+    for (UINT32 i = count; i-- > 0;)  // from the end, so the indexes stay valid
+        if (!std::binary_search(kept.begin(), kept.end(), static_cast<std::size_t>(i))) items->RemoveValueAtIndex(i);
+    if (kept.empty()) a->put_Handled(TRUE);
+#ifdef HSE_TEST_HOOKS
+    // Test build only: the entries are written to a file and no menu is shown (no popup during a measurement).
+    wchar_t log[MAX_PATH]{};
+    if (GetEnvironmentVariableW(L"HSE_TEST_MENU_LOG", log, MAX_PATH) && log[0]) {
+        std::wstring line = L"all:";
+        for (const auto& e : entries) line += L" " + (e.kind == MenuEntry::Kind::Separator ? std::wstring(L"|") : e.name);
+        line += L" | kept:";
+        for (std::size_t i : kept) line += L" " + (entries[i].kind == MenuEntry::Kind::Separator ? std::wstring(L"|") : entries[i].name);
+        const std::string utf8 = toUtf8(line) + "\n";
+        const HANDLE f = CreateFileW(log, FILE_APPEND_DATA, FILE_SHARE_READ, nullptr, OPEN_ALWAYS, 0, nullptr);
+        if (f != INVALID_HANDLE_VALUE) {
+            DWORD written = 0;
+            WriteFile(f, utf8.data(), static_cast<DWORD>(utf8.size()), &written, nullptr);
+            CloseHandle(f);
+        }
+        a->put_Handled(TRUE);
+    }
+#endif
+    return S_OK;
+}
+
+bool trimUiContextMenu(ICoreWebView2* view) {
+    ComPtr<ICoreWebView2_11> v11;
+    if (FAILED(view->QueryInterface(IID_PPV_ARGS(&v11))) || !v11) return false;
+    EventRegistrationToken t;
+    const HRESULT hr = v11->add_ContextMenuRequested(Callback<ICoreWebView2ContextMenuRequestedEventHandler>(
+        [](ICoreWebView2*, ICoreWebView2ContextMenuRequestedEventArgs* a) -> HRESULT { return onUiContextMenu(a); }).Get(), &t);
+    return SUCCEEDED(hr);
+}
+
 // Every request of the view, from documents, frames and workers alike, goes to the handler. The older
 // filter without source kinds does not cover all of them, so a runtime without ICoreWebView2_22 fails.
 bool filterAllRequests(ICoreWebView2* view) {
@@ -568,12 +626,17 @@ void App::createUi() {
                 SUCCEEDED(ui_->add_WebResourceRequested(Callback<ICoreWebView2WebResourceRequestedEventHandler>(
                     [this](ICoreWebView2*, ICoreWebView2WebResourceRequestedEventArgs* a) -> HRESULT { onUiRequest(a); return S_OK; }).Get(), &t)) &&
                 SUCCEEDED(ui_->add_NavigationStarting(Callback<ICoreWebView2NavigationStartingEventHandler>(
-                    [](ICoreWebView2*, ICoreWebView2NavigationStartingEventArgs* a) -> HRESULT {
+                    [this](ICoreWebView2*, ICoreWebView2NavigationStartingEventArgs* a) -> HRESULT {
                         LPWSTR uri = nullptr;
                         a->get_Uri(&uri);
-                        if (take(uri) != kUiStart) a->put_Cancel(TRUE);  // e.g. a file dropped on the window
+                        // The interface loads once. Any later navigation (a file dropped on the window, a reload, back)
+                        // would throw away the open project, the page and every unsaved change (owner's finding of
+                        // 2026-11-28: "Aktualisieren" in the context menu).
+                        if (take(uri) != kUiStart || uiLoaded_) a->put_Cancel(TRUE);
+                        else uiLoaded_ = true;
                         return S_OK;
                     }).Get(), &t)) &&
+                trimUiContextMenu(ui_.Get()) &&
                 SUCCEEDED(ui_->add_FrameNavigationStarting(Callback<ICoreWebView2NavigationStartingEventHandler>(
                     [](ICoreWebView2*, ICoreWebView2NavigationStartingEventArgs* a) -> HRESULT {
                         LPWSTR uri = nullptr;

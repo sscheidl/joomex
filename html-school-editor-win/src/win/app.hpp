@@ -104,6 +104,7 @@ private:
     ComPtr<ICoreWebView2Environment> env_;
     ComPtr<ICoreWebView2Controller> uiController_;
     ComPtr<ICoreWebView2> ui_;
+    bool uiLoaded_ = false;  // the interface started loading once; later navigations are refused
     ComPtr<ICoreWebView2Controller> pvController_;
     ComPtr<ICoreWebView2> pv_;
     bool uiReady_ = false;

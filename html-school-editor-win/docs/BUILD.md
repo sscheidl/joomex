@@ -49,6 +49,8 @@ Use `HSE_TEST_RESOLVE_DELAY_MS=5000` in a test build to make resolving the proje
 
 Use `HSE_TEST_PICK_DELAY_MS=6000` in a test build to hold back the check of a file chosen in the page or picture dialog, so a late answer can be tested (F-14).
 
+Deleting into the Recycle Bin (1.0.0-beta.3) has three test-build hooks: `HSE_TEST_RECYCLE_BIN_BYTES=10` makes every drive's Recycle Bin that small, so the refusal of a file larger than the Recycle Bin can be measured without changing Windows' settings; `HSE_TEST_RECYCLE_DELAY_MS=4000` pauses between the check of the file and the move, so the file can be replaced in that moment; `HSE_TEST_MENU_LOG=<file>` writes the engine's context menu of the interface (all entries and the kept ones) to that file instead of showing it, so right-clicks sent through DevTools open no popup.
+
 A test build also accepts the web message `{ type: 'testZoomKey', dir }` from the interface (for example sent through DevTools): it runs what Ctrl+plus (`dir` 1), Ctrl+minus (-1) and Ctrl+0 (0) do in the native page view, without physical input. The release build does not contain it.
 
 ## Tests without Windows

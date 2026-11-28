@@ -6,6 +6,7 @@
 
 #include "json.hpp"
 #include "paths.hpp"
+#include "menu.hpp"
 #include "zoom.hpp"
 
 using namespace hse;
@@ -169,6 +170,31 @@ static void testZoomSteps() {
     CHECK(nextZoomStep(50, -1) == 50);
 }
 
+// The context menu of the interface (owner's finding of 2026-11-28: "Aktualisieren" threw away unsaved work).
+static void testContextMenu() {
+    using K = MenuEntry::Kind;
+    const auto names = [](const std::vector<MenuEntry>& e) {
+        std::wstring s;
+        for (std::size_t i : keptMenuEntries(e)) s += (e[i].kind == K::Separator ? L"|" : e[i].name) + L" ";
+        return s;
+    };
+    // the page menu of the owner's picture: only "Drucken" stays
+    const std::vector<MenuEntry> page{{K::Command, L"back"}, {K::Command, L"reload"}, {K::Separator, L""}, {K::Command, L"saveAs"},
+                                      {K::Command, L"print"}, {K::Separator, L""}, {K::Submenu, L"moreTools"}};
+    CHECK(names(page) == L"print ");
+    // the menu of the code field: emoji and the editing commands, one separator between, no undo, no inspection
+    const std::vector<MenuEntry> field{{K::Command, L"emoji"}, {K::Separator, L""}, {K::Command, L"undo"}, {K::Command, L"redo"},
+                                       {K::Separator, L""}, {K::Command, L"cut"}, {K::Command, L"copy"}, {K::Command, L"paste"},
+                                       {K::Command, L"pasteAndMatchStyle"}, {K::Command, L"selectAll"}, {K::Separator, L""},
+                                       {K::Submenu, L"spellCheck"}, {K::Separator, L""}, {K::Command, L"inspectElement"}};
+    CHECK(names(field) == L"emoji | cut copy paste selectAll ");
+    // nothing that may stay: no menu at all; a kept name inside a submenu entry does not count
+    CHECK(keptMenuEntries({{K::Command, L"reload"}, {K::Separator, L""}, {K::Command, L"other"}}).empty());
+    CHECK(keptMenuEntries({{K::Submenu, L"print"}}).empty());
+    CHECK(keptMenuEntries({}).empty());
+    CHECK(!menuCommandKept(L"Print") && !menuCommandKept(L"reload") && menuCommandKept(L"copy"));
+}
+
 int main() {
     testRequestSegments();
     testPathOfUrl();
@@ -178,6 +204,7 @@ int main() {
     testUniqueAndFingerprint();
     testJson();
     testZoomSteps();
+    testContextMenu();
     std::printf("%d checks, %d failed\n", checks, failures);
     return failures ? 1 : 0;
 }
