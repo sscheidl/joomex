@@ -27,14 +27,14 @@ cmake --build build --config Release
 ctest --test-dir build -C Release
 ```
 
-The program is `build\Release\HtmlSchulEditor.exe`. It needs no other file: the user interface is inside the exe, the C++ runtime is linked statically, and the WebView2 runtime is part of Windows.
+The program is `build\Release\MarkupNinja.exe` (until 1.0.0-beta.3 `HtmlSchulEditor.exe`; its settings in `HKCU\Software\HtmlSchoolEditor` and its data folder `%LOCALAPPDATA%\HtmlSchoolEditor` keep their names). It needs no other file: the user interface is inside the exe, the C++ runtime is linked statically, and the WebView2 runtime is part of Windows.
 
 A test build for the automated acceptance tests (DevTools and a debugging port, never for pupils):
 
 ```powershell
 cmake -S . -B build-test -G "Visual Studio 17 2022" -A x64 -DHSE_TEST_HOOKS=ON
 cmake --build build-test --config Release
-$env:HSE_DEBUG_PORT = 9222; .\build-test\Release\HtmlSchulEditor.exe
+$env:HSE_DEBUG_PORT = 9222; .\build-test\Release\MarkupNinja.exe
 ```
 
 In the test build, `HSE_TEST_SAVE_DELAY_MS` holds the answer to every ordinary save back by that many milliseconds, so a test can type while a save is on its way (criterion F-09):

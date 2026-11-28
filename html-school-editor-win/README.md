@@ -2,7 +2,7 @@
 
 A small Windows program in which pupils of about 12–13 years learn HTML: the code in the middle and the page on the right, exactly as Microsoft Edge shows it, and they write in either. Pictures and links are found relative to the page, as in a browser, because the page is loaded from its real place in the pupil's project folder.
 
-**State:** Local 1.0.0-beta.3 candidate (2026-11-28). The editor opens with dark toolbars. The HTML file menu shows the file in Explorer or, after confirmation, moves it into the Windows Recycle Bin (where a drive has none, the file stays and the editor says why). The print command prints the current source text with the file name and page numbers. The school computer and network drive checks are still open. See [docs/STATUS.md](docs/STATUS.md) and [docs/BUILD.md](docs/BUILD.md).
+**State:** Local 1.0.0-beta.4 candidate (2026-11-28); the program file is `MarkupNinja.exe`. The editor opens with dark toolbars. The HTML file menu shows the file in Explorer or, after confirmation, moves it into the Windows Recycle Bin (where a drive has none, the file stays and the editor says why). The print command prints the current source text with the file name and page numbers. The school computer and network drive checks are still open. See [docs/STATUS.md](docs/STATUS.md) and [docs/BUILD.md](docs/BUILD.md).
 
 | Document | Content |
 | --- | --- |

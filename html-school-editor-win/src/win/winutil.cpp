@@ -80,6 +80,16 @@ std::optional<std::wstring> finalPathOf(HANDLE h, bool allowOpenedName = true) {
     return std::nullopt;
 }
 
+// The state of an open file (see FileState), or nothing if the file system does not tell it.
+std::optional<FileState> stateOf(HANDLE h) {
+    BY_HANDLE_FILE_INFORMATION info{};
+    FILE_BASIC_INFO basic{};
+    if (!GetFileInformationByHandle(h, &info) || !GetFileInformationByHandleEx(h, FileBasicInfo, &basic, sizeof(basic))) return std::nullopt;
+    if (info.dwFileAttributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT)) return std::nullopt;
+    return FileState{{info.dwVolumeSerialNumber, (static_cast<ULONGLONG>(info.nFileIndexHigh) << 32) | info.nFileIndexLow},
+                     (static_cast<ULONGLONG>(info.nFileSizeHigh) << 32) | info.nFileSizeLow, basic.LastWriteTime.QuadPart, basic.ChangeTime.QuadPart};
+}
+
 }  // namespace
 
 std::optional<std::wstring> resolvedPath(const std::wstring& path) {
@@ -126,6 +136,11 @@ DWORD CheckedFile::open(const std::wstring& path, const std::wstring& rootFinal,
         if (!final || !within(rootFinal, *final)) return ERROR_OUTSIDE_PROJECT;
         if (forDeletion) final_ = *final;
     }
+    if (forDeletion) {
+        const auto state = stateOf(h_);
+        if (!state) return ERROR_GEN_FAILURE;
+        state_ = *state;
+    }
     size_ = (static_cast<ULONGLONG>(info.nFileSizeHigh) << 32) | info.nFileSizeLow;
     time_ = info.ftLastWriteTime;
     identity_ = {info.dwVolumeSerialNumber, (static_cast<ULONGLONG>(info.nFileIndexHigh) << 32) | info.nFileIndexLow};
@@ -139,7 +154,7 @@ CheckedFile::~CheckedFile() {
 DWORD CheckedFile::recycle(bool* forGood) {
     if (final_.empty()) return ERROR_PATH_NOT_FOUND;
     // The shell works with the path, so the check's handle is closed first (nothing of ours stands in its way);
-    // recycleFile checks right before the delete that the name still holds this file.
+    // recycleFile checks right before the delete that the name still holds this file, unchanged.
     CloseHandle(h_);
     h_ = INVALID_HANDLE_VALUE;
 #ifdef HSE_TEST_HOOKS
@@ -148,7 +163,7 @@ DWORD CheckedFile::recycle(bool* forGood) {
     const DWORD n = GetEnvironmentVariableW(L"HSE_TEST_RECYCLE_DELAY_MS", delay, 16);
     if (n && n < 16) Sleep(static_cast<DWORD>(std::clamp(_wtoi(delay), 0, 15000)));
 #endif
-    return recycleFile(final_, identity_, forGood);
+    return recycleFile(final_, state_, forGood);
 }
 
 // ---------------------------------------------------------------- the Recycle Bin
@@ -159,26 +174,23 @@ std::wstring dosName(const std::wstring& path) {
     return path.starts_with(L"\\\\?\\UNC\\") ? L"\\\\" + path.substr(8) : path.starts_with(L"\\\\?\\") ? path.substr(4) : path;
 }
 
-// What the file under `path` is now (the name itself, no link followed), or nothing if it cannot be opened.
-std::optional<std::pair<FileIdentity, ULONGLONG>> identityOf(const std::wstring& path) {
+// The state of the file under `path` now (the name itself, no link followed), or nothing if it cannot be told.
+std::optional<FileState> stateAt(const std::wstring& path) {
     Handle f(CreateFileW(path.c_str(), FILE_READ_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING,
                          FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_BACKUP_SEMANTICS, nullptr));
-    BY_HANDLE_FILE_INFORMATION info{};
-    if (!f.ok() || !GetFileInformationByHandle(f.h, &info)) return std::nullopt;
-    if (info.dwFileAttributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT)) return std::nullopt;
-    return std::pair{FileIdentity{info.dwVolumeSerialNumber, (static_cast<ULONGLONG>(info.nFileIndexHigh) << 32) | info.nFileIndexLow},
-                     (static_cast<ULONGLONG>(info.nFileSizeHigh) << 32) | info.nFileSizeLow};
+    return f.ok() ? stateOf(f.h) : std::nullopt;
 }
 
 // Watches the one delete of recycleFile and stops it before it happens when Windows would delete the file for
-// good or when the name holds another file now. The sink lives on the stack for one PerformOperations call.
+// good, or when the name holds another file now or the file changed since the check. The sink lives on the stack
+// for one PerformOperations call.
 class RecycleSink final : public IFileOperationProgressSink {
 public:
-    FileIdentity expected;
-    std::optional<ULONGLONG> capacity;  // of the drive's Recycle Bin, if known
+    FileState expected;
+    ULONGLONG capacity = 0;             // of the drive's Recycle Bin
     bool seen = false;                  // the shell came to the delete
     bool permanent = false;             // it would have deleted the file for good
-    bool replaced = false;              // another file stands under the name
+    bool replaced = false;              // another file stands under the name, or it changed
     bool recycled = false;              // the shell reported the item it created in the Recycle Bin
     HRESULT result = E_FAIL;
 
@@ -199,14 +211,15 @@ public:
         // the shell clears this flag where it can only delete for good (a drive without a Recycle Bin)
         if (!(flags & TSF_DELETE_RECYCLE_IF_POSSIBLE)) { permanent = true; return HRESULT_FROM_WIN32(ERROR_CANCELLED); }
         LPWSTR name = nullptr;
-        std::optional<std::pair<FileIdentity, ULONGLONG>> now;
+        std::optional<FileState> now;
         if (item && SUCCEEDED(item->GetDisplayName(SIGDN_FILESYSPATH, &name)) && name) {
-            now = identityOf(name);
+            now = stateAt(name);
             CoTaskMemFree(name);
         }
-        if (!now || !(now->first == expected)) { replaced = true; return HRESULT_FROM_WIN32(ERROR_CANCELLED); }
+        // the same file (volume and file index), with the same size, last write and last change as at the check
+        if (!now || !(*now == expected)) { replaced = true; return HRESULT_FROM_WIN32(ERROR_CANCELLED); }
         // but not for a file larger than the Recycle Bin (measured 2026-11-28: the flag stays, the file is deleted)
-        if (capacity && now->second > *capacity) { permanent = true; return HRESULT_FROM_WIN32(ERROR_CANCELLED); }
+        if (now->size > capacity) { permanent = true; return HRESULT_FROM_WIN32(ERROR_CANCELLED); }
         return S_OK;
     }
     IFACEMETHODIMP PostDeleteItem(DWORD, IShellItem*, HRESULT hr, IShellItem* inBin) override {
@@ -244,7 +257,10 @@ std::optional<ULONGLONG> recycleBinCapacity(const std::wstring& path) {
 #ifdef HSE_TEST_HOOKS
     // Test build only: a Recycle Bin of this many bytes, to measure the refusal without changing Windows' settings.
     wchar_t test[32]{};
-    if (GetEnvironmentVariableW(L"HSE_TEST_RECYCLE_BIN_BYTES", test, 32) && test[0]) return _wcstoui64(test, nullptr, 10);
+    if (GetEnvironmentVariableW(L"HSE_TEST_RECYCLE_BIN_BYTES", test, 32) && test[0]) {
+        if (std::wstring_view(test) == L"unknown") return std::nullopt;  // a drive whose Recycle Bin cannot be told
+        return _wcstoui64(test, nullptr, 10);
+    }
 #endif
     const std::wstring dos = dosName(path);
     wchar_t mount[MAX_PATH + 1]{}, volume[MAX_PATH + 1]{};
@@ -272,8 +288,12 @@ std::optional<ULONGLONG> recycleBinCapacity(const std::wstring& path) {
     return capacity;
 }
 
-DWORD recycleFile(const std::wstring& path, const FileIdentity& expected, bool* forGood) {
+DWORD recycleFile(const std::wstring& path, const FileState& expected, bool* forGood) {
     if (forGood) *forGood = false;
+    // A Recycle Bin whose size cannot be told (a network path, a drive Windows does not name) is not trusted: the
+    // shell would delete a file too large for it for good without saying so (review of beta.3, Codex: fail closed).
+    const auto capacity = recycleBinCapacity(path);
+    if (!capacity) return ERROR_NO_RECYCLE_BIN;
     const std::wstring shellPath = dosName(path);  // the shell expects a regular DOS or UNC name
     // a worker thread: its own apartment for the shell's objects, for this call only
     const HRESULT init = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
@@ -289,7 +309,7 @@ DWORD recycleFile(const std::wstring& path, const FileIdentity& expected, bool* 
     IShellItem* item = nullptr;
     RecycleSink sink;
     sink.expected = expected;
-    sink.capacity = recycleBinCapacity(path);
+    sink.capacity = *capacity;
     hr = op->SetOperationFlags(FOF_ALLOWUNDO | FOF_NO_UI | FOFX_RECYCLEONDELETE | FOFX_EARLYFAILURE);
     if (SUCCEEDED(hr)) hr = SHCreateItemFromParsingName(shellPath.c_str(), nullptr, IID_PPV_ARGS(&item));
     if (SUCCEEDED(hr)) hr = op->DeleteItem(item, &sink);
@@ -497,8 +517,8 @@ std::string errorText(DWORD e) {
         case ERROR_WRITE_PROTECT:
             return "Das Laufwerk ist schreibgeschützt.";
         case ERROR_FILE_REPLACED_MEANWHILE:
-            return "Unter diesem Namen liegt inzwischen eine andere Datei. Damit nichts Falsches gelöscht wird, bleibt sie liegen. "
-                   "Öffne die Datei neu und prüfe sie vor dem Löschen.";
+            return "Die Datei wurde inzwischen geändert oder durch eine andere ersetzt. Damit nichts Falsches gelöscht wird, "
+                   "bleibt sie liegen. Öffne sie neu und prüfe sie vor dem Löschen.";
         case ERROR_NO_RECYCLE_BIN:
             return "Diese Datei kann nicht in den Papierkorb: Das Laufwerk hat keinen Papierkorb (wie manche Netzlaufwerke) "
                    "oder die Datei ist dafür zu groß. Damit nichts endgültig verloren geht, bleibt sie liegen. Frag deine "
