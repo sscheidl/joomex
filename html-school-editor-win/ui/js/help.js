@@ -97,6 +97,8 @@ export function helpBody(version) {
     className: 'helpHero', src: 'assets/ninja-hero.webp', width: 1536, height: 1024, decoding: 'async',
     alt: 'Markup Ninja: Ein lächelnder Ninja mit Schwert auf dem Rücken reicht dir die Hand. Daneben das Logo und der Satz „Master the Art of HTML.“',
   }));
+  // the version right at the top as well, where a pupil or a teacher looks for it (owner's wish of 2026-11-28)
+  if (version) box.append(el('p', { className: 'helpVersion', textContent: 'Markup Ninja, Version ' + version }));
   for (const [head, items] of GUIDE) {
     box.append(el('h4', { textContent: head }));
     box.append(el('ul', null, ...items.map((item) => (Array.isArray(item) ? el('li', null, item[0] + ': ', el('kbd', { textContent: item[1] })) : el('li', { textContent: item })))));

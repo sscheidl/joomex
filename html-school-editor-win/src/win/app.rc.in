@@ -22,7 +22,7 @@ BEGIN
             VALUE "ProductName", "Markup Ninja"
             VALUE "ProductVersion", "@HSE_VERSION@"
             VALUE "LegalCopyright", "MIT licence"
-            VALUE "OriginalFilename", "HtmlSchulEditor.exe"
+            VALUE "OriginalFilename", "MarkupNinja.exe"
         END
     END
     BLOCK "VarFileInfo"

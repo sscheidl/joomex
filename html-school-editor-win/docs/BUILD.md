@@ -27,14 +27,14 @@ cmake --build build --config Release
 ctest --test-dir build -C Release
 ```
 
-The program is `build\Release\HtmlSchulEditor.exe`. It needs no other file: the user interface is inside the exe, the C++ runtime is linked statically, and the WebView2 runtime is part of Windows.
+The program is `build\Release\MarkupNinja.exe` (until 1.0.0-beta.3 `HtmlSchulEditor.exe`; its settings in `HKCU\Software\HtmlSchoolEditor` and its data folder `%LOCALAPPDATA%\HtmlSchoolEditor` keep their names). It needs no other file: the user interface is inside the exe, the C++ runtime is linked statically, and the WebView2 runtime is part of Windows.
 
 A test build for the automated acceptance tests (DevTools and a debugging port, never for pupils):
 
 ```powershell
 cmake -S . -B build-test -G "Visual Studio 17 2022" -A x64 -DHSE_TEST_HOOKS=ON
 cmake --build build-test --config Release
-$env:HSE_DEBUG_PORT = 9222; .\build-test\Release\HtmlSchulEditor.exe
+$env:HSE_DEBUG_PORT = 9222; .\build-test\Release\MarkupNinja.exe
 ```
 
 In the test build, `HSE_TEST_SAVE_DELAY_MS` holds the answer to every ordinary save back by that many milliseconds, so a test can type while a save is on its way (criterion F-09):
@@ -48,6 +48,8 @@ Use `HSE_TEST_PREVIEW_DELAY_MS=2400` in a test build to hold preview asset repli
 Use `HSE_TEST_RESOLVE_DELAY_MS=5000` in a test build to make resolving the project folder slow, as on a network drive, and check that the window keeps answering (F-13).
 
 Use `HSE_TEST_PICK_DELAY_MS=6000` in a test build to hold back the check of a file chosen in the page or picture dialog, so a late answer can be tested (F-14).
+
+Deleting into the Recycle Bin (1.0.0-beta.3) has three test-build hooks: `HSE_TEST_RECYCLE_BIN_BYTES=10` makes every drive's Recycle Bin that small, so the refusal of a file larger than the Recycle Bin can be measured without changing Windows' settings; `HSE_TEST_RECYCLE_DELAY_MS=4000` pauses between the check of the file and the move, so the file can be replaced in that moment; `HSE_TEST_MENU_LOG=<file>` writes the engine's context menu of the interface (all entries and the kept ones) to that file instead of showing it, so right-clicks sent through DevTools open no popup.
 
 A test build also accepts the web message `{ type: 'testZoomKey', dir }` from the interface (for example sent through DevTools): it runs what Ctrl+plus (`dir` 1), Ctrl+minus (-1) and Ctrl+0 (0) do in the native page view, without physical input. The release build does not contain it.
 

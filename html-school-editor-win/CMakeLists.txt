@@ -1,8 +1,8 @@
 cmake_minimum_required(VERSION 3.21)
-project(HtmlSchoolEditorWin VERSION 0.1.0 LANGUAGES CXX)
+project(HtmlSchoolEditorWin VERSION 1.0.0 LANGUAGES CXX)
 
 # The full version with its pre-release label; every exe that leaves the repository has its own.
-set(HSE_VERSION "0.1.0-alpha.24")
+set(HSE_VERSION "${PROJECT_VERSION}-beta.4")
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -108,6 +108,10 @@ add_executable(HtmlSchulEditor WIN32
   src/win/app.manifest
   "${GEN}/app.rc"
   "${GEN}/ui_resources.rc")
+# The file pupils and teachers see is MarkupNinja.exe (owner, 2026-11-28); the target keeps its old name inside the
+# build, and the registry key, the data folder in %LOCALAPPDATA% and the window class stay "HtmlSchoolEditor", so
+# remembered settings and rescue copies stay where they are.
+set_target_properties(HtmlSchulEditor PROPERTIES OUTPUT_NAME "MarkupNinja")
 target_include_directories(HtmlSchulEditor PRIVATE "${GEN}" "${WEBVIEW2_DIR}/build/native/include")
 target_compile_definitions(HtmlSchulEditor PRIVATE UNICODE _UNICODE NOMINMAX HSE_VERSION="${HSE_VERSION}"
   $<$<BOOL:${HSE_TEST_HOOKS}>:HSE_TEST_HOOKS>)

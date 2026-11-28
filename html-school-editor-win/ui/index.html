@@ -7,7 +7,7 @@
 <link rel="stylesheet" href="style.css">
 <script type="module" src="js/main.js"></script>
 </head>
-<body>
+<body data-theme="dark">
 <svg id="icons" xmlns="http://www.w3.org/2000/svg" hidden>
   <symbol id="i-folder" viewBox="0 0 24 24"><path d="M3 6.5a1.5 1.5 0 0 1 1.5-1.5H9l2 2h8.5A1.5 1.5 0 0 1 21 8.5v9a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 17.5z"/></symbol>
   <symbol id="i-file-new" viewBox="0 0 24 24"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5M12 11v6M9 14h6"/></symbol>
@@ -30,10 +30,14 @@
   <symbol id="i-break" viewBox="0 0 24 24"><path d="M19 5v7a3 3 0 0 1-3 3H6"/><path d="m9.5 11.5-3.5 3.5 3.5 3.5"/></symbol>
   <symbol id="i-help" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M9.5 9.3a2.6 2.6 0 0 1 5 .9c0 1.8-2.5 2.3-2.5 4"/><path d="M12 17.3v.2"/></symbol>
   <symbol id="i-search" viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="6"/><path d="m15 15 5 5"/></symbol>
+  <symbol id="i-print" viewBox="0 0 24 24"><path d="M6 8V3h12v5M6 17H3V8h18v9h-3M6 14h12v7H6zM17 11h1"/></symbol>
 </svg>
 <header id="top">
   <div id="topFiles" class="bar" role="toolbar" aria-label="Projekt und Dateien">
-    <div class="brand"><img src="assets/ninja-logo.svg" width="30" height="30" alt=""><span class="brandText"><strong><span class="w1">Markup</span> <span class="w2">Ninja</span></strong><small id="version"></small></span></div>
+    <div class="brand">
+      <button id="bTheme" type="button" aria-label="Dunkle Farbansicht" aria-pressed="true" title="Farbansicht wechseln"><img id="ninjaLogo" src="assets/ninja-logo-dark.svg" width="30" height="30" alt=""></button>
+      <span class="brandText"><strong><span class="w1">Markup</span> <span class="w2">Ninja</span></strong><small id="version"></small></span>
+    </div>
     <span class="group">
       <button id="bProject" type="button" aria-label="Projektordner öffnen" title="Den Ordner wählen, in dem deine Seiten und Bilder liegen"><svg class="ic" aria-hidden="true"><use href="#i-folder"/></svg><span>Projektordner öffnen</span></button>
       <button id="bNew" type="button" aria-label="Neue Seite" title="Eine neue Seite im Projektordner anlegen" disabled><svg class="ic" aria-hidden="true"><use href="#i-file-new"/></svg><span>Neue Seite</span></button>
@@ -107,7 +111,7 @@
     <ul id="files" role="list"></ul>
   </aside>
   <section id="srcPane" aria-label="HTML-Code">
-    <div class="paneHead"><h2>HTML-Code</h2><span class="hint" id="pos"></span><button id="bFind" type="button" class="small" title="Im Code suchen (Strg+F)" disabled><svg class="ic" aria-hidden="true"><use href="#i-search"/></svg><span>Suchen</span></button></div>
+    <div class="paneHead"><h2>HTML-Code</h2><span class="hint" id="pos"></span><button id="bFind" type="button" class="small" title="Im Code suchen (Strg+F)" aria-label="Suchen" disabled><svg class="ic" aria-hidden="true"><use href="#i-search"/></svg><span>Suchen</span></button><button id="bPrint" type="button" class="small" title="HTML-Code drucken (Strg+P)" aria-label="HTML-Code drucken" disabled><svg class="ic" aria-hidden="true"><use href="#i-print"/></svg></button></div>
     <div id="findBar" hidden>
       <input id="findText" type="search" autocomplete="off" spellcheck="false" aria-label="Suchen nach">
       <button id="bFindPrev" type="button" class="small" title="Vorheriger Treffer (Umschalt+Enter)" aria-label="Vorheriger Treffer">▲</button>
@@ -124,7 +128,7 @@
   </section>
   <div id="split" role="separator" aria-orientation="vertical" title="Ziehen, um die Breite zu ändern"></div>
   <section id="pvPane" aria-label="Deine Seite">
-    <div class="paneHead"><h2>Deine Seite</h2><span class="hint" id="visualHint"></span><button id="bPickTable" type="button" class="small" title="Die ganze Tabelle markieren. Mit Entf löschst du sie." hidden><svg class="ic" aria-hidden="true"><use href="#i-table"/></svg><span>Tabelle markieren</span></button></div>
+    <div class="paneHead"><h2>Deine Seite</h2><span class="hint" id="visualHint"></span><button id="bPickTable" type="button" class="small" title="Die ganze Tabelle markieren. Mit Entf löschst du sie." aria-label="Tabelle markieren" hidden><svg class="ic" aria-hidden="true"><use href="#i-table"/></svg><span>Tabelle markieren</span></button></div>
     <div id="notes" hidden>
       <button id="bNotes" type="button" class="notesHead" aria-expanded="false"></button>
       <ul id="noteList" hidden></ul>
@@ -143,6 +147,11 @@
 <footer id="bottom"><span id="status" role="status"></span><span id="versionBottom"></span></footer>
 
 <div id="palette" role="dialog" aria-label="Textfarbe auswählen" hidden></div>
+<div id="fileMenu" role="group" aria-label="Aktionen für die HTML-Datei" hidden>
+  <button id="bRevealFile" type="button">Ordner im Explorer öffnen</button>
+  <button id="bDeleteFile" type="button">Löschen …</button>
+</div>
+<pre id="printCode"></pre>
 
 <dialog id="dlg">
   <form method="dialog">

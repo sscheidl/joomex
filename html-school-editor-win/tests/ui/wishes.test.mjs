@@ -128,7 +128,8 @@ test('B5: Enter at the end of a link starts a paragraph without the link, also t
   await ui.page.keyboard.type('weiter');
   const text = await ui.text();
   assert.equal((text.match(/<a /g) || []).length, 1, 'one link: ' + JSON.stringify(text));
-  assert.match(text, /<p>Hallo <a href="x\.html">zum Link<\/a><\/p>\n<p><br><\/p>\n<p><br><\/p>\n<p>weiter<\/p>/);
+  // beta.2: the second and third Enter make no further empty paragraph (owner's decision of 2026-11-28)
+  assert.match(text, /<p>Hallo <a href="x\.html">zum Link<\/a><\/p>\n<p>weiter<\/p>/);
   // Enter inside a link still splits it (both parts stay links)
   const ui2 = await openPage(source);
   await caret(ui2, 'a', 3);
@@ -168,6 +169,7 @@ test('W3: "Zeilenumbruch" and Shift+Enter put a <br> into the paragraph, in the 
   assert.match(await ui.text(), /<p>EinsZwei<\/p>/, 'one undo step');
   await caret(ui, 'p', 8);
   await ui.page.keyboard.press('Shift+Enter');
+  assert.match(await ui.text(), /<p>EinsZwei<br><\/p>/, 'only the chosen break, even before typing');
   await ui.page.keyboard.type('Drei');
   assert.match(await ui.text(), /<p>EinsZwei<br>Drei<\/p>/, 'Shift+Enter at the end, then typing');
   assert.equal(await ui.frame.locator('p').evaluate((p) => p.getClientRects().length && Math.round(p.getBoundingClientRect().height) > 30), true, 'two lines are seen');
@@ -177,9 +179,59 @@ test('W3: "Zeilenumbruch" and Shift+Enter put a <br> into the paragraph, in the 
   const ui2 = await openPage('<!DOCTYPE html>\r\n<title>T</title>\r\n<p>Eins</p>\r\n');
   await caret(ui2, 'p', 4);
   await ui2.page.click('[data-edit="br"]');
+  assert.match(await ui2.text(), /<p>Eins<br><\/p>/, 'one break at the very end');
+  await ui2.page.keyboard.press('Shift+Enter');
+  assert.match(await ui2.text(), /<p>Eins<br><br><\/p>/, 'a second command adds one more break');
   await ui2.page.keyboard.type('Zwei');
-  assert.match(await ui2.text(), /<p>Eins<br>Zwei<\/p>/);
+  assert.match(await ui2.text(), /<p>Eins<br><br>Zwei<\/p>/);
   for (const u of [ui, ui2]) assert.deepEqual(u.errors, []);
+});
+
+test('paragraph breaks keep authored BR and inline tags through repeated Enter', async () => {
+  const ui = await openPage('<!DOCTYPE html>\r\n<title>T</title>\r\n<p><strong>Eins</strong><br><em>Zwei</em> Ende</p>\r\n');
+  await ui.frame.locator('p').evaluate((p) => {
+    p.ownerDocument.body.focus();
+    p.ownerDocument.getSelection().collapse(p.lastChild, p.lastChild.length);
+  });
+  await ui.page.keyboard.press('Enter');
+  await ui.page.keyboard.press('Enter');
+  await ui.page.keyboard.type('Drei');
+  // beta.2: the second Enter makes no further empty paragraph (owner's decision of 2026-11-28)
+  assert.match(await ui.text(), /<p><strong>Eins<\/strong><br><em>Zwei<\/em> Ende<\/p>\n<p>Drei<\/p>/);
+  assert.deepEqual(ui.errors, []);
+
+  const formatted = await openPage('<!DOCTYPE html>\r\n<title>T</title>\r\n<p><strong><span style="color: blue"><em>Ende</em></span></strong></p>\r\n');
+  await caret(formatted, 'em', 4);
+  await formatted.page.keyboard.press('Enter');
+  assert.match(await formatted.text(), /<strong><span style="color: blue"><em>Ende<\/em><\/span><\/strong><\/p>\n<p><\/p>/);
+  await formatted.page.keyboard.type('Weiter');
+  assert.match(await formatted.text(), /<em>Ende<\/em><\/span><\/strong><\/p>\n<p>Weiter<\/p>/);
+  assert.deepEqual(formatted.errors, []);
+});
+
+test('insert a table with optional headings and write a paragraph below the last table', async () => {
+  const ui = await openPage('<!DOCTYPE html>\r\n<title>T</title>\r\n<p>Einleitung</p>\r\n');
+  await caret(ui, 'p', 10);
+  await ui.page.click('[data-edit="table"]');
+  await ui.page.waitForSelector('dialog[open]');
+  const headings = ui.page.getByRole('checkbox', { name: 'Erste Zeile als Kopfzeile' });
+  assert.equal(await headings.isChecked(), false);
+  await ui.answer('#dlg button[value="insert"]');
+  assert.equal(await ui.frame.locator('td').count(), 6);
+  assert.equal(await ui.frame.locator('th').count(), 0);
+  const table = await ui.frame.locator('table').boundingBox();
+  const source = await ui.text();
+  await ui.page.mouse.click(table.x + 10, table.y + table.height + 25);
+  assert.equal(await ui.text(), source, 'placing the caret does not change the code');
+  await ui.page.keyboard.type('Nach der Tabelle');
+  assert.match(await ui.text(), /<\/table>\s*<p>Nach der Tabelle<\/p>/);
+  assert.equal(await ui.frame.locator('td').first().textContent(), '');
+  await caret(ui, 'p', 16, 16, 1);
+  await ui.page.click('[data-edit="table"]');
+  await headings.check();
+  await ui.answer('#dlg button[value="insert"]');
+  assert.equal(await ui.frame.locator('table').last().locator('th').count(), 2);
+  assert.deepEqual(ui.errors, []);
 });
 
 test('W4: alignment as four symbol buttons that switch on and off', async () => {
@@ -208,6 +260,12 @@ test('W5: text colour from a palette: named colours, shades as hex, more colours
   const ui = await openPage('<!DOCTYPE html>\r\n<title>T</title>\r\n<p>Hallo Welt</p>\r\n');
   assert.equal(await ui.page.locator('#visualColor').count(), 0, 'no list any more');
   await caret(ui, 'p', 0, 5);
+  const chooserBesideButton = await ui.page.$eval('#colorInput', (input) => {
+    const anchor = input.getBoundingClientRect();
+    const button = document.getElementById('bColorMenu').getBoundingClientRect();
+    return anchor.width > 0 && Math.abs(anchor.right - button.right) <= 1 && Math.abs(anchor.top - button.bottom) <= 1;
+  });
+  assert.ok(chooserBesideButton, 'the engine chooser is anchored to the colour button before its first use');
   await ui.page.click('#bColorMenu');
   assert.equal(await ui.page.isVisible('#palette'), true);
   const named = await ui.page.$$eval('#palette .swatch.named', (b) => b.map((x) => x.getAttribute('aria-label')));

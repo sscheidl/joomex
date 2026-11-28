@@ -2,6 +2,7 @@
 
 #include <WebView2EnvironmentOptions.h>
 #include <shellapi.h>
+#include <shlobj.h>
 #include <shlwapi.h>
 #include <wrl.h>
 
@@ -10,6 +11,7 @@
 #include <random>
 
 #include "../core/paths.hpp"
+#include "../core/menu.hpp"
 #include "../core/zoom.hpp"
 
 #ifndef HSE_VERSION
@@ -522,6 +524,63 @@ bool lockDown(ICoreWebView2* view, bool scripts) {
     return true;
 }
 
+// The engine's context menu in the interface keeps only the editing commands and "Drucken" (src/core/menu.hpp);
+// where none of them fits, no menu opens.
+HRESULT onUiContextMenu(ICoreWebView2ContextMenuRequestedEventArgs* a) {
+    ComPtr<ICoreWebView2ContextMenuItemCollection> items;
+    UINT32 count = 0;
+    if (FAILED(a->get_MenuItems(&items)) || !items || FAILED(items->get_Count(&count))) {
+        a->put_Handled(TRUE);  // a menu that cannot be checked is not shown
+        return S_OK;
+    }
+    std::vector<MenuEntry> entries;
+    for (UINT32 i = 0; i < count; ++i) {
+        ComPtr<ICoreWebView2ContextMenuItem> item;
+        COREWEBVIEW2_CONTEXT_MENU_ITEM_KIND kind = COREWEBVIEW2_CONTEXT_MENU_ITEM_KIND_SUBMENU;
+        LPWSTR name = nullptr;
+        if (SUCCEEDED(items->GetValueAtIndex(i, &item)) && item) {
+            item->get_Kind(&kind);
+            item->get_Name(&name);
+        }
+        entries.push_back({kind == COREWEBVIEW2_CONTEXT_MENU_ITEM_KIND_SEPARATOR ? MenuEntry::Kind::Separator
+                           : kind == COREWEBVIEW2_CONTEXT_MENU_ITEM_KIND_SUBMENU ? MenuEntry::Kind::Submenu
+                                                                               : MenuEntry::Kind::Command,
+                           take(name)});
+    }
+    const auto kept = keptMenuEntries(entries);
+    for (UINT32 i = count; i-- > 0;)  // from the end, so the indexes stay valid
+        if (!std::binary_search(kept.begin(), kept.end(), static_cast<std::size_t>(i))) items->RemoveValueAtIndex(i);
+    if (kept.empty()) a->put_Handled(TRUE);
+#ifdef HSE_TEST_HOOKS
+    // Test build only: the entries are written to a file and no menu is shown (no popup during a measurement).
+    wchar_t log[MAX_PATH]{};
+    if (GetEnvironmentVariableW(L"HSE_TEST_MENU_LOG", log, MAX_PATH) && log[0]) {
+        std::wstring line = L"all:";
+        for (const auto& e : entries) line += L" " + (e.kind == MenuEntry::Kind::Separator ? std::wstring(L"|") : e.name);
+        line += L" | kept:";
+        for (std::size_t i : kept) line += L" " + (entries[i].kind == MenuEntry::Kind::Separator ? std::wstring(L"|") : entries[i].name);
+        const std::string utf8 = toUtf8(line) + "\n";
+        const HANDLE f = CreateFileW(log, FILE_APPEND_DATA, FILE_SHARE_READ, nullptr, OPEN_ALWAYS, 0, nullptr);
+        if (f != INVALID_HANDLE_VALUE) {
+            DWORD written = 0;
+            WriteFile(f, utf8.data(), static_cast<DWORD>(utf8.size()), &written, nullptr);
+            CloseHandle(f);
+        }
+        a->put_Handled(TRUE);
+    }
+#endif
+    return S_OK;
+}
+
+bool trimUiContextMenu(ICoreWebView2* view) {
+    ComPtr<ICoreWebView2_11> v11;
+    if (FAILED(view->QueryInterface(IID_PPV_ARGS(&v11))) || !v11) return false;
+    EventRegistrationToken t;
+    const HRESULT hr = v11->add_ContextMenuRequested(Callback<ICoreWebView2ContextMenuRequestedEventHandler>(
+        [](ICoreWebView2*, ICoreWebView2ContextMenuRequestedEventArgs* a) -> HRESULT { return onUiContextMenu(a); }).Get(), &t);
+    return SUCCEEDED(hr);
+}
+
 // Every request of the view, from documents, frames and workers alike, goes to the handler. The older
 // filter without source kinds does not cover all of them, so a runtime without ICoreWebView2_22 fails.
 bool filterAllRequests(ICoreWebView2* view) {
@@ -567,12 +626,17 @@ void App::createUi() {
                 SUCCEEDED(ui_->add_WebResourceRequested(Callback<ICoreWebView2WebResourceRequestedEventHandler>(
                     [this](ICoreWebView2*, ICoreWebView2WebResourceRequestedEventArgs* a) -> HRESULT { onUiRequest(a); return S_OK; }).Get(), &t)) &&
                 SUCCEEDED(ui_->add_NavigationStarting(Callback<ICoreWebView2NavigationStartingEventHandler>(
-                    [](ICoreWebView2*, ICoreWebView2NavigationStartingEventArgs* a) -> HRESULT {
+                    [this](ICoreWebView2*, ICoreWebView2NavigationStartingEventArgs* a) -> HRESULT {
                         LPWSTR uri = nullptr;
                         a->get_Uri(&uri);
-                        if (take(uri) != kUiStart) a->put_Cancel(TRUE);  // e.g. a file dropped on the window
+                        // The interface loads once. Any later navigation (a file dropped on the window, a reload, back)
+                        // would throw away the open project, the page and every unsaved change (owner's finding of
+                        // 2026-11-28: "Aktualisieren" in the context menu).
+                        if (take(uri) != kUiStart || uiLoaded_) a->put_Cancel(TRUE);
+                        else uiLoaded_ = true;
                         return S_OK;
                     }).Get(), &t)) &&
+                trimUiContextMenu(ui_.Get()) &&
                 SUCCEEDED(ui_->add_FrameNavigationStarting(Callback<ICoreWebView2NavigationStartingEventHandler>(
                     [](ICoreWebView2*, ICoreWebView2NavigationStartingEventArgs* a) -> HRESULT {
                         LPWSTR uri = nullptr;
@@ -707,7 +771,7 @@ void App::createPreview() {
                         previewZoomKey(zoomDir);
                         return S_OK;
                     }
-                    const char* name = (ctrl && key == 'S') ? "save" : (ctrl && key == 'F') ? "find" : key == VK_F3 ? "findNext" : nullptr;
+                    const char* name = (ctrl && key == 'S') ? "save" : (ctrl && key == 'F') ? "find" : (ctrl && key == 'P') ? "print" : key == VK_F3 ? "findNext" : nullptr;
                     if (!name || !uiController_) return S_OK;
                     a->put_Handled(TRUE);
                     uiController_->MoveFocus(COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC);
@@ -913,6 +977,20 @@ void App::onUiMessage(const Json& m) {
         if (const auto segs = pathSegments(m.at("page").str())) copyPicture(m.at("token").str(), *segs, m.at("op").num());
     } else if (type == "viewInBrowser") {
         if (const auto segs = pathSegments(m.at("path").str())) viewInBrowser(*segs);
+    } else if (type == "revealPage") {
+        if (const auto segs = pathSegments(m.at("path").str()); segs && kindOf(segs->back()) == FileKind::Page) revealPage(*segs);
+    } else if (type == "deletePage") {
+        const auto segs = pathSegments(m.at("path").str());
+        const auto& text = m.at("base").str();
+        const auto base = parseFingerprint(text);
+        const double id = m.at("id").num();
+        if (segs && kindOf(segs->back()) == FileKind::Page && (text.empty() || base)) deletePage(*segs, base, id);
+        else post(Json::object().set("type", "deletedPage").set("id", id).set("message", "Der Dateiname oder der Stand der Datei ist ungültig."));
+    } else if (type == "printCode") {
+        ComPtr<ICoreWebView2_16> printable;
+        if (!ui_ || FAILED(ui_.As(&printable)) || FAILED(printable->ShowPrintUI(COREWEBVIEW2_PRINT_DIALOG_KIND_BROWSER))) {
+            postError("Drucken hat nicht geklappt", "Die Druckvorschau konnte nicht geöffnet werden.");
+        }
     } else if (type == "rescue") {
         const double id = m.at("id").num();
         if (const auto segs = pathSegments(m.at("path").str())) rescue(*segs, m.at("text").str(), id);
@@ -1261,6 +1339,67 @@ void App::viewInBrowser(const Segments& segs) {
             if (r <= 32) postError("Der Browser konnte nicht geöffnet werden", "Öffne die Datei im Explorer mit einem Doppelklick.");
         });
     })) postError("Der Browser wurde nicht geöffnet", kWorkersBusy);
+}
+
+void App::revealPage(const Segments& segs) {
+    const auto bound = boundary_;
+    const UINT64 gen = projectGen_;
+    const std::wstring path = joinPath(root_, segs);
+    if (!fileWorkers_.submit([this, path, bound, gen]() {
+        const auto rootFinal = rootOf(bound);
+        CheckedFile file;
+        const DWORD e = rootFinal.empty() ? ERROR_PATH_NOT_FOUND : file.open(path, rootFinal);
+        const auto folder = e == ERROR_SUCCESS ? resolvedPath(parentOf(path)) : std::nullopt;
+        const auto final = e == ERROR_SUCCESS ? resolvedPath(path) : std::nullopt;
+        const bool inside = folder && final && within(rootFinal, *final)
+                            && (CompareStringOrdinal(folder->c_str(), -1, rootFinal.c_str(), -1, TRUE) == CSTR_EQUAL || within(rootFinal, *folder));
+        runLater([this, gen, e, final, inside]() {
+            if (gen != projectGen_) return;
+            if (!inside) {
+                postError("Der Ordner wurde nicht geöffnet", errorText(e != ERROR_SUCCESS ? e : ERROR_OUTSIDE_PROJECT));
+                return;
+            }
+            // The shell expects a regular DOS or UNC name. Explorer opens the folder with the file selected.
+            const std::wstring shellPath = final->starts_with(L"\\\\?\\UNC\\") ? L"\\\\" + final->substr(8)
+                                         : final->starts_with(L"\\\\?\\") ? final->substr(4) : *final;
+            PIDLIST_ABSOLUTE item = nullptr;
+            HRESULT hr = SHParseDisplayName(shellPath.c_str(), nullptr, &item, 0, nullptr);
+            if (SUCCEEDED(hr)) {
+                hr = SHOpenFolderAndSelectItems(item, 0, nullptr, 0);
+                CoTaskMemFree(item);
+            }
+            if (FAILED(hr)) postError("Der Ordner konnte nicht geöffnet werden", "Versuche es direkt im Explorer.");
+        });
+    })) postError("Der Ordner wurde nicht geöffnet", kWorkersBusy);
+}
+
+void App::deletePage(const Segments& segs, std::optional<Fingerprint> base, double id) {
+    const auto bound = boundary_;
+    const UINT64 gen = projectGen_;
+    const std::wstring path = joinPath(root_, segs);
+    if (!fileWorkers_.submit([this, path, bound, gen, base, id]() {
+        std::string message;
+        bool forGood = false;
+        {
+            CheckedFile file;
+            DWORD e = file.open(path, rootOf(bound), true);
+            // A file larger than the Recycle Bin would be deleted for good (see recycleFile); a page the editor
+            // opens is far smaller than any Recycle Bin, so larger files are left to the Explorer.
+            if (e == ERROR_SUCCESS && file.size() > kMaxPageBytes) e = ERROR_NO_RECYCLE_BIN;
+            if (e == ERROR_SUCCESS && base) {
+                const auto contents = file.readAll(kMaxPageBytes);
+                e = contents.error;
+                if (e == ERROR_SUCCESS && fingerprintOf(contents.bytes) != *base) message = "Die Datei wurde inzwischen geändert. Öffne sie neu und prüfe sie vor dem Löschen.";
+            }
+            if (e == ERROR_SUCCESS && message.empty()) e = file.recycle(&forGood);
+            if (e != ERROR_SUCCESS) message = errorText(e);
+        }  // release the handle before scanning the folder again
+        runLater([this, gen, id, forGood, message = std::move(message)]() {
+            if (gen != projectGen_) return;
+            post(Json::object().set("type", "deletedPage").set("id", id).set("message", message).set("forGood", forGood));
+            if (message.empty()) rescan();
+        });
+    }, true)) post(Json::object().set("type", "deletedPage").set("id", id).set("message", kWorkersBusy));
 }
 
 // ================================================================ page view

@@ -12,10 +12,11 @@ import { decodeFileBytes, encodeFileText, escapeAttr, MAX_FILE_BYTES } from './s
 
 const $ = (id) => document.getElementById(id);
 const els = {};
-for (const id of ['version', 'versionBottom', 'bProject', 'bProject2', 'bNew', 'bOpen', 'bSave', 'bSaveAs', 'bUndo', 'bRedo', 'bFind', 'bPicture', 'bBrowser',
+for (const id of ['version', 'versionBottom', 'bTheme', 'ninjaLogo', 'bProject', 'bProject2', 'bNew', 'bOpen', 'bSave', 'bSaveAs', 'bUndo', 'bRedo', 'bFind', 'bPicture', 'bBrowser',
   'docName', 'docState', 'bRescue', 'work', 'projectName', 'bFold', 'files', 'pos', 'findBar', 'findText', 'bFindPrev', 'bFindNext', 'findCount', 'bFindClose',
   'srcBox', 'gutterIn', 'hlIn', 'marksIn', 'src', 'split', 'srcPane', 'pvPane', 'notes', 'bNotes', 'noteList', 'pvSlot', 'welcome', 'status', 'dlg', 'dlgTitle', 'dlgBody', 'dlgButtons',
-  'visualFrame', 'visualHint', 'visualTools', 'visualCommands', 'pageTitle', 'bColor', 'colorBar', 'bColorMenu', 'palette', 'bHelp', 'bPickTable']) els[id] = $(id);
+  'visualFrame', 'visualHint', 'visualTools', 'visualCommands', 'pageTitle', 'bColor', 'colorBar', 'bColorMenu', 'palette', 'bHelp', 'bPickTable',
+  'fileMenu', 'bRevealFile', 'bDeleteFile', 'bPrint', 'printCode']) els[id] = $(id);
 
 const PREVIEW_DELAY = 300;
 const RESCUE_AFTER = 3000;  // a save on its way this long offers a rescue copy
@@ -33,6 +34,7 @@ const state = {
   afterSave: null,      // { what, action } to run once the save in progress has succeeded
   saveId: 0,
   opening: 0,           // op of the open or new page on its way (0: none); only its answer is taken
+  deleting: null,       // confirmed deletion waiting for the native result
   picture: null,        // { op, doc } of the picture being chosen
   opId: 0,
   picking: false,       // a system file dialog was asked for and has not closed yet (one at a time)
@@ -204,6 +206,7 @@ async function whenSettled(what, action) {
 // Asks the core to open a page (`openFile`, `openDialog`, `newPage`). Only the answer to the latest
 // request is taken, and the code field is locked until it comes, so nothing typed meanwhile is replaced.
 function requestOpen(msg) {
+  if (state.deleting?.path && state.deleting.path === msg.path) return;
   if (msg.type === 'openDialog' && !startPicking()) return;
   const op = ++state.opId;
   state.opening = op;
@@ -247,6 +250,7 @@ function reportUnsaved(unsaved, open) {
 
 function updateChrome() {
   const doc = state.doc;
+  const deleting = !!doc && state.deleting?.path === doc.path;
   els.docName.textContent = doc ? doc.path : '';
   const d = dirty();
   reportUnsaved(!!doc && (d || state.sending !== null), !!doc);
@@ -254,14 +258,15 @@ function updateChrome() {
   els.docState.classList.toggle('dirty', !!doc && (d || state.sending !== null));
   document.title = (doc ? (d ? '● ' : '') + doc.name + ' – ' : '') + 'Markup Ninja';
   els.bNew.disabled = !state.project;
-  els.bSave.disabled = !doc || state.sending !== null;
-  els.bSaveAs.disabled = !doc || state.sending !== null || state.picking;
+  els.bSave.disabled = !doc || deleting || state.sending !== null;
+  els.bSaveAs.disabled = !doc || deleting || state.sending !== null || state.picking;
   els.bProject.disabled = els.bProject2.disabled = els.bOpen.disabled = state.picking;
   els.bRescue.hidden = !(doc && state.sending && state.sending.long && state.sending.doc === doc);
   els.bRescue.disabled = state.rescuing;
   els.bUndo.disabled = !doc || !editor.canUndo();
   els.bRedo.disabled = !doc || !editor.canRedo();
   els.bFind.disabled = !doc;
+  els.bPrint.disabled = !doc;
   els.bPicture.disabled = !doc || state.picking;
   els.bBrowser.disabled = !doc;
   els.welcome.hidden = !!doc;
@@ -316,6 +321,7 @@ els.split.addEventListener('pointerdown', (e) => {
 });
 
 els.bFold.addEventListener('click', () => {
+  closeFileMenu();
   const folded = els.work.classList.toggle('folded');
   els.bFold.textContent = folded ? '»' : '«';
   els.bFold.title = folded ? 'Liste ausklappen' : 'Liste einklappen';
@@ -325,7 +331,81 @@ els.bFold.addEventListener('click', () => {
 
 // ---------------------------------------------------------------- project list
 
+let projectGeneration = 0;
+let contextPage = null;
+
+function closeFileMenu(refocus = false) {
+  if (refocus) contextPage?.row.focus();
+  contextPage = null;
+  els.fileMenu.hidden = true;
+}
+
+function showFileMenu(event, path, row) {
+  event.preventDefault();
+  palette.close(false);
+  contextPage = { path, row, generation: projectGeneration };
+  const anchor = row.getBoundingClientRect();
+  const x = event.clientX || anchor.left, y = event.clientY || anchor.bottom;
+  const menu = els.fileMenu;
+  menu.hidden = false;
+  menu.style.left = Math.max(4, Math.min(x, innerWidth - menu.offsetWidth - 4)) + 'px';
+  menu.style.top = Math.max(4, Math.min(y, innerHeight - menu.offsetHeight - 4)) + 'px';
+  els.bDeleteFile.disabled = !!state.deleting;
+  els.bRevealFile.focus();
+}
+
+async function confirmDelete({ path, generation }) {
+  if (state.deleting || state.sending || state.opening || state.picking) {
+    setStatus('Warte, bis der laufende Vorgang fertig ist.', true);
+    return;
+  }
+  const doc = state.doc?.path === path ? state.doc : null;
+  if (doc && !settlePage()) return;
+  const revision = editor.revision;
+  const changeWarning = doc && dirty() ? ' Deine ungespeicherten Änderungen gehen dabei verloren.' : '';
+  const answer = await ask('HTML-Datei löschen?', 'Möchtest du „' + path + '“ löschen? Sie kommt in den Papierkorb.' + changeWarning, [
+    { label: 'Abbrechen', value: 'cancel', primary: true }, { label: 'Löschen', value: 'delete' },
+  ]);
+  if (answer !== 'delete' || generation !== projectGeneration || !state.project?.files.some((file) => file.path === path && file.kind === 'page')) return;
+  const id = ++state.opId;
+  state.deleting = { id, path, doc, revision };
+  send({ type: 'deletePage', id, path, base: doc?.base || '' });
+  setStatus('Kommt in den Papierkorb: ' + path);
+  updateChrome();
+}
+
+els.bRevealFile.addEventListener('click', () => {
+  if (!contextPage) return;
+  const { path } = contextPage;
+  closeFileMenu(true);
+  send({ type: 'revealPage', path });
+});
+els.bDeleteFile.addEventListener('click', () => {
+  if (!contextPage) return;
+  const page = contextPage;
+  closeFileMenu(true);
+  confirmDelete(page);
+});
+els.fileMenu.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape') { e.preventDefault(); closeFileMenu(true); return; }
+  // ↑ and ↓ move between the entries as well as Tab (owner's wish of 2026-11-28), Home and End to the first and last
+  const steps = { ArrowDown: 1, ArrowUp: -1, Home: 'first', End: 'last' };
+  if (!(e.key in steps)) return;
+  e.preventDefault();
+  const items = [...els.fileMenu.querySelectorAll('button')].filter((b) => !b.disabled);
+  if (!items.length) return;
+  const step = steps[e.key], at = items.indexOf(document.activeElement), last = items.length - 1;
+  const next = step === 'first' ? 0 : step === 'last' ? last : at < 0 ? (step > 0 ? 0 : last) : (at + step + items.length) % items.length;
+  items[next].focus();
+});
+els.fileMenu.addEventListener('focusout', (e) => {
+  if (e.relatedTarget && !els.fileMenu.contains(e.relatedTarget) && e.relatedTarget !== contextPage?.row) closeFileMenu();
+});
+addEventListener('pointerdown', (e) => { if (contextPage && !els.fileMenu.contains(e.target)) closeFileMenu(); }, true);
+addEventListener('resize', () => closeFileMenu());
+
 function renderFiles() {
+  closeFileMenu();
   els.files.replaceChildren();
   const p = state.project;
   els.projectName.textContent = p ? p.name : 'Kein Projektordner';
@@ -367,9 +447,13 @@ function renderFiles() {
     if (f.kind === 'page') {
       li.tabIndex = 0;
       li.setAttribute('role', 'button');
+      li.addEventListener('contextmenu', (e) => showFileMenu(e, f.path, li));
       const open = () => { if (!state.doc || state.doc.path !== f.path) whenSettled('du eine andere Seite öffnest', () => requestOpen({ type: 'openFile', path: f.path })); };
       li.addEventListener('click', open);
-      li.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); open(); } });
+      li.addEventListener('keydown', (e) => {
+        if (e.key === 'ContextMenu' || (e.shiftKey && e.key === 'F10')) showFileMenu(e, f.path, li);
+        else if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); open(); }
+      });
     }
     els.files.appendChild(li);
   }
@@ -480,6 +564,11 @@ async function openedFile(msg) {
 // conflict) writes a new file and never replaces one.
 function startSave(type, createOnly) {
   if (!state.doc || state.sending !== null || (type === 'saveAs' && state.picking)) return;
+  if (state.deleting?.path === state.doc.path) {
+    state.afterSave = null;
+    setStatus('Diese Datei wird gerade gelöscht.', true);
+    return;
+  }
   if (!settlePage()) return;
   const raw = editor.raw, bytes = (state.doc.bom ? '\ufeff' : '') + raw;
   if (new TextEncoder().encode(bytes).length > MAX_FILE_BYTES) {
@@ -706,6 +795,13 @@ els.bFindClose.addEventListener('click', closeFind);
 // ---------------------------------------------------------------- buttons and keys
 
 const openProject = () => whenSettled('du einen anderen Projektordner öffnest', () => { if (startPicking()) send({ type: 'openProject' }); });
+els.bTheme.addEventListener('pointerdown', (e) => e.preventDefault());
+els.bTheme.addEventListener('click', () => {
+  const dark = document.body.dataset.theme !== 'dark';
+  document.body.dataset.theme = dark ? 'dark' : 'light';
+  els.bTheme.setAttribute('aria-pressed', String(dark));
+  els.ninjaLogo.src = dark ? 'assets/ninja-logo-dark.svg' : 'assets/ninja-logo.svg';
+});
 els.bProject.addEventListener('click', openProject);
 els.bProject2.addEventListener('click', openProject);
 els.bOpen.addEventListener('click', () => whenSettled('du eine andere Seite öffnest', () => requestOpen({ type: 'openDialog' })));
@@ -748,6 +844,24 @@ els.bPicture.addEventListener('click', () => {
 els.bBrowser.addEventListener('click', viewInBrowser);
 els.bRescue.addEventListener('click', rescue);
 els.bHelp.addEventListener('click', showHelp);
+// The printout: the code, with the file name at the top and the page number at the bottom. These page margin boxes
+// of our own replace the automatic header and footer of the print preview (date, window title with "●", the
+// internal address of the interface), which a pupil cannot use (owner's wish of 2026-11-28).
+const cssString = (text) => '"' + text.replace(/[\\"]/g, '\\$&').replace(/[\u0000-\u001f\u007f]/g, ' ') + '"';
+// A constructed style sheet: the interface's policy (style-src 'self') allows no inline <style>.
+const printPage = new CSSStyleSheet();
+document.adoptedStyleSheets = [...document.adoptedStyleSheets, printPage];
+const fillPrintCode = () => {
+  els.printCode.textContent = state.doc ? editor.text : '';
+  printPage.replaceSync(state.doc ? '@page { @top-left { content: ' + cssString(state.doc.path) + '; } }' : '');
+};
+function printSource() {
+  if (!state.doc || !settlePage()) return;
+  fillPrintCode();
+  send({ type: 'printCode' });
+}
+els.bPrint.addEventListener('click', printSource);
+addEventListener('beforeprint', fillPrintCode);
 
 // ---------------------------------------------------------------- zoom (wish W2)
 
@@ -783,6 +897,7 @@ function handleShortcut(e) {
   if (zoomKey !== undefined) { e.preventDefault(); zoomStep(paneOf(e), zoomKey); }
   else if (ctrl && !e.altKey && key === 's') { e.preventDefault(); if (e.shiftKey) saveAs(); else save(); }
   else if (ctrl && !e.altKey && key === 'f') { e.preventDefault(); openFind(); }
+  else if (ctrl && !e.altKey && key === 'p') { e.preventDefault(); printSource(); }
   else if (e.key === 'F3') { e.preventDefault(); if (els.findBar.hidden) openFind(); else findStep(e.shiftKey ? -1 : 1); }
   else if (e.key === 'F1' && !ctrl && !e.altKey) { e.preventDefault(); showHelp(); }
   return e.defaultPrevented;
@@ -814,6 +929,8 @@ const handlers = {
   },
   // A new project folder: the page of the previous one is closed before anything of the new one arrives.
   projectChanged(m) {
+    projectGeneration++;
+    state.deleting = null;
     state.project = { name: m.name, files: [] };
     state.doc = null;
     state.missing = [];
@@ -835,9 +952,12 @@ const handlers = {
     editor.focus();
     if (m.key === 'save') save();
     else if (m.key === 'find') openFind();
+    else if (m.key === 'print') printSource();
     else if (m.key === 'findNext') { if (els.findBar.hidden) openFind(); else findStep(1); }
   },
   projectClosed(m) {
+    projectGeneration++;
+    state.deleting = null;
     state.project = null;
     state.doc = null;
     editor.clear();
@@ -863,6 +983,40 @@ const handlers = {
     openingDone();
     updateChrome();
     if (m.title) { setStatus(''); tell(m.title, m.message || ''); }
+  },
+  deletedPage(m) {
+    const pending = state.deleting;
+    if (!pending || pending.id !== m.id) return;
+    state.deleting = null;
+    if (m.message) {
+      setStatus('Datei nicht gelöscht.', true);
+      updateChrome();
+      tell('Die Datei konnte nicht gelöscht werden', m.message);
+      return;
+    }
+    state.project.files = state.project.files.filter((file) => file.path !== pending.path);
+    if (state.doc?.path === pending.path) {
+      if (state.doc === pending.doc && visual.flush() && editor.revision === pending.revision) {
+        state.doc = null;
+        state.picture = null;
+        state.missing = [];
+        state.problems = [];
+        els.findBar.hidden = true;
+        editor.clear();
+        visual.refresh();
+        renderNotes();
+        reportLayout();
+      } else {
+        state.doc.savedRaw = null;
+        setStatus('Datei gelöscht. Speichere deinen Text unter einem neuen Namen.', true);
+        renderFiles();
+        return;
+      }
+    }
+    renderFiles();
+    // forGood: Windows deleted the file instead of moving it (see recycleFile in winutil.cpp); said as it is
+    if (m.forGood) setStatus('Gelöscht, aber nicht im Papierkorb (Windows hat sie endgültig gelöscht): ' + pending.path, true);
+    else setStatus('In den Papierkorb verschoben: ' + pending.path);
   },
   missing(m) {
     if (!state.doc || m.path !== state.doc.path) return;

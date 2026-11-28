@@ -56,6 +56,8 @@ private:
     void pickPicture(const Segments& page, double op);
     void copyPicture(const std::string& token, const Segments& page, double op);
     void viewInBrowser(const Segments& segs);
+    void revealPage(const Segments& segs);
+    void deletePage(const Segments& segs, std::optional<Fingerprint> base, double id);
     void rescue(const Segments& page, std::string bytes, double id);
     bool claimDialog(const Json& m);
     void refuseDialog(const Json& m);
@@ -102,6 +104,7 @@ private:
     ComPtr<ICoreWebView2Environment> env_;
     ComPtr<ICoreWebView2Controller> uiController_;
     ComPtr<ICoreWebView2> ui_;
+    bool uiLoaded_ = false;  // the interface started loading once; later navigations are refused
     ComPtr<ICoreWebView2Controller> pvController_;
     ComPtr<ICoreWebView2> pv_;
     bool uiReady_ = false;
