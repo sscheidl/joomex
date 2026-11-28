@@ -1,5 +1,7 @@
 # Review request: HTML School Editor for Windows 0.1.0-alpha.10 and alpha.11, and the open cases
 
+*Note (2026-11-28): the folder is now `markup-ninja/`; the paths, branches and commands below are as they were at the time of this request.*
+
 Implementer of alpha.10 and alpha.11: Claude Code. Reviewer: Codex. Requested by the owner of this repository on 2026-11-26. (The first request, for alpha.1, is in the history: `git show 36c0905:html-school-editor-win/docs/REVIEW_REQUEST.md`.)
 
 ## Re-review of alpha.12 (added 2026-11-26)

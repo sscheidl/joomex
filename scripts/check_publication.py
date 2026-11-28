@@ -8,8 +8,8 @@ sources that differ from HEAD are findings. Entry count and declared sizes are b
 not depend on the archive's compression. The check imports each project's build.py: run it only on a trusted checkout.
 
 * binary files only under */media/vendor/ and only when the file's SHA-256 matches that project's dependencies.json
-* one exception (owner's decision of 2026-11-27, issue #34): the first-party branding graphics of html-school-editor-win/
-  listed in html-school-editor-win/branding-assets.json, only at the approved paths (ui/assets/<name>.png|webp|jpg|ico
+* one exception (owner's decision of 2026-11-27, issue #34): the first-party branding graphics of markup-ninja/
+  listed in markup-ninja/branding-assets.json, only at the approved paths (ui/assets/<name>.png|webp|jpg|ico
   and src/win/markup-ninja.ico), each with its SHA-256, a size cap of at most 1 MiB and a content signature that
   matches its suffix; the private deny-list still scans them
 * no file above 1 MiB unless it is such a verified vendor file
@@ -88,9 +88,9 @@ def load_denylist(path: str | None, root: Path) -> list[tuple[str, re.Pattern]]:
 # ---------------------------------------------------------------- first-party branding graphics (issue #34)
 # The one exception to "no binaries outside verified vendor files": the Markup Ninja graphics of the Windows editor.
 # Scope, path pattern and file types are fixed here; the manifest only pins the files (path, SHA-256, size cap).
-BRANDING_MANIFEST = 'html-school-editor-win/branding-assets.json'
-BRANDING_DIR = 'html-school-editor-win/ui/assets/'
-BRANDING_ICON = 'html-school-editor-win/src/win/markup-ninja.ico'
+BRANDING_MANIFEST = 'markup-ninja/branding-assets.json'
+BRANDING_DIR = 'markup-ninja/ui/assets/'
+BRANDING_ICON = 'markup-ninja/src/win/markup-ninja.ico'
 BRANDING_TYPES = {'.png': 'png', '.webp': 'webp', '.jpg': 'jpeg', '.jpeg': 'jpeg', '.ico': 'ico'}
 BRANDING_NAME = re.compile(r'[a-z0-9][a-z0-9-]{0,63}\.(?:png|webp|jpe?g|ico)')
 
