@@ -73,7 +73,7 @@ button.primary .ic { stroke: var(--accent-ink); }
 }
 
 /* Text colour: the "A" with the colour chosen last below it, and a narrow button that opens the palette. */
-.colorPick { gap: 0 !important; }
+.colorPick { position: relative; gap: 0 !important; }
 #bColor { flex-direction: column; gap: 0 !important; border-top-right-radius: 0; border-bottom-right-radius: 0; }
 .gl.color { font-weight: 800; font-size: 14px; line-height: 14px; }
 #colorBar { display: block; width: 16px; height: 4px; margin-top: 1px; border-radius: 1px; background: red; }
@@ -88,7 +88,7 @@ button.primary .ic { stroke: var(--accent-ink); }
 #palette .swatch.named span { width: 100%; font-size: 10.5px; line-height: 1.3; background: rgba(255, 255, 255, .85); color: var(--ink); }
 #palette .swatch:hover, #palette .swatch:focus-visible { outline: 2px solid var(--ink); outline-offset: 1px; }
 #palette .palWide { display: block; width: 100%; margin-top: 6px; font-size: 13px; padding: 3px 8px; text-align: left; }
-.offscreen { position: fixed; left: 0; top: 0; width: 1px; height: 1px; opacity: 0; border: 0; padding: 0; pointer-events: none; }
+#colorInput { position: absolute; right: 0; top: 100%; width: 1px; height: 1px; opacity: 0; border: 0; padding: 0; pointer-events: none; }
 #docName { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 34ch; min-width: 7em; flex: 0 1 auto; }
 #docState { font-size: 13px; font-weight: 700; color: var(--saved-ink, #237235); white-space: nowrap; }
 #docState.dirty { color: var(--dirty-ink, #b53b0c); }

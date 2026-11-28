@@ -57,13 +57,13 @@ export function createPalette(els, choose) {
   const grid = document.createElement('div');
   grid.className = 'palGrid';
   for (const row of GRID) for (const [name, value] of row) grid.append(field(value, name));
-  const more = Object.assign(document.createElement('button'), { type: 'button', className: 'palWide', textContent: 'Weitere Farben …', title: 'Eine eigene Farbe im Farbdialog von Windows wählen' });
+  const more = Object.assign(document.createElement('button'), { type: 'button', className: 'palWide', textContent: 'Weitere Farben …', title: 'Eine eigene Farbe wählen' });
   const input = Object.assign(document.createElement('input'), { type: 'color', id: 'colorInput', tabIndex: -1, value: '#c92a2a' });
   input.setAttribute('aria-hidden', 'true');
   const none = Object.assign(document.createElement('button'), { type: 'button', className: 'palWide', textContent: 'Farbe entfernen', title: 'Die Textfarbe der markierten Stelle entfernen' });
   box.replaceChildren(head('Grundfarben'), named, head('Abstufungen'), grid, more, none);
-  input.className = 'offscreen';  // rendered (a hidden input cannot open its dialog), but not seen
-  document.body.append(input);
+  // WebView2 anchors its chooser to this field. Keep it beside the toolbar button from the start.
+  els.bColorMenu.parentElement.append(input);
 
   function showLast() {
     els.colorBar.style.background = last;
@@ -105,10 +105,6 @@ export function createPalette(els, choose) {
   none.addEventListener('click', () => pick(''));
   more.addEventListener('click', () => {
     if (last.startsWith('#')) input.value = last;
-    // The engine opens its colour chooser next to the field: the field (not seen) sits under the button.
-    const r = els.bColorMenu.getBoundingClientRect();
-    input.style.left = r.left + 'px';
-    input.style.top = r.bottom + 'px';
     close(false);
     input.click();  // its answer comes as "change"
   });

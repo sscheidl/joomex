@@ -208,6 +208,12 @@ test('W5: text colour from a palette: named colours, shades as hex, more colours
   const ui = await openPage('<!DOCTYPE html>\r\n<title>T</title>\r\n<p>Hallo Welt</p>\r\n');
   assert.equal(await ui.page.locator('#visualColor').count(), 0, 'no list any more');
   await caret(ui, 'p', 0, 5);
+  const chooserBesideButton = await ui.page.$eval('#colorInput', (input) => {
+    const anchor = input.getBoundingClientRect();
+    const button = document.getElementById('bColorMenu').getBoundingClientRect();
+    return anchor.width > 0 && Math.abs(anchor.right - button.right) <= 1 && Math.abs(anchor.top - button.bottom) <= 1;
+  });
+  assert.ok(chooserBesideButton, 'the engine chooser is anchored to the colour button before its first use');
   await ui.page.click('#bColorMenu');
   assert.equal(await ui.page.isVisible('#palette'), true);
   const named = await ui.page.$$eval('#palette .swatch.named', (b) => b.map((x) => x.getAttribute('aria-label')));
