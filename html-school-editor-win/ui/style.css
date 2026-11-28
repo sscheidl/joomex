@@ -11,26 +11,27 @@ html, body { height: 100%; margin: 0; }
 body { display: flex; flex-direction: column; color: var(--ink); background: var(--panel); font: 15px/1.4 "Segoe UI", system-ui, Arial, sans-serif; overflow: hidden; }
 [hidden] { display: none !important; }
 
-button { font: inherit; color: var(--ink); background: #fff; border: 1px solid var(--line); border-radius: 6px; padding: 5px 11px; cursor: pointer; white-space: nowrap; }
+button { font: inherit; color: var(--ink); background: var(--button-bg, #fff); border: 1px solid var(--line); border-radius: 6px; padding: 5px 11px; cursor: pointer; white-space: nowrap; }
 button:hover:not(:disabled) { border-color: var(--accent); background: var(--hover-bg); }
 button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-visible { outline: 3px solid var(--focus-ring); outline-offset: 1px; }
 button:disabled { color: var(--inactive); cursor: default; }
 button.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); font-weight: 600; }
 button.primary:hover:not(:disabled) { background: var(--accent-hover); border-color: var(--accent-hover); }
-button.primary:disabled { background: #a6c8ce; border-color: #a6c8ce; color: #405866; }
-button.insert { background: #e0f4f4; border-color: #78bec7; color: var(--accent-hover); font-weight: 600; }
-button.insert:hover:not(:disabled) { background: #c9eaec; border-color: var(--accent); }
-button.insert:disabled { background: #f1f7f8; border-color: var(--line); color: var(--inactive); }
+button.primary:disabled { background: var(--primary-disabled-bg, #a6c8ce); border-color: var(--primary-disabled-bg, #a6c8ce); color: var(--primary-disabled-ink, #405866); }
+button.insert { background: var(--insert-bg, #e0f4f4); border-color: var(--insert-border, #78bec7); color: var(--accent-hover); font-weight: 600; }
+button.insert:hover:not(:disabled) { background: var(--insert-hover-bg, #c9eaec); border-color: var(--accent); }
+button.insert:disabled { background: var(--button-bg, #f1f7f8); border-color: var(--line); color: var(--inactive); }
 button.small { padding: 1px 8px; font-size: 13px; }
 
 /* Header: two rows across the window. Every control of both rows has the same height. */
 :root { --ctl: 30px; }
-#top { background: #fff; border-bottom: 1px solid var(--line); }
+#top { background: var(--toolbar-bg, #fff); color: var(--ink); border-bottom: 1px solid var(--line); }
 #top .bar { display: flex; align-items: center; gap: 8px; padding: 5px 12px; flex-wrap: wrap; }
 #topFiles { flex-wrap: nowrap; }
 #topEdit { border-top: 1px solid var(--line); background: var(--panel); }
-/* The wordmark: the logo (30 pixels, decorative next to the name) and "Markup" in navy, "Ninja" in deep teal. */
+/* The 30 px logo toggles the editor frame's colour scheme. */
 .brand { display: flex; align-items: center; gap: 7px; margin-right: 4px; }
+#top #bTheme { flex: none; width: 30px; height: 30px; padding: 0; border: 0; background: transparent; }
 .brand img { flex: none; width: 30px; height: 30px; object-fit: contain; }
 .brandText { display: flex; flex-direction: column; line-height: 1.15; }
 .brand strong { font-size: 17px; color: var(--navy); white-space: nowrap; }
@@ -89,8 +90,8 @@ button.primary .ic { stroke: var(--accent-ink); }
 #palette .palWide { display: block; width: 100%; margin-top: 6px; font-size: 13px; padding: 3px 8px; text-align: left; }
 .offscreen { position: fixed; left: 0; top: 0; width: 1px; height: 1px; opacity: 0; border: 0; padding: 0; pointer-events: none; }
 #docName { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 34ch; min-width: 7em; flex: 0 1 auto; }
-#docState { font-size: 13px; font-weight: 700; color: #237235; white-space: nowrap; }
-#docState.dirty { color: #b53b0c; }
+#docState { font-size: 13px; font-weight: 700; color: var(--saved-ink, #237235); white-space: nowrap; }
+#docState.dirty { color: var(--dirty-ink, #b53b0c); }
 #bRescue { font-size: 13px; background: var(--warn-bg); border-color: #f0c36d; color: var(--warn-ink); font-weight: 600; }
 #dlgBody p.path { font: var(--code); word-break: break-all; user-select: text; background: #f1f3f5; padding: 4px 8px; border-radius: 4px; }
 
@@ -162,9 +163,46 @@ aside { border-right: 1px solid var(--line); background: #f5f8fa; }
 #welcome strong { color: var(--ink); font-size: 17px; }
 #welcome button { margin-top: 14px; }
 
-#bottom { display: flex; justify-content: space-between; gap: 12px; padding: 3px 12px; font-size: 13px; color: var(--soft); background: #f5f8fa; border-top: 1px solid var(--line); }
+#bottom { display: flex; justify-content: space-between; gap: 12px; padding: 3px 12px; font-size: 13px; color: var(--soft); background: var(--status-bg, #f5f8fa); border-top: 1px solid var(--line); }
 #status { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-#status.warn { color: #c92a2a; font-weight: 600; }
+#status.warn { color: var(--status-warn, #c92a2a); font-weight: 600; }
+
+/* Dark colours are scoped to the toolbar and status bar. */
+[data-theme="dark"] #top {
+  --toolbar-bg: #111b2c;
+  --panel: #26354b;
+  --button-bg: #26354b;
+  --line: #53677e;
+  --ink: #eff5fb;
+  --navy: #eff5fb;
+  --soft: #c0cfde;
+  --inactive: #9baec3;
+  --accent: #14b8a6;
+  --accent-ink: #111b2c;
+  --accent-hover: #60ddd0;
+  --hover-bg: #354963;
+  --selected-bg: #3a5269;
+  --focus-ring: #00d9d5;
+  --primary-disabled-bg: #354c57;
+  --primary-disabled-ink: #b0c6cf;
+  --insert-bg: #26354b;
+  --insert-border: #51798a;
+  --insert-hover-bg: #354963;
+  --saved-ink: #86dfa4;
+  --dirty-ink: #ffc093;
+}
+[data-theme="dark"] #top select,
+[data-theme="dark"] #pageTitle { background: var(--toolbar-bg); color: var(--ink); }
+[data-theme="dark"] button.primary:disabled .ic { stroke: currentColor; }
+[data-theme="dark"] #pageTitle::placeholder,
+[data-theme="dark"] #pageTitle[readonly],
+[data-theme="dark"] #pageTitle:disabled { color: var(--soft); }
+[data-theme="dark"] #bottom {
+  --status-bg: #111b2c;
+  --line: #53677e;
+  --soft: #c0cfde;
+  --status-warn: #ffabab;
+}
 
 dialog { border: 1px solid var(--line); border-radius: 10px; padding: 18px 20px; max-width: min(560px, 92vw); box-shadow: 0 8px 32px rgba(0, 0, 0, .25); color: var(--ink); }
 dialog::backdrop { background: rgba(33, 37, 41, .35); }

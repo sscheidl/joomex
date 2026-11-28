@@ -12,7 +12,7 @@ import { decodeFileBytes, encodeFileText, escapeAttr, MAX_FILE_BYTES } from './s
 
 const $ = (id) => document.getElementById(id);
 const els = {};
-for (const id of ['version', 'versionBottom', 'bProject', 'bProject2', 'bNew', 'bOpen', 'bSave', 'bSaveAs', 'bUndo', 'bRedo', 'bFind', 'bPicture', 'bBrowser',
+for (const id of ['version', 'versionBottom', 'bTheme', 'ninjaLogo', 'bProject', 'bProject2', 'bNew', 'bOpen', 'bSave', 'bSaveAs', 'bUndo', 'bRedo', 'bFind', 'bPicture', 'bBrowser',
   'docName', 'docState', 'bRescue', 'work', 'projectName', 'bFold', 'files', 'pos', 'findBar', 'findText', 'bFindPrev', 'bFindNext', 'findCount', 'bFindClose',
   'srcBox', 'gutterIn', 'hlIn', 'marksIn', 'src', 'split', 'srcPane', 'pvPane', 'notes', 'bNotes', 'noteList', 'pvSlot', 'welcome', 'status', 'dlg', 'dlgTitle', 'dlgBody', 'dlgButtons',
   'visualFrame', 'visualHint', 'visualTools', 'visualCommands', 'pageTitle', 'bColor', 'colorBar', 'bColorMenu', 'palette', 'bHelp', 'bPickTable']) els[id] = $(id);
@@ -706,6 +706,13 @@ els.bFindClose.addEventListener('click', closeFind);
 // ---------------------------------------------------------------- buttons and keys
 
 const openProject = () => whenSettled('du einen anderen Projektordner öffnest', () => { if (startPicking()) send({ type: 'openProject' }); });
+els.bTheme.addEventListener('pointerdown', (e) => e.preventDefault());
+els.bTheme.addEventListener('click', () => {
+  const dark = document.body.dataset.theme !== 'dark';
+  document.body.dataset.theme = dark ? 'dark' : 'light';
+  els.bTheme.setAttribute('aria-pressed', String(dark));
+  els.ninjaLogo.src = dark ? 'assets/ninja-logo-dark.svg' : 'assets/ninja-logo.svg';
+});
 els.bProject.addEventListener('click', openProject);
 els.bProject2.addEventListener('click', openProject);
 els.bOpen.addEventListener('click', () => whenSettled('du eine andere Seite öffnest', () => requestOpen({ type: 'openDialog' })));
