@@ -1,5 +1,5 @@
 # Downloads the WebView2 SDK named in dependencies.json into third_party/webview2 and checks its SHA-256.
-# Usage (PowerShell, in html-school-editor-win):  powershell -ExecutionPolicy Bypass -File tools\fetch-webview2.ps1
+# Usage (PowerShell, in markup-ninja):  powershell -ExecutionPolicy Bypass -File tools\fetch-webview2.ps1
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 $deps = Get-Content (Join-Path $root 'dependencies.json') -Raw | ConvertFrom-Json

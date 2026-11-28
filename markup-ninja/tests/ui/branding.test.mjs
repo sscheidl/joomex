@@ -134,7 +134,7 @@ test('branding: the SVG logo holds no active content; the picture files are the 
   }
   const served = JSON.parse(fs.readFileSync(path.join(ROOT, 'ui', 'resources.json'), 'utf8')).files;
   assert.equal(served['/assets/ninja-hero.webp'], 'ui/assets/ninja-hero.webp');
-  assert.ok(Object.keys(manifest).includes('html-school-editor-win/ui/assets/ninja-hero.webp'), 'the served picture is an approved one');
+  assert.ok(Object.keys(manifest).includes('markup-ninja/ui/assets/ninja-hero.webp'), 'the served picture is an approved one');
 });
 
 test('branding: the program icon has a light tile, so its dark face is seen on a dark taskbar (alpha.24)', async () => {

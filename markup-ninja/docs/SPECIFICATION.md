@@ -21,7 +21,7 @@ The new program loads the page from its real place on disk. A relative address i
 | D1 | Native Windows program in C++ with the WebView2 engine of Microsoft Edge for the page view. |
 | D2 | Stage 1: the page on the right is shown only; pupils write in the code. Editing on the right (as in the single-file editor) is a later stage. |
 | D3 | A fixed project folder is the base of all relative addresses. |
-| D4 | The program lives in this repository, folder `html-school-editor-win/`. |
+| D4 | The program lives in this repository, folder `markup-ninja/` (until 2026-11-28 `html-school-editor-win/`; renamed by the owner's decision, nothing inside renamed). |
 | D5 | The single-file editor 1.0.0-beta.3 stays in class until this program is ready; only defects are corrected there. |
 | D6 | The code editor is the own source pane of the single-file editor (MIT, own code), in a user interface of HTML, CSS and JavaScript inside WebView2; no Scintilla (answer to Q4). Search and automatic indentation are added to it. |
 | D7 | Built locally on the owner's Windows computer with Visual Studio 2022 (CMake); no CI workflow for now (answer to Q5). |

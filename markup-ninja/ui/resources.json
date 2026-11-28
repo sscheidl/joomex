@@ -1,5 +1,5 @@
 {
-  "comment": "Files of the user interface, served by the program under https://app.example/. Key: path in the program; value: source file relative to this folder (html-school-editor-win/). CMake generates the resource script from this list; the tests stage the same files.",
+  "comment": "Files of the user interface, served by the program under https://app.example/. Key: path in the program; value: source file relative to this folder (markup-ninja/). CMake generates the resource script from this list; the tests stage the same files.",
   "files": {
     "/index.html": "ui/index.html",
     "/edit-frame.html": "ui/edit-frame.html",

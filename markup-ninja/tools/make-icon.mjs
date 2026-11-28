@@ -2,7 +2,7 @@
 // Chromium (Playwright, as for the interface tests) with a transparent outside, packed as an ICO with PNG images.
 // Owner's choice of 2026-11-28: the logo on a white tile with a deep teal rim, so the dark face is seen on a dark
 // taskbar too. After running it, put the new SHA-256 and size into branding-assets.json.
-// Usage, in html-school-editor-win/: node tools/make-icon.mjs
+// Usage, in markup-ninja/: node tools/make-icon.mjs
 import fs from 'node:fs';
 import path from 'node:path';
 import { createRequire } from 'node:module';

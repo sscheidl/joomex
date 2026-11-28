@@ -72,6 +72,10 @@ On that computer Codex found `HKCU\Control Panel\Desktop\AutoEndTasks` = 1. With
 
 ## Corrections
 
+### After 1.0.0-beta.4 (2026-11-28): the folder `markup-ninja/`
+
+* The folder of the program in this repository is `markup-ninja/` (until now `html-school-editor-win/`; owner's decision). Only the folder and the paths that name it were changed: the publication check and its tests, the branding manifest, the root README and RULES, the build notes. Nothing inside was renamed (build target, settings key, data folder, window class, the name "HTML School Editor for Windows" in older notes); the program is unchanged. The release 1.0.0-beta.4 (tag `markup-ninja-v1.0.0-beta.4`) was made before, from the old folder.
+
 ### 1.0.0-beta.4 (2026-11-28): the program file MarkupNinja.exe; Codex's re-review of beta.3
 
 * **Name** (owner): the program file is `MarkupNinja.exe` (`OUTPUT_NAME` in `CMakeLists.txt`, OriginalFilename in the version resource). The build target, the settings key `HKCU\Software\HtmlSchoolEditor`, the data folder `%LOCALAPPDATA%\HtmlSchoolEditor` (WebView2 data, rescue copies) and the window class keep their names (owner, 2026-11-28), so remembered settings and rescue copies stay where they are.

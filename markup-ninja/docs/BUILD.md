@@ -9,7 +9,7 @@ Decision D7: the program is built locally with Visual Studio 2022. Nothing here 
 
 ## WebView2 SDK
 
-In PowerShell, in the folder `html-school-editor-win`:
+In PowerShell, in the folder `markup-ninja`:
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File tools\fetch-webview2.ps1
@@ -19,7 +19,7 @@ The script downloads the package named in `dependencies.json` from nuget.org (or
 
 ## Build
 
-In the "Developer PowerShell for VS 2022", in the folder `html-school-editor-win`:
+In the "Developer PowerShell for VS 2022", in the folder `markup-ninja`:
 
 ```powershell
 cmake -S . -B build -G "Visual Studio 17 2022" -A x64
