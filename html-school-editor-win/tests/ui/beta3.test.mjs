@@ -1,7 +1,7 @@
 // Browser tests of 1.0.0-beta.3: the interface side of Codex's review of beta.2 (2026-11-28, findings 3 and 4) and
 // the owner's wish for the version at the top of "Hilfe". The native parts of beta.3 (the context menu, no reload of
 // the interface, the Recycle Bin size and the file identity) are checked in the core tests and natively. Each test
-// was run against beta.2 (acd3fdf) first and failed there (negative control, see docs/STATUS.md). MOCK of the C++
+// was run against beta.2 (506cf0e) first and failed there (negative control, see docs/STATUS.md). MOCK of the C++
 // core as in ui.test.mjs.
 import test from 'node:test';
 import assert from 'node:assert/strict';
