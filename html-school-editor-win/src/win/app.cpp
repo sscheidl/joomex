@@ -2,6 +2,7 @@
 
 #include <WebView2EnvironmentOptions.h>
 #include <shellapi.h>
+#include <shlobj.h>
 #include <shlwapi.h>
 #include <wrl.h>
 
@@ -1286,20 +1287,25 @@ void App::revealPage(const Segments& segs) {
         CheckedFile file;
         const DWORD e = rootFinal.empty() ? ERROR_PATH_NOT_FOUND : file.open(path, rootFinal);
         const auto folder = e == ERROR_SUCCESS ? resolvedPath(parentOf(path)) : std::nullopt;
-        const bool inside = folder && (CompareStringOrdinal(folder->c_str(), -1, rootFinal.c_str(), -1, TRUE) == CSTR_EQUAL
-                                       || within(rootFinal, *folder));
-        runLater([this, gen, e, folder, inside]() {
+        const auto final = e == ERROR_SUCCESS ? resolvedPath(path) : std::nullopt;
+        const bool inside = folder && final && within(rootFinal, *final)
+                            && (CompareStringOrdinal(folder->c_str(), -1, rootFinal.c_str(), -1, TRUE) == CSTR_EQUAL || within(rootFinal, *folder));
+        runLater([this, gen, e, final, inside]() {
             if (gen != projectGen_) return;
             if (!inside) {
                 postError("Der Ordner wurde nicht geöffnet", errorText(e != ERROR_SUCCESS ? e : ERROR_OUTSIDE_PROJECT));
                 return;
             }
-            // The shell expects a regular DOS or UNC folder name.
-            const std::wstring shellPath = folder->starts_with(L"\\\\?\\UNC\\") ? L"\\\\" + folder->substr(8)
-                                         : folder->starts_with(L"\\\\?\\") ? folder->substr(4) : *folder;
-            if (reinterpret_cast<INT_PTR>(ShellExecuteW(window_, L"explore", shellPath.c_str(), nullptr, nullptr, SW_SHOWNORMAL)) <= 32) {
-                postError("Der Ordner konnte nicht geöffnet werden", "Versuche es direkt im Explorer.");
+            // The shell expects a regular DOS or UNC name. Explorer opens the folder with the file selected.
+            const std::wstring shellPath = final->starts_with(L"\\\\?\\UNC\\") ? L"\\\\" + final->substr(8)
+                                         : final->starts_with(L"\\\\?\\") ? final->substr(4) : *final;
+            PIDLIST_ABSOLUTE item = nullptr;
+            HRESULT hr = SHParseDisplayName(shellPath.c_str(), nullptr, &item, 0, nullptr);
+            if (SUCCEEDED(hr)) {
+                hr = SHOpenFolderAndSelectItems(item, 0, nullptr, 0);
+                CoTaskMemFree(item);
             }
+            if (FAILED(hr)) postError("Der Ordner konnte nicht geöffnet werden", "Versuche es direkt im Explorer.");
         });
     })) postError("Der Ordner wurde nicht geöffnet", kWorkersBusy);
 }
@@ -1310,20 +1316,24 @@ void App::deletePage(const Segments& segs, std::optional<Fingerprint> base, doub
     const std::wstring path = joinPath(root_, segs);
     if (!fileWorkers_.submit([this, path, bound, gen, base, id]() {
         std::string message;
+        bool forGood = false;
         {
             CheckedFile file;
             DWORD e = file.open(path, rootOf(bound), true);
+            // A file larger than the Recycle Bin would be deleted for good (see recycleFile); a page the editor
+            // opens is far smaller than any Recycle Bin, so larger files are left to the Explorer.
+            if (e == ERROR_SUCCESS && file.size() > kMaxPageBytes) e = ERROR_NO_RECYCLE_BIN;
             if (e == ERROR_SUCCESS && base) {
                 const auto contents = file.readAll(kMaxPageBytes);
                 e = contents.error;
                 if (e == ERROR_SUCCESS && fingerprintOf(contents.bytes) != *base) message = "Die Datei wurde inzwischen geändert. Öffne sie neu und prüfe sie vor dem Löschen.";
             }
-            if (e == ERROR_SUCCESS && message.empty()) e = file.remove();
+            if (e == ERROR_SUCCESS && message.empty()) e = file.recycle(&forGood);
             if (e != ERROR_SUCCESS) message = errorText(e);
         }  // release the handle before scanning the folder again
-        runLater([this, gen, id, message = std::move(message)]() {
+        runLater([this, gen, id, forGood, message = std::move(message)]() {
             if (gen != projectGen_) return;
-            post(Json::object().set("type", "deletedPage").set("id", id).set("message", message));
+            post(Json::object().set("type", "deletedPage").set("id", id).set("message", message).set("forGood", forGood));
             if (message.empty()) rescan();
         });
     }, true)) post(Json::object().set("type", "deletedPage").set("id", id).set("message", kWorkersBusy));

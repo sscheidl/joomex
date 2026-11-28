@@ -111,9 +111,9 @@ DWORD checkParentWithin(const std::wstring& path, const std::wstring& rootFinal)
 
 DWORD CheckedFile::open(const std::wstring& path, const std::wstring& rootFinal, bool forDeletion) {
     if (forDeletion && rootFinal.empty()) return ERROR_PATH_NOT_FOUND;
-    // Deletion checks the actual directory entry and holds it against writes and renames until the call returns.
-    const DWORD access = GENERIC_READ | (forDeletion ? DELETE : 0);
-    const DWORD share = forDeletion ? FILE_SHARE_READ : FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE;
+    // Deletion checks the actual directory entry (no link followed) and holds it against writes while it is checked.
+    const DWORD access = GENERIC_READ;
+    const DWORD share = forDeletion ? FILE_SHARE_READ | FILE_SHARE_DELETE : FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE;
     const DWORD flags = forDeletion ? FILE_FLAG_OPEN_REPARSE_POINT : FILE_FLAG_SEQUENTIAL_SCAN;
     h_ = CreateFileW(path.c_str(), access, share, nullptr, OPEN_EXISTING, flags, nullptr);
     if (h_ == INVALID_HANDLE_VALUE) return GetLastError();
@@ -124,6 +124,7 @@ DWORD CheckedFile::open(const std::wstring& path, const std::wstring& rootFinal,
     if (!rootFinal.empty()) {
         const auto final = finalPathOf(h_, !forDeletion);
         if (!final || !within(rootFinal, *final)) return ERROR_OUTSIDE_PROJECT;
+        if (forDeletion) final_ = *final;
     }
     size_ = (static_cast<ULONGLONG>(info.nFileSizeHigh) << 32) | info.nFileSizeLow;
     time_ = info.ftLastWriteTime;
@@ -135,9 +136,112 @@ CheckedFile::~CheckedFile() {
     if (h_ != INVALID_HANDLE_VALUE) CloseHandle(h_);
 }
 
-DWORD CheckedFile::remove() {
-    FILE_DISPOSITION_INFO disposition{TRUE};
-    if (!SetFileInformationByHandle(h_, FileDispositionInfo, &disposition, sizeof(disposition))) return GetLastError();
+DWORD CheckedFile::recycle(bool* forGood) {
+    if (final_.empty()) return ERROR_PATH_NOT_FOUND;
+    // The shell works with the path; the check's handle is closed first, so nothing of ours stands in its way. A
+    // change in the moment between goes into the Recycle Bin with the file and can be taken back from there.
+    CloseHandle(h_);
+    h_ = INVALID_HANDLE_VALUE;
+    return recycleFile(final_, forGood);
+}
+
+// ---------------------------------------------------------------- the Recycle Bin
+
+namespace {
+
+// Watches the one delete of recycleFile. The shell clears TSF_DELETE_RECYCLE_IF_POSSIBLE for an item it can
+// only delete for good (a drive without a Recycle Bin, a file too large for it); that delete is stopped before
+// it happens. The sink lives on the stack for one PerformOperations call.
+class RecycleSink final : public IFileOperationProgressSink {
+public:
+    bool seen = false;       // the shell came to the delete
+    bool permanent = false;  // it would have deleted the file for good
+    HRESULT result = E_FAIL;
+
+    IFACEMETHODIMP QueryInterface(REFIID riid, void** ppv) override {
+        if (riid == IID_IUnknown || riid == __uuidof(IFileOperationProgressSink)) {
+            *ppv = static_cast<IFileOperationProgressSink*>(this);
+            AddRef();
+            return S_OK;
+        }
+        *ppv = nullptr;
+        return E_NOINTERFACE;
+    }
+    IFACEMETHODIMP_(ULONG) AddRef() override { return ++refs_; }
+    IFACEMETHODIMP_(ULONG) Release() override { return --refs_; }
+
+    IFACEMETHODIMP PreDeleteItem(DWORD flags, IShellItem*) override {
+        seen = true;
+        if (flags & TSF_DELETE_RECYCLE_IF_POSSIBLE) return S_OK;
+        permanent = true;
+        return HRESULT_FROM_WIN32(ERROR_CANCELLED);
+    }
+    IFACEMETHODIMP PostDeleteItem(DWORD, IShellItem*, HRESULT hr, IShellItem* inBin) override {
+        result = hr;
+        recycled = inBin != nullptr;
+        return S_OK;
+    }
+    bool recycled = false;   // the shell reported the item it created in the Recycle Bin
+    IFACEMETHODIMP StartOperations() override { return S_OK; }
+    IFACEMETHODIMP FinishOperations(HRESULT) override { return S_OK; }
+    IFACEMETHODIMP PreRenameItem(DWORD, IShellItem*, LPCWSTR) override { return S_OK; }
+    IFACEMETHODIMP PostRenameItem(DWORD, IShellItem*, LPCWSTR, HRESULT, IShellItem*) override { return S_OK; }
+    IFACEMETHODIMP PreMoveItem(DWORD, IShellItem*, IShellItem*, LPCWSTR) override { return S_OK; }
+    IFACEMETHODIMP PostMoveItem(DWORD, IShellItem*, IShellItem*, LPCWSTR, HRESULT, IShellItem*) override { return S_OK; }
+    IFACEMETHODIMP PreCopyItem(DWORD, IShellItem*, IShellItem*, LPCWSTR) override { return S_OK; }
+    IFACEMETHODIMP PostCopyItem(DWORD, IShellItem*, IShellItem*, LPCWSTR, HRESULT, IShellItem*) override { return S_OK; }
+    IFACEMETHODIMP PreNewItem(DWORD, IShellItem*, LPCWSTR) override { return S_OK; }
+    IFACEMETHODIMP PostNewItem(DWORD, IShellItem*, LPCWSTR, LPCWSTR, DWORD, HRESULT, IShellItem*) override { return S_OK; }
+    IFACEMETHODIMP UpdateProgress(UINT, UINT) override { return S_OK; }
+    IFACEMETHODIMP ResetTimer() override { return S_OK; }
+    IFACEMETHODIMP PauseTimer() override { return S_OK; }
+    IFACEMETHODIMP ResumeTimer() override { return S_OK; }
+
+private:
+    ULONG refs_ = 1;
+};
+
+DWORD win32Of(HRESULT hr) {
+    if (HRESULT_FACILITY(hr) == FACILITY_WIN32) return HRESULT_CODE(hr);
+    return hr == E_ACCESSDENIED ? ERROR_ACCESS_DENIED : ERROR_GEN_FAILURE;
+}
+
+}  // namespace
+
+DWORD recycleFile(const std::wstring& path, bool* forGood) {
+    if (forGood) *forGood = false;
+    // the shell expects a regular DOS or UNC name
+    const std::wstring shellPath = path.starts_with(L"\\\\?\\UNC\\") ? L"\\\\" + path.substr(8)
+                                 : path.starts_with(L"\\\\?\\") ? path.substr(4) : path;
+    // a worker thread: its own apartment for the shell's objects, for this call only
+    const HRESULT init = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
+    if (FAILED(init) && init != RPC_E_CHANGED_MODE) return win32Of(init);
+    struct Uninit {
+        bool on;
+        ~Uninit() { if (on) CoUninitialize(); }
+    } uninit{SUCCEEDED(init)};
+
+    IFileOperation* op = nullptr;
+    HRESULT hr = CoCreateInstance(CLSID_FileOperation, nullptr, CLSCTX_ALL, IID_PPV_ARGS(&op));
+    if (FAILED(hr)) return win32Of(hr);
+    IShellItem* item = nullptr;
+    RecycleSink sink;
+    hr = op->SetOperationFlags(FOF_ALLOWUNDO | FOF_NO_UI | FOFX_RECYCLEONDELETE | FOFX_EARLYFAILURE);
+    if (SUCCEEDED(hr)) hr = SHCreateItemFromParsingName(shellPath.c_str(), nullptr, IID_PPV_ARGS(&item));
+    if (SUCCEEDED(hr)) hr = op->DeleteItem(item, &sink);
+    if (SUCCEEDED(hr)) hr = op->PerformOperations();
+    BOOL aborted = FALSE;
+    if (SUCCEEDED(hr)) op->GetAnyOperationsAborted(&aborted);
+    if (item) item->Release();
+    op->Release();
+    if (sink.permanent) return ERROR_NO_RECYCLE_BIN;
+    if (FAILED(hr)) return win32Of(hr);
+    if (!sink.seen || aborted) return ERROR_CANCELLED;
+    if (FAILED(sink.result)) return win32Of(sink.result);
+    // Measured on Windows 11 (2026-11-28): a file larger than the Recycle Bin is announced as "recycle if possible"
+    // and then deleted for good. The caller keeps such files away (the page size limit); should it happen anyway,
+    // it is reported, never called a move into the Recycle Bin.
+    if (forGood) *forGood = !sink.recycled;
     return ERROR_SUCCESS;
 }
 
@@ -330,6 +434,10 @@ std::string errorText(DWORD e) {
             return "Die Datei ist zu groß.";
         case ERROR_WRITE_PROTECT:
             return "Das Laufwerk ist schreibgeschützt.";
+        case ERROR_NO_RECYCLE_BIN:
+            return "Diese Datei kann nicht in den Papierkorb: Das Laufwerk hat keinen Papierkorb (wie manche Netzlaufwerke) "
+                   "oder die Datei ist dafür zu groß. Damit nichts endgültig verloren geht, bleibt sie liegen. Frag deine "
+                   "Lehrkraft, wenn sie weg soll.";
         case ERROR_OUTSIDE_PROJECT:
             return "Die Datei liegt nicht wirklich im Projektordner. Sie ist dort nur über eine Verknüpfung zu sehen, "
                    "die auf einen anderen Ordner zeigt. Lege die Datei selbst in den Projektordner.";

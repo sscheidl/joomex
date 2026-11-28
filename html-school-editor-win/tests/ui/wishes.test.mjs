@@ -128,7 +128,8 @@ test('B5: Enter at the end of a link starts a paragraph without the link, also t
   await ui.page.keyboard.type('weiter');
   const text = await ui.text();
   assert.equal((text.match(/<a /g) || []).length, 1, 'one link: ' + JSON.stringify(text));
-  assert.match(text, /<p>Hallo <a href="x\.html">zum Link<\/a><\/p>\n<p><\/p>\n<p><\/p>\n<p>weiter<\/p>/);
+  // beta.2: the second and third Enter make no further empty paragraph (owner's decision of 2026-11-28)
+  assert.match(text, /<p>Hallo <a href="x\.html">zum Link<\/a><\/p>\n<p>weiter<\/p>/);
   // Enter inside a link still splits it (both parts stay links)
   const ui2 = await openPage(source);
   await caret(ui2, 'a', 3);
@@ -195,7 +196,8 @@ test('paragraph breaks keep authored BR and inline tags through repeated Enter',
   await ui.page.keyboard.press('Enter');
   await ui.page.keyboard.press('Enter');
   await ui.page.keyboard.type('Drei');
-  assert.match(await ui.text(), /<p><strong>Eins<\/strong><br><em>Zwei<\/em> Ende<\/p>\n<p><\/p>\n<p>Drei<\/p>/);
+  // beta.2: the second Enter makes no further empty paragraph (owner's decision of 2026-11-28)
+  assert.match(await ui.text(), /<p><strong>Eins<\/strong><br><em>Zwei<\/em> Ende<\/p>\n<p>Drei<\/p>/);
   assert.deepEqual(ui.errors, []);
 
   const formatted = await openPage('<!DOCTYPE html>\r\n<title>T</title>\r\n<p><strong><span style="color: blue"><em>Ende</em></span></strong></p>\r\n');

@@ -107,6 +107,8 @@ aside { border-right: 1px solid var(--line); background: #f5f8fa; }
 #bPrint { margin-left: 0; }
 .paneHead button.small .ic { width: 15px; height: 15px; }
 .paneHead h2 { margin: 0; font-size: 15px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* the names of the code and the page stay whole; the hint next to them gives way first (owner's wish of 2026-11-28) */
+#srcPane .paneHead h2, #pvPane .paneHead h2 { flex-shrink: 0; }
 #projectPane .paneHead { padding: 6px 6px 6px 12px; }
 #projectPane .paneHead h2 { flex: 1; }
 #work.folded #projectPane .paneHead { padding: 6px 2px; }
@@ -229,6 +231,13 @@ dialog .err { min-height: 1.2em; margin: 8px 0 0; color: #c92a2a; font-size: 14p
 .buttons { display: flex; justify-content: flex-end; gap: 8px; margin-top: 16px; flex-wrap: wrap; }
 
 @media screen { #printCode { display: none; } }
+/* Page margin boxes of our own (the file name comes from main.js) replace the automatic header and footer of the
+   print preview: at the same edge of the page, Chromium leaves its own out. */
+@page {
+  margin: 16mm 15mm 16mm 18mm;
+  @top-left { content: ""; font: 9pt Consolas, "Courier New", monospace; color: #444; }
+  @bottom-right { content: "Seite " counter(page) " von " counter(pages); font: 9pt "Segoe UI", sans-serif; color: #444; }
+}
 @media print {
   html, body { display: block; height: auto; overflow: visible; background: #fff; color: #000; }
   body > :not(#printCode) { display: none !important; }

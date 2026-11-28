@@ -33,6 +33,16 @@ std::string toUtf8(std::wstring_view wide);
 
 // Application error (bit 29): the path leads out of the project folder.
 constexpr DWORD ERROR_OUTSIDE_PROJECT = 0x20000001;
+// Application error: the file cannot go into the Recycle Bin (a drive without one, such as some network
+// drives, or a file too large for it), so it was left where it is.
+constexpr DWORD ERROR_NO_RECYCLE_BIN = 0x20000002;
+
+// Moves the file `path` (a resolved path, also "\\?\…") into the Windows Recycle Bin with the shell's
+// IFileOperation and no window of its own. Where the shell says beforehand that it can only delete the file for
+// good (a drive without a Recycle Bin), the operation is stopped before that happens and ERROR_NO_RECYCLE_BIN
+// comes back. The shell does not say so for a file larger than the Recycle Bin: callers keep large files away,
+// and `forGood` reports such a delete after the fact.
+DWORD recycleFile(const std::wstring& path, bool* forGood = nullptr);
 
 // Where `path` (a file or a folder) really leads, all links followed; nothing if it cannot be opened.
 std::optional<std::wstring> resolvedPath(const std::wstring& path);
@@ -94,10 +104,13 @@ public:
     FILETIME time() const { return time_; }
     FileIdentity identity() const { return identity_; }
     ReadResult readAll(std::size_t maxBytes);
-    DWORD remove();  // acts on the checked handle opened for deletion
+    // Closes the handle and moves the checked file into the Recycle Bin (see recycleFile); only for a file opened
+    // for deletion.
+    DWORD recycle(bool* forGood = nullptr);
 
 private:
     HANDLE h_ = INVALID_HANDLE_VALUE;
+    std::wstring final_;  // the checked resolved path, for a file opened for deletion
     ULONGLONG size_ = 0;
     FILETIME time_{};
     FileIdentity identity_;

@@ -363,14 +363,14 @@ async function confirmDelete({ path, generation }) {
   if (doc && !settlePage()) return;
   const revision = editor.revision;
   const changeWarning = doc && dirty() ? ' Deine ungespeicherten Änderungen gehen dabei verloren.' : '';
-  const answer = await ask('HTML-Datei löschen?', 'Möchtest du „' + path + '“ endgültig löschen?' + changeWarning, [
+  const answer = await ask('HTML-Datei löschen?', 'Möchtest du „' + path + '“ löschen? Sie kommt in den Papierkorb.' + changeWarning, [
     { label: 'Abbrechen', value: 'cancel', primary: true }, { label: 'Löschen', value: 'delete' },
   ]);
   if (answer !== 'delete' || generation !== projectGeneration || !state.project?.files.some((file) => file.path === path && file.kind === 'page')) return;
   const id = ++state.opId;
   state.deleting = { id, path, doc, revision };
   send({ type: 'deletePage', id, path, base: doc?.base || '' });
-  setStatus('Wird gelöscht: ' + path);
+  setStatus('Kommt in den Papierkorb: ' + path);
   updateChrome();
 }
 
@@ -387,7 +387,16 @@ els.bDeleteFile.addEventListener('click', () => {
   confirmDelete(page);
 });
 els.fileMenu.addEventListener('keydown', (e) => {
-  if (e.key === 'Escape') { e.preventDefault(); closeFileMenu(true); }
+  if (e.key === 'Escape') { e.preventDefault(); closeFileMenu(true); return; }
+  // ↑ and ↓ move between the entries as well as Tab (owner's wish of 2026-11-28), Home and End to the first and last
+  const steps = { ArrowDown: 1, ArrowUp: -1, Home: 'first', End: 'last' };
+  if (!(e.key in steps)) return;
+  e.preventDefault();
+  const items = [...els.fileMenu.querySelectorAll('button')].filter((b) => !b.disabled);
+  if (!items.length) return;
+  const step = steps[e.key], at = items.indexOf(document.activeElement), last = items.length - 1;
+  const next = step === 'first' ? 0 : step === 'last' ? last : at < 0 ? (step > 0 ? 0 : last) : (at + step + items.length) % items.length;
+  items[next].focus();
 });
 els.fileMenu.addEventListener('focusout', (e) => {
   if (e.relatedTarget && !els.fileMenu.contains(e.relatedTarget) && e.relatedTarget !== contextPage?.row) closeFileMenu();
@@ -835,7 +844,17 @@ els.bPicture.addEventListener('click', () => {
 els.bBrowser.addEventListener('click', viewInBrowser);
 els.bRescue.addEventListener('click', rescue);
 els.bHelp.addEventListener('click', showHelp);
-const fillPrintCode = () => { els.printCode.textContent = state.doc ? editor.text : ''; };
+// The printout: the code, with the file name at the top and the page number at the bottom. These page margin boxes
+// of our own replace the automatic header and footer of the print preview (date, window title with "●", the
+// internal address of the interface), which a pupil cannot use (owner's wish of 2026-11-28).
+const cssString = (text) => '"' + text.replace(/[\\"]/g, '\\$&').replace(/[\u0000-\u001f\u007f]/g, ' ') + '"';
+// A constructed style sheet: the interface's policy (style-src 'self') allows no inline <style>.
+const printPage = new CSSStyleSheet();
+document.adoptedStyleSheets = [...document.adoptedStyleSheets, printPage];
+const fillPrintCode = () => {
+  els.printCode.textContent = state.doc ? editor.text : '';
+  printPage.replaceSync(state.doc ? '@page { @top-left { content: ' + cssString(state.doc.path) + '; } }' : '');
+};
 function printSource() {
   if (!state.doc || !settlePage()) return;
   fillPrintCode();
@@ -995,7 +1014,9 @@ const handlers = {
       }
     }
     renderFiles();
-    setStatus('Gelöscht: ' + pending.path);
+    // forGood: Windows deleted the file instead of moving it (see recycleFile in winutil.cpp); said as it is
+    if (m.forGood) setStatus('Gelöscht, aber nicht im Papierkorb (Windows hat sie endgültig gelöscht): ' + pending.path, true);
+    else setStatus('In den Papierkorb verschoben: ' + pending.path);
   },
   missing(m) {
     if (!state.doc || m.path !== state.doc.path) return;

@@ -48,7 +48,7 @@ test('the HTML file menu opens its folder and deletes only after confirmation', 
   await ui.page.keyboard.press('Shift+F10');
   await ui.page.click('#bDeleteFile');
   await ui.page.waitForSelector('dialog[open]');
-  assert.match(await ui.page.textContent('#dlgBody'), /index\.html.*endgültig löschen/);
+  assert.match(await ui.page.textContent('#dlgBody'), /index\.html.*löschen\? Sie kommt in den Papierkorb\./);
   await ui.answer('#dlg button[value="cancel"]');
   assert.equal(await ui.count('deletePage'), 0);
   await row.click({ button: 'right' });

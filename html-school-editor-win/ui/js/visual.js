@@ -287,6 +287,27 @@ export function createVisualEditor(els, editor, actions) {
     return to - from;
   }
 
+  // A paragraph the browser shows with no height: no text, nothing seen, no line break of the code (the edit
+  // caret's own line does not count).
+  const unseenParagraph = (el) => el?.localName === 'p' && !el.textContent && !el.querySelector(SEEN)
+    && ![...el.querySelectorAll('br')].some((br) => br !== caretPad && info.has(br));
+  // Enter that would put a second empty paragraph next to an empty one (owner's decision of 2026-11-28): the
+  // browser shows neither, so the pupil would press Enter again and again and only fill the code with <p></p>.
+  function secondEmptyParagraph() {
+    const range = getRange(doc);
+    if (!range || !range.collapsed) return false;
+    const block = blockOf(range.startContainer, doc.body);
+    if (block === doc.body || block.localName !== 'p') return false;
+    if (unseenParagraph(block)) return true;
+    const part = (atStart) => {
+      const r = doc.createRange();
+      if (atStart) { r.setStart(block, 0); r.setEnd(range.startContainer, range.startOffset); }
+      else { r.setStart(range.startContainer, range.startOffset); r.setEnd(block, block.childNodes.length); }
+      return !r.toString() && !r.cloneContents().querySelector(SEEN);
+    };
+    return (part(true) && unseenParagraph(block.previousElementSibling)) || (part(false) && unseenParagraph(block.nextElementSibling));
+  }
+
   let splitPlan = null;  // { type, block, tail, head, text }: decided in beforeinput, carried out in input
   let typedSpace = null; // { text, at }: the source place right after a space the pupil typed in the page
   function planSplit(type) {
@@ -643,6 +664,9 @@ export function createVisualEditor(els, editor, actions) {
         historyStep(type === 'historyUndo');
       } else if (type.startsWith('format') || ['insertFromDrop', 'insertFromPaste', 'insertFromPasteAsQuotation', 'insertLink'].includes(type)) {
         e.preventDefault();
+      } else if (type === 'insertParagraph' && secondEmptyParagraph()) {
+        e.preventDefault();
+        actions.message('Hier ist schon ein leerer Absatz. Schreib zuerst etwas hinein.');
       } else if (type === 'insertParagraph' || type === 'insertLineBreak') {
         if (type === 'insertParagraph') leaveLink();
         planSplit(type);
