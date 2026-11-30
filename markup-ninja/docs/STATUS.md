@@ -1,6 +1,6 @@
 # Status
 
-**Current candidate:** 1.0.0-beta.6. Markup Ninja serves and tests its own copies of the shared modules. See [module origins](MODULE_ORIGINS.md).
+**Current candidate:** 1.0.0-beta.7. The page view keeps source-mapped content editable when the browser relocates malformed markup, and it can cut, copy and paste whole links and pictures. The 1.0.0-beta.6 migration remains a separate change. See [module origins](MODULE_ORIGINS.md).
 
 **Published pre-release:** [1.0.0-beta.5](https://github.com/sscheidl/joomex/releases/tag/markup-ninja-v1.0.0-beta.5), 2026-11-30, source commit `acea46ab99f09bb9adbdb22be9eaa876079991d6` with the three fixes in PR #41. The release page records the Windows verification and executable hash.
 

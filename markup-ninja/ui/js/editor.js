@@ -4,38 +4,19 @@
 import { tokenize } from './shared/tokenizer.js';
 import { highlightLines, patchLines } from './shared/highlight.js';
 import { createHistory } from './shared/history.js';
-import { commonPrefix, commonSuffix, mapOffset } from './shared/util.js';
+import { mapOffset } from './shared/util.js';
 
 const HIGHLIGHT_LIMIT = 1500000;
 const LINE_HEIGHT = 20, FONT_SIZE = 14, GUTTER = 46;  // at 100 %; the code zoom scales them (setZoom)
 const HISTORY_CHARS = 40 * 1024 * 1024;
 
-function documentOpening(tokens) {
-  return tokens.find((t) => t.type === 'start' && t.name === 'html') || tokens.find((t) => t.type === 'doctype') || null;
-}
-
-// HTML allows comments and whitespace before the opening tags, and at most one doctype before <html>.
-function hasLeadingContent(prefix, beforeHtml) {
-  let doctypeAllowed = beforeHtml;
-  for (const token of tokenize(prefix)) {
-    const raw = prefix.slice(token.start, token.end);
-    if (token.type === 'text' && !/[^\t\n\f\r ]/.test(raw)) continue;
-    if (token.type === 'comment' && !token.bogus && raw.length >= 7 && raw.endsWith('-->')) continue;
-    if (token.type === 'doctype' && doctypeAllowed && raw.endsWith('>')) { doctypeAllowed = false; continue; }
-    return true;
-  }
-  return false;
-}
-
-export function createCodeEditor(els, onChange, onLeadingContent) {
+export function createCodeEditor(els, onChange) {
   const ta = els.src;
   const history = createHistory(HISTORY_CHARS);
   const hlState = {};
   let text = '', lineStarts = [0], lineCount = 0, plain = false, charWidth = 0;
   let lineHeight = LINE_HEIGHT;  // pixels per line at the current zoom
   let revision = 0;  // counts every change of the text, so a remembered place can tell that it is out of date
-  let opening;
-  let selectionBeforeInput = null;
   // The line breaks of the open file (breaks.js). The history stores raw texts (every break as it stands
   // in the file), so each undo step brings back its own breaks.
   let breaks = null;
@@ -53,11 +34,7 @@ export function createCodeEditor(els, onChange, onLeadingContent) {
     lineStarts = starts;
     const p = text.length > HIGHLIGHT_LIMIT;
     if (p !== plain) { plain = p; els.srcBox.classList.toggle('plain', p); }
-    if (!plain) {
-      const tokens = tokenize(text);
-      opening = documentOpening(tokens);
-      patchLines(els.hlIn, hlState, highlightLines(text, tokens));
-    }
+    if (!plain) patchLines(els.hlIn, hlState, highlightLines(text, tokenize(text)));
     if (starts.length !== lineCount) {
       lineCount = starts.length;
       let s = '';
@@ -129,41 +106,6 @@ export function createCodeEditor(els, onChange, onLeadingContent) {
     els.pos.textContent = text ? 'Zeile ' + (line + 1) + ', Spalte ' + (pos - lineStarts[line] + 1) : '';
   }
 
-  const openingOfText = () => opening === undefined ? (opening = documentOpening(tokenize(text))) : opening;
-
-  function blocksInsertion(next, from, to) {
-    const old = openingOfText();
-    if (old && from > old.start) return false;
-    // Test up to the surviving opening in the old source, even if the new text would consume it, e.g. "<!--".
-    if (old && to <= old.start) return hasLeadingContent(next.slice(0, old.start + next.length - text.length), old.type === 'start');
-    const first = documentOpening(tokenize(next));
-    return first !== null && hasLeadingContent(next.slice(0, first.start), first.type === 'start');
-  }
-
-  function typeInCode() {
-    const before = selectionBeforeInput;
-    selectionBeforeInput = null;
-    const next = ta.value;
-    if (next !== text) {
-      const common = commonPrefix(text, next);
-      const from = Math.min(before?.start ?? common, common);
-      const old = openingOfText();
-      if (!old || from <= old.start) {
-        const to = text.length - commonSuffix(text, next, from);
-        // Deleting stays available in existing malformed files so a pupil can repair the opening.
-        if (next.length > text.length - (to - from) && blocksInsertion(next, from, to)) {
-          ta.value = text;
-          ta.setSelectionRange(before?.start ?? from, before?.end ?? from, before?.direction);
-          showPosition();
-          onLeadingContent();
-          return;
-        }
-      }
-      if (!old || from < old.end) opening = undefined;
-    }
-    took('src-type');
-  }
-
   // The text area's own value changed (typing, paste, cut, drop).
   function took(kind) {
     if (ta.value === text) { showPosition(); return; }
@@ -177,8 +119,6 @@ export function createCodeEditor(els, onChange, onLeadingContent) {
 
   // Replaces the range [a, b) as one step of the history and puts the caret at `caret` (absolute offset).
   function replaceRange(a, b, insert, selStart, selEnd) {
-    const old = openingOfText();
-    if (!old || a < old.end) opening = undefined;
     history.seal();
     ta.focus();
     ta.setRangeText(insert, a, b, 'end');
@@ -193,7 +133,6 @@ export function createCodeEditor(els, onChange, onLeadingContent) {
     const old = text;
     if (newText !== text) revision++;
     text = newText;
-    opening = undefined;
     ta.value = newText;
     if (keepCaret) {
       ta.setSelectionRange(mapOffset(old, newText, a), mapOffset(old, newText, b));
@@ -231,7 +170,7 @@ export function createCodeEditor(els, onChange, onLeadingContent) {
     onChange(text);
   }
 
-  ta.addEventListener('input', typeInCode);
+  ta.addEventListener('input', () => took('src-type'));
   ta.addEventListener('scroll', syncScroll);
   ta.addEventListener('select', showPosition);
   ta.addEventListener('keyup', showPosition);
@@ -239,7 +178,6 @@ export function createCodeEditor(els, onChange, onLeadingContent) {
   ta.addEventListener('beforeinput', (e) => {
     if (e.inputType === 'historyUndo') { e.preventDefault(); api.undo(); }
     else if (e.inputType === 'historyRedo') { e.preventDefault(); api.redo(); }
-    else selectionBeforeInput = { start: ta.selectionStart, end: ta.selectionEnd, direction: ta.selectionDirection };
   });
   ta.addEventListener('keydown', (e) => {
     if (ta.readOnly) return;
@@ -296,10 +234,6 @@ export function createCodeEditor(els, onChange, onLeadingContent) {
       history.record(rawNow(), kind, Date.now());
       if (kind === 'cmd') history.seal();
       onChange(text);
-    },
-    get atDocumentOpening() {
-      const first = openingOfText();
-      return first !== null && ta.selectionStart < first.end;
     },
     // Inserts at the caret; `select` = [from, to] inside the inserted text is selected afterwards.
     insert(str, select) {

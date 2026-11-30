@@ -1,7 +1,9 @@
-import { HREF_HOLDER, analyze, previewPosOf, renderView, srcElementRange, srcOffsetOf } from './shared/project.js';
+import { FILE_HOLDER, HREF_HOLDER, analyze, decodeText, previewPosOf, renderView, srcElementRange, srcOffsetOf } from './shared/project.js';
 import { rescueHidden, serializeBody } from './shared/serialize.js';
 import { tokenize } from './shared/tokenizer.js';
 import { withTitle } from './shared/format.js';
+import { patchAttrs } from './shared/util.js';
+import { createPageClipboard } from './clipboard.js';
 import {
   blockOf, caretState, changeLink, closestTag, dropEmptyLists, getRange, insertImage, insertLink, insertPlainText, insertTable,
   isEditableAt, linkAround, linkProblem, opensNewTab, removeLinks, setAlign, setBlock, setColor, stepCell, tableAt, toggleInline, toggleList, changeImage,
@@ -35,9 +37,10 @@ const NOTES = {
 export function createVisualEditor(els, editor, actions) {
   const frame = els.visualFrame;
   const info = new WeakMap();
+  const clipboard = createPageClipboard();
   const env = { get doc() { return doc; }, get src() { return view.src; }, info };
   const buttons = Array.from(els.visualCommands.querySelectorAll('[data-edit]'));
-  let doc, view, owner, base, title = '', composing = false, editing = false, failed = false, timer = 0;
+  let doc, view, owner, base, title = '', composing = false, editing = false, shown = false, failed = false, timer = 0;
   let selection;
   let inputKind = null;  // the undo kind of a browser edit that a toolbar button started (see lineBreak)
   let color = 'red';  // the colour of the "A" button: the one chosen last in the palette
@@ -57,13 +60,14 @@ export function createVisualEditor(els, editor, actions) {
 
   function updateTools() {
     // The toolbar stays in the header; while the page cannot be edited here its controls are off.
-    els.visualTools.classList.toggle('off', !editing);
+    const link = picked?.localName === 'a' ? info.get(picked)?.repair : null;
+    els.visualTools.classList.toggle('off', !editing && !link);
     els.pageTitle.disabled = !editing;
-    for (const b of buttons) b.disabled = !editing;
+    for (const b of buttons) b.disabled = !editing && !(b.dataset.edit === 'link' && link) && !(b.dataset.edit === 'unlink' && link?.whole);
     els.bColorMenu.disabled = !editing;
     if (els.bPickTable) els.bPickTable.hidden = !(editing && tableAt(doc));
-    frame.hidden = !editing;
-    els.visualHint.textContent = editing ? 'Hier kannst du schreiben.' : actions.document() ? 'Bearbeite den HTML-Code links.' : '';
+    frame.hidden = !shown;
+    els.visualHint.textContent = editing ? 'Hier kannst du schreiben.' : actions.document() && !shown ? 'Bearbeite den HTML-Code links.' : '';
     if (document.activeElement !== els.pageTitle) els.pageTitle.value = keptTitle ?? title;
     const s = editing ? caretState(doc) : {};
     for (const b of buttons) {
@@ -109,17 +113,21 @@ export function createVisualEditor(els, editor, actions) {
       composing = false;
       if (doc) { doc.body.replaceChildren(); doc.defaultView.scrollTo(0, 0); }
     }
-    editing = false;
+    editing = shown = false;
     if (doc && owner && !failed && !editor.locked) {
       try {
         if (!view || view.src !== editor.text) view = analyze(editor.text, tokenize(editor.text));
-        if (view.ok) {
+        if (view.ok || view.recovery) {
           base.href = PROJECT_ORIGIN + '/' + owner.path.split('/').map(encodeURIComponent).join('/');
           const result = renderView(view, doc, info, { url: projectUrl, missing: new Set() });
           sheets(view);
           title = result.title;
-          editing = true;
-          if (picked) { if (picked.isConnected) picked.setAttribute(PICKED, ''); else picked = null; }
+          shown = true;
+          editing = view.ok;
+          if (picked) {
+            if (picked.isConnected && selectsExactly(picked)) picked.setAttribute(PICKED, '');
+            else unpick();
+          }
           if (offsets && offsets.length === 2) {
             const a = previewPosOf(view, offsets[0]), b = previewPosOf(view, offsets[1]);
             if (a && b) {
@@ -128,9 +136,9 @@ export function createVisualEditor(els, editor, actions) {
             }
           }
         }
-      } catch { view = undefined; editing = false; }
+      } catch { view = undefined; editing = shown = false; }
     }
-    if (!editing && doc) {
+    if (!shown && doc) {
       view = undefined;
       doc.body.contentEditable = 'false';
       doc.body.replaceChildren();
@@ -140,7 +148,89 @@ export function createVisualEditor(els, editor, actions) {
     actions.layout();
   }
 
-  const current = () => editing && owner === actions.document() && !editor.locked && view?.src === editor.text;
+  const shownCurrent = () => shown && owner === actions.document() && !editor.locked && view?.src === editor.text;
+  const current = () => editing && shownCurrent();
+
+  // Dialogs can return after an edit or a page switch. Apply a source patch only to the same revision.
+  function sourcePlace() {
+    const page = owner, path = owner.path, source = view.src, revision = editor.revision;
+    return { source, replace(start, end, replacement) {
+      if (!shownCurrent() || owner !== page || owner.path !== path || editor.revision !== revision || view.src !== source) return;
+      if (!Number.isInteger(start) || !Number.isInteger(end) || start < 0 || start > end || end > source.length) return;
+      if (source.slice(start, end) === replacement) return;
+      unpick();
+      editor.editFromPage(source.slice(0, start) + replacement + source.slice(end), 'cmd');
+      const caret = start + replacement.length;
+      render([caret, caret]);
+    } };
+  }
+
+  function setSourceAttributes(node, place, changes) {
+    place.replace(node.nameEnd, node.tagEnd, patchAttrs(place.source, node.nameEnd, node.tagEnd, node.attrs, changes, decodeText));
+  }
+
+  function removeRepair(repair, unlink) {
+    if (!repair.whole) return;
+    const { node } = repair;
+    sourcePlace().replace(node.start, node.end, unlink ? view.src.slice(node.tagEnd, node.closeStart) : '');
+  }
+
+  function clipboardElement(range) {
+    if (!range || range.collapsed) return null;
+    const parentSelection = range.startContainer === range.endContainer && range.endOffset === range.startOffset + 1;
+    let element = parentSelection ? range.startContainer.childNodes[range.startOffset] : null;
+    if (element?.localName !== 'img' && element?.localName !== 'a') {
+      element = linkAround(doc, range);
+      // Selecting the complete label inside a link also selects the link for the clipboard.
+      if (!element || range.toString() !== element.textContent || element.querySelector('img')) return null;
+    }
+    const mapped = info.get(element);
+    const node = mapped?.repair?.node || mapped?.t;
+    if (!node) return null;
+    const whole = mapped.repair?.whole ?? (element.localName === 'img' || (node.explicitEnd && node.ok));
+    return whole ? { element, node } : null;
+  }
+
+  function copySelection(event, cut) {
+    if (!shownCurrent()) return;
+    const selected = clipboardElement(getRange(doc));
+    if (!selected) return;
+    const { element, node } = selected;
+    const kind = element.localName;
+    const item = {
+      kind, html: view.src.slice(node.start, node.end), page: owner.path, project: actions.project(),
+      text: kind === 'a' ? element.textContent : element.getAttribute('alt') || element.getAttribute(FILE_HOLDER) || '',
+    };
+    event.preventDefault();
+    if (clipboard.write(event.clipboardData, item) && cut) sourcePlace().replace(node.start, node.end, '');
+  }
+
+  function pasteSelection(event) {
+    event.preventDefault();
+    if (!shownCurrent()) return;
+    const item = clipboard.read(event.clipboardData, owner.path, actions.project());
+    if (!item) {
+      const text = event.clipboardData?.getData('text/plain');
+      const saved = capture();
+      if (text && saved) run(() => insertPlainText(env, text.slice(0, 200000)), saved);
+      return;
+    }
+    const range = getRange(doc);
+    if (!range) return;
+    const selected = clipboardElement(range);
+    const link = closestTag(selected?.element.parentNode || range.startContainer, doc.body, LINK);
+    if (item.kind === 'a' && link) return;
+    if (selected) {
+      sourcePlace().replace(selected.node.start, selected.node.end, item.html);
+      return;
+    }
+    // A caret or a selection within one mapped text node has unambiguous splice points.
+    if (!capture() || (!range.collapsed && (range.startContainer !== range.endContainer || range.startContainer.nodeType !== 3))) return;
+    if (!info.get(range.startContainer)?.t) return;
+    const a = srcOffsetOf(view, info, range.startContainer, range.startOffset);
+    const b = srcOffsetOf(view, info, range.endContainer, range.endOffset);
+    sourcePlace().replace(a, b, item.html);
+  }
 
   function commit(kind, onlyInserts = false) {
     if (!current()) { render(); return; }
@@ -209,10 +299,14 @@ export function createVisualEditor(els, editor, actions) {
 
   function capture() {
     const range = current() && getRange(doc);
-    if (range && isEditableAt(range.startContainer) && isEditableAt(range.endContainer)) {
+    if (range && isEditableAt(range.startContainer) && isEditableAt(range.endContainer) && !crossesOutside(range)) {
       return { range: range.cloneRange(), owner, view, path: owner.path };
     }
     return null;
+  }
+
+  function crossesOutside(range) {
+    return !range.collapsed && !!view.recovery && Array.from(doc.body.childNodes).some((n) => info.get(n)?.outside && range.intersectsNode(n));
   }
 
   // A remembered place in the page is valid only for the page as it is now shown (an undo step rebuilds it).
@@ -449,6 +543,9 @@ export function createVisualEditor(els, editor, actions) {
   }
 
   async function doCommand(command, saved) {
+    const repair = picked?.localName === 'a' && shownCurrent() ? info.get(picked)?.repair : null;
+    if (repair && command === 'link') { await linkCommand(null, picked, repair); return; }
+    if (repair && command === 'unlink') { removeRepair(repair, true); return; }
     if (!saved) { run(() => 'none', saved); return; }
     if (INLINE.includes(command)) run(() => toggleInline(env, command), saved);
     else if (['p', 'h1', 'h2', 'h3'].includes(command)) run(() => setBlock(env, command), saved);
@@ -480,15 +577,17 @@ export function createVisualEditor(els, editor, actions) {
   // target="_blank" are rewritten (changeLink), as one undo step; link text, inner elements and other attributes
   // stay. Otherwise a new link is made. A selection that reaches beyond a link or over two blocks is refused before
   // the dialog. After the dialog the place and the link are checked again (run, placeValid).
-  async function linkCommand(saved) {
-    if (!placeValid(saved)) { run(() => 'none', saved); return; }
-    const a = linkAround(doc, saved.range);
+  async function linkCommand(saved, recoveredLink, repair) {
+    if (!repair && !placeValid(saved)) { run(() => 'none', saved); return; }
+    const a = repair ? recoveredLink : linkAround(doc, saved.range);
     const problem = a ? '' : linkProblem(doc, saved.range);
     if (problem) { actions.message(NOTES[problem], true); return; }
     const written = a ? a.getAttribute(HREF_HOLDER) || '' : '';
     const wasMail = /^mailto:/i.test(written);
     const shown = wasMail ? written.slice(7) : written;
-    const value = await actions.link({ edit: !!a, href: shown, newTab: !!a && opensNewTab(a), mail: wasMail });
+    const wasNewTab = !!a && opensNewTab(a);
+    const place = repair ? sourcePlace() : null;
+    const value = await actions.link({ edit: !!a, href: shown, newTab: wasNewTab, mail: wasMail });
     if (!value) return;
     // an address left as it was is kept exactly as written, even one the check below would not accept
     const href = a && value.href === shown && value.mail === wasMail ? written : linkAddress(value.href, value.mail);
@@ -496,7 +595,12 @@ export function createVisualEditor(els, editor, actions) {
       actions.message(value.mail ? 'Die E-Mail-Adresse ist ungültig. Sie sieht so aus: name@example.de' : 'Die Link-Adresse ist ungültig.', true);
       return;
     }
-    if (a) run((range) => (a.isConnected && linkAround(doc, range) === a ? changeLink(env, a, href, value.newTab) : 'gone'), saved);
+    if (repair) {
+      const attrs = {};
+      if (href !== written) attrs.href = href;
+      if (value.newTab !== wasNewTab) attrs.target = value.newTab ? '_blank' : null;
+      setSourceAttributes(repair.node, place, attrs);
+    } else if (a) run((range) => (a.isConnected && linkAround(doc, range) === a ? changeLink(env, a, href, value.newTab) : 'gone'), saved);
     else run((range) => linkProblem(doc, range) || insertLink(env, range, href, '', value.newTab), saved);
   }
 
@@ -550,7 +654,9 @@ export function createVisualEditor(els, editor, actions) {
   }
   // Chooses a picture or a table as a whole: it is selected and outlined, and its code is marked.
   function pick(el) {
-    if (!current() || !el.isConnected || !isEditableAt(el.parentNode)) return false;
+    const repair = info.get(el)?.repair;
+    if (!el.isConnected || !(repair ? shownCurrent() : current() && isEditableAt(el.parentNode))) return false;
+    if (repair) { doc.defaultView.focus(); doc.body.focus({ preventScroll: true }); }
     unpick();
     picked = el;
     el.setAttribute(PICKED, '');
@@ -561,6 +667,7 @@ export function createVisualEditor(els, editor, actions) {
     sel.addRange(r);
     selection = capture();
     showSource();
+    updateTools();
     return true;
   }
 
@@ -586,6 +693,12 @@ export function createVisualEditor(els, editor, actions) {
   // attribute stay.
   function replacePicture(img) {
     if (!pick(img)) return;
+    const repair = info.get(img)?.repair;
+    if (repair) {
+      const place = sourcePlace();
+      actions.picture((src) => setSourceAttributes(repair.node, place, { src }), { size: false });
+      return;
+    }
     const saved = capture();
     actions.picture((src) => run(() => (img.isConnected ? changeImage(env, img, { src, url: projectUrl(src) }) : 'none'), saved), { size: false });
   }
@@ -595,13 +708,13 @@ export function createVisualEditor(els, editor, actions) {
   // Marks in the code what is marked in the page: a selection from its start to its end; a caret, a picture or
   // a table as the whole element around it. The focus stays in the page.
   function showSource() {
-    if (!current() || composing) return;
+    if (!shownCurrent() || composing) return;
     const sel = doc.getSelection();
     if (!sel || !sel.rangeCount || !doc.body.contains(sel.anchorNode) || !doc.body.contains(sel.focusNode)) return;
     let range;
     if (picked) range = srcElementRange(info, doc.body, picked);
     else if (sel.isCollapsed) range = srcElementRange(info, doc.body, sel.anchorNode);
-    else {
+    else if (current()) {
       const a = srcOffsetOf(view, info, sel.anchorNode, sel.anchorOffset), b = srcOffsetOf(view, info, sel.focusNode, sel.focusOffset);
       range = [Math.min(a, b), Math.max(a, b)];
     }
@@ -656,7 +769,7 @@ export function createVisualEditor(els, editor, actions) {
       e.preventDefault();
       if (e.deltaY) actions.zoom?.('page', e.deltaY < 0 ? 1 : -1);
     }, { passive: false });
-    doc.addEventListener('pointerdown', () => { actions.focused?.(); if (!current()) render(); }, true);
+    doc.addEventListener('pointerdown', () => { actions.focused?.(); if (!shownCurrent()) render(); }, true);
     // A click below the page's content (the body is only as tall as its content, as in the browser) puts the
     // caret at the end of the page's text.
     doc.addEventListener('pointerdown', (e) => {
@@ -697,7 +810,9 @@ export function createVisualEditor(els, editor, actions) {
     doc.addEventListener('focusin', () => actions.focused?.());
     doc.addEventListener('beforeinput', (e) => {
       const type = e.inputType;
-      if (!current()) { e.preventDefault(); render(); return; }
+      if (!current()) { e.preventDefault(); if (!shownCurrent()) render(); return; }
+      const range = getRange(doc);
+      if (range && crossesOutside(range)) { e.preventDefault(); return; }
       if (type === 'historyUndo' || type === 'historyRedo') {
         e.preventDefault();
         historyStep(type === 'historyUndo');
@@ -724,26 +839,28 @@ export function createVisualEditor(els, editor, actions) {
     });
     doc.addEventListener('compositionstart', () => { composing = true; });
     doc.addEventListener('compositionend', () => { composing = false; commit('vis-type', true); });
-    doc.addEventListener('paste', (e) => {
-      e.preventDefault();
-      const text = e.clipboardData?.getData('text/plain');
-      if (text) run(() => insertPlainText(env, text.slice(0, 200000)));
-    });
+    doc.addEventListener('copy', (e) => copySelection(e, false));
+    doc.addEventListener('cut', (e) => copySelection(e, true));
+    doc.addEventListener('paste', pasteSelection);
     for (const event of ['dragover', 'drop', 'dragstart']) doc.addEventListener(event, (e) => e.preventDefault());
     doc.addEventListener('click', (e) => {
       if (e.target.closest('a, area, button, input, select')) e.preventDefault();
       // a click on a picture chooses it; a click on the frame of a table (not into a cell) chooses the table
       const t = e.target;
+      const link = t.closest('a');
       if (t.localName === 'img') pick(t);
+      else if (link && info.get(link)?.repair) pick(link);
       else if (['table', 'tbody', 'thead', 'tfoot', 'tr'].includes(t.localName)) { const table = t.closest('table'); if (table) pick(table); }
     });
-    doc.addEventListener('dblclick', (e) => { if (e.target.localName === 'img' && current()) { e.preventDefault(); replacePicture(e.target); } });
+    doc.addEventListener('dblclick', (e) => { if (e.target.localName === 'img' && shownCurrent()) { e.preventDefault(); replacePicture(e.target); } });
     doc.addEventListener('keydown', (e) => {
       if (historyKey(e) || actions.shortcut(e)) return;
       // Delete or Backspace with a chosen picture or table takes it out at once (undo brings it back)
       if ((e.key === 'Delete' || e.key === 'Backspace') && picked && !e.ctrlKey && !e.altKey && !e.metaKey && selectsExactly(picked)) {
         e.preventDefault();
-        run(() => removePicked());
+        const repair = info.get(picked)?.repair;
+        if (repair && shownCurrent()) removeRepair(repair, picked.localName === 'a');
+        else run(() => removePicked());
         return;
       }
       if (e.key === 'Tab' && !e.ctrlKey && !e.altKey && !e.metaKey && stepCell(doc, e.shiftKey)) e.preventDefault();
@@ -795,6 +912,7 @@ export function createVisualEditor(els, editor, actions) {
 
   return {
     get editing() { return editing; },
+    get shown() { return shown; },
     flush,
     history: historyStep,
     // Runs a toolbar command at the last place in the page (used by "Bild einfügen" in the header).

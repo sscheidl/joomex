@@ -99,16 +99,80 @@ export function analyze(src, tokens) {
   const body = locateBody(tree.root, src);
   const view = { src, dom, tree, body, ok: false };
   const domBody = bodyOf(dom);
-  if (domBody) view.ok = matchKids(src, body, domBody, true);
+  if (domBody) {
+    view.ok = matchKids(src, body, domBody, true);
+    if (!view.ok) recoverBody(view);
+  }
   return view;
+}
+
+// Reparse with temporary source identities and body boundaries. The browser may move a misplaced image or
+// link into its body. A node is actionable only if it still has exactly one occurrence of its source identity.
+function recoverBody(view) {
+  const { src, body, tree } = view;
+  const nodes = new Map();
+  function collect(parent) {
+    for (const node of parent.kids) {
+      if (node.type !== 'el') continue;
+      if (!node.synthetic && (node.name === 'img' || node.name === 'a')) nodes.set(String(node.start), node);
+      collect(node);
+    }
+  }
+  collect(tree.root);
+
+  const lower = src.toLowerCase();
+  let marker;
+  do { marker = 'data-se-origin-' + crypto.randomUUID(); } while (lower.includes(marker));
+  const begin = marker + '-begin', end = marker + '-end';
+  const tags = Array.from(nodes, ([id, node]) => [node.nameEnd, ` ${marker}="${id}"`]);
+  const parse = (bounds) => {
+    const edits = bounds ? [...tags, [body.tagEnd, `<!--${begin}-->`], [body.closeStart, `<!--${end}-->`]] : tags;
+    let at = 0, annotated = '';
+    for (const [pos, text] of edits.sort((a, b) => a[0] - b[0])) { annotated += src.slice(at, pos) + text; at = pos; }
+    const dom = new DOMParser().parseFromString(annotated + src.slice(at), 'text/html');
+    const root = bodyOf(dom);
+    if (!root || docMode(dom) !== docMode(view.dom)) return null;
+
+    const matches = new Map();
+    for (const el of dom.querySelectorAll(`[${marker}]`)) {
+      const id = attrOf(el, marker);
+      el.removeAttribute(marker);
+      matches.set(id, matches.has(id) ? null : el);
+    }
+    const children = childrenOf(root);
+    const first = children.findIndex((n) => typeOf(n) === 8 && n.data === begin);
+    const last = children.findIndex((n) => typeOf(n) === 8 && n.data === end);
+    for (const node of [children[first], children[last]]) node?.remove();
+    // Adding the temporary metadata must leave the page the browser would have rendered unchanged.
+    const original = docRoot(view.dom).cloneNode(true), checked = docRoot(dom).cloneNode(true);
+    original.normalize();
+    checked.normalize();
+    if (!checked.isEqualNode(original)) return null;
+    return { dom, root, matches, first, inside: first >= 0 && last > first ? children.slice(first + 1, last) : null };
+  };
+  const result = parse(true) || (nodes.size ? parse(false) : null);
+  if (!result) return;
+  const { dom, root, matches, inside } = result;
+  view.ok = !!inside && matchKids(src, body, root, true, inside);
+  const targets = new Map();
+  for (const [id, el] of matches) {
+    const node = nodes.get(id);
+    if (!node || !el || !root.contains(el) || nsOf(el) !== HTML_NS || nameOf(el) !== node.name) continue;
+    const whole = node.name === 'img' || (node.explicitEnd && matchKids(src, node, el, false));
+    targets.set(el, { node, whole });
+  }
+  if (view.ok || targets.size) {
+    view.dom = dom;
+    const bodyNodes = new Set(inside);
+    view.recovery = { targets, first: result.first, outside: view.ok ? new Set(childrenOf(root).filter((node) => !bodyNodes.has(node))) : new Set() };
+  }
 }
 
 // Compares the children of position-tree node `t` with DOM element `d`. On success `t.mk` / `t.dk` hold the
 // aligned child lists. A difference inside a child element only marks that child as not editable (`ok`).
 // `isTail`: the element is still open where the body ends, so the browser appends the white space that follows
 // the body's end tag to its last text.
-function matchKids(src, t, d, isTail) {
-  const dk = childrenOf(d);
+function matchKids(src, t, d, isTail, dk = childrenOf(d)) {
   const mk = [];
   for (const k of t.kids) {
     if (k.type === 'text') {
@@ -269,7 +333,10 @@ function make(desc, st) {
 function syncKids(pv, tKids, dNodes, st) {
   const old = Array.from(pv.childNodes), n = dNodes.length;
   const descs = new Array(n);
-  for (let i = 0; i < n; i++) descs[i] = describe(dNodes[i], tKids ? tKids[i] : null, st);
+  for (let i = 0; i < n; i++) {
+    const desc = descs[i] = describe(dNodes[i], tKids ? tKids[i] : null, st);
+    if (desc.k === 1 && st.recovery?.outside.has(dNodes[i])) desc.attrs.push(['contenteditable', 'false']);
+  }
   // An existing node is kept if it has the right kind. A <br> must also be one of our own: in an empty page
   // some browsers (Firefox) keep a line break of their own there, which they remove again when they like.
   const keep = (node, desc) => fits(node, desc) && (desc.k !== 1 || desc.name !== 'br' || st.info.has(node));
@@ -278,7 +345,7 @@ function syncKids(pv, tKids, dNodes, st) {
   let bo = old.length, bn = n;
   while (bo > a && bn > a && keep(old[bo - 1], descs[bn - 1])) { bo--; bn--; }
   const update = (node, j) => {
-    const desc = descs[j], t = tKids ? tKids[j] : null;
+    const desc = descs[j], t = tKids ? tKids[j] : null, d = dNodes[j];
     if (desc.k !== 1) {
       if (node.data !== desc.data) { node.data = desc.data; st.changed = true; }
       st.info.set(node, { t, data: desc.data });
@@ -289,12 +356,15 @@ function syncKids(pv, tKids, dNodes, st) {
         st.info.set(node.firstChild, { t: null, data: desc.fixed });
       }
       else {
-        const d = dNodes[j];
         if (t && t.ok) syncKids(node, t.mk, t.dk, st);
         else syncKids(node, null, nameOf(d) === 'template' ? [] : childrenOf(d), st);
       }
       st.info.set(node, { t, kids: Array.from(node.childNodes) });
     }
+    const inf = st.info.get(node);
+    if (st.recovery?.outside.has(d)) inf.outside = true;
+    const repair = !t && st.recovery?.targets.get(d);
+    if (repair && desc.k === 1) inf.repair = repair;
     if (t) {
       t.pv = node;
       // no visible counterpart: comments, stand-ins, style elements, line breaks between elements
@@ -347,16 +417,21 @@ function syncHead(view, st) {
 // Updates the preview document `doc`. `info` (WeakMap) receives, for every preview node, its source node and a
 // snapshot of its rendered state; the serializer uses the snapshot to tell edited parts from untouched ones.
 export function renderView(view, doc, info, local) {
-  const st = { doc, info, local: local || null, report: newReport(), changed: false, attrChanged: false };
+  const st = { doc, info, local: local || null, recovery: view.recovery, report: newReport(), changed: false, attrChanged: false };
   const dom = view.dom;
   syncHead(view, st);
   syncAttrs(doc.documentElement, safeAttrs(docRoot(dom), 'html', true, st.report, null), st);
   const srcBody = bodyOf(dom);
   const bodyAttrs = srcBody ? safeAttrs(srcBody, 'body', true, st.report, null) : [];
   bodyAttrs.push(['contenteditable', view.ok ? 'true' : 'false']);
+  if (!view.ok && view.recovery) bodyAttrs.push(['tabindex', '-1']);
   syncAttrs(doc.body, bodyAttrs, st);
   if (docBody(dom) && !srcBody) st.report.frames++;
-  if (view.ok) syncKids(doc.body, view.body.mk, view.body.dk, st);
+  if (view.ok && view.recovery) {
+    const children = childrenOf(srcBody);
+    const sources = new Map(view.body.dk.map((el, i) => [el, view.body.mk[i]]));
+    syncKids(doc.body, children.map((el) => sources.get(el) || null), children, st);
+  } else if (view.ok) syncKids(doc.body, view.body.mk, view.body.dk, st);
   else syncKids(doc.body, null, srcBody ? childrenOf(srcBody) : [], st);
   info.set(doc.body, { t: view.ok ? view.body : null, kids: Array.from(doc.body.childNodes) });
   view.body.pv = doc.body;
@@ -376,6 +451,10 @@ export function srcOffsetOf(view, info, node, offset) {
   if (node.nodeType !== 1) return t.start;
   const c = node.childNodes[offset];
   if (c) { const ci = info.get(c); if (ci && ci.t) return ci.t.lead; }
+  if (view.recovery && t === view.body && offset >= view.recovery.first) {
+    const prev = info.get(node.childNodes[offset - 1]);
+    if (prev?.t) return prev.t.end;
+  }
   return offset >= node.childNodes.length ? t.tail : t.tagEnd;
 }
 
@@ -383,7 +462,8 @@ export function srcOffsetOf(view, info, node, offset) {
 export function srcElementRange(info, body, node) {
   for (let p = node; p && p !== body; p = p.parentNode) {
     const inf = info.get(p);
-    if (p.nodeType === 1 && inf && inf.t && inf.t.end > inf.t.start) return [inf.t.start, inf.t.end];
+    const t = inf?.t || inf?.repair?.node;
+    if (p.nodeType === 1 && t && t.end > t.start) return [t.start, t.end];
   }
   return null;
 }
@@ -402,7 +482,13 @@ export function previewPosOf(view, off) {
     while (idx < kids.length && off >= kids[idx].end) idx++;
     const hit = kids[idx];
     const prev = kids[idx - 1];
-    const between = () => (prev && prev.type === 'text' ? { node: prev.pv, offset: prev.pv.data.length } : { node: t.pv, offset: idx });
+    const childOffset = (i) => {
+      if (!view.recovery || t !== view.body) return i;
+      if (kids[i]) return Array.prototype.indexOf.call(t.pv.childNodes, kids[i].pv);
+      if (i > 0) return Array.prototype.indexOf.call(t.pv.childNodes, kids[i - 1].pv) + 1;
+      return view.recovery.first;
+    };
+    const between = () => (prev && prev.type === 'text' ? { node: prev.pv, offset: prev.pv.data.length } : { node: t.pv, offset: childOffset(idx) });
     if (!hit) return between();
     if (hit.type === 'text') {
       const from = hit.start + (hit.skip || 0);
@@ -410,7 +496,7 @@ export function previewPosOf(view, off) {
       return { node: hit.pv, offset: Math.min(hit.pv.data.length, hit.raw === 'literal' ? off - from : decodeText(src.slice(from, off)).length) };
     }
     if (hit.type !== 'el' || off < hit.tagEnd || !hit.ok || isLeafPv(hit.pv) || hit.tagEnd === hit.end) return between();
-    if (off > hit.closeStart) return { node: t.pv, offset: idx + 1 };
+    if (off > hit.closeStart) return { node: t.pv, offset: childOffset(idx + 1) };
     t = hit;
   }
 }

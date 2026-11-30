@@ -14,6 +14,7 @@
     "/assets/ninja-hero.webp": "ui/assets/ninja-hero.webp",
     "/js/editor.js": "ui/js/editor.js",
     "/js/checks.js": "ui/js/checks.js",
+    "/js/clipboard.js": "ui/js/clipboard.js",
     "/js/breaks.js": "ui/js/breaks.js",
     "/js/shared/util.js": "ui/js/shared/util.js",
     "/js/shared/tokenizer.js": "ui/js/shared/tokenizer.js",
