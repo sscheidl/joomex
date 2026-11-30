@@ -3,6 +3,8 @@
 // The single-file editor is no longer developed (owner, 2026-11-30); changes for Markup Ninja are made here only.
 // Changes since the copy (1.0.0-beta.5): insertLink drops only the wrappers its own cut emptied, never one with an id
 // or name (BUG-001; review M-3); linkProblem refuses a selection that holds a whole link (review M-2).
+// Follow-up: keep wrappers that still contain comments and refuse links around block elements, including when
+// both selection endpoints are in their parent.
 //
 // Editing commands on the preview document. Block structure (paragraph, headings, lists), links and images
 // are built with plain DOM operations so that the resulting markup is predictable and valid. Only bold and
@@ -359,8 +361,12 @@ const LINK = words('a');
 // clear, so nothing is changed.
 export function linkProblem(doc, range) {
   if (closestTag(range.startContainer, doc.body, LINK) || closestTag(range.endContainer, doc.body, LINK)) return 'inlink';
-  if (!range.collapsed && blockOf(range.startContainer, doc.body) !== blockOf(range.endContainer, doc.body)) return 'multi';
-  if (!range.collapsed && Array.from(doc.body.querySelectorAll('a')).some((a) => range.intersectsNode(a))) return 'haslink';
+  if (range.collapsed) return '';
+  if (blockOf(range.startContainer, doc.body) !== blockOf(range.endContainer, doc.body)) return 'multi';
+  // Element-offset endpoints can both be in the parent of the blocks the selection encloses.
+  const enclosed = Array.from(range.commonAncestorContainer.querySelectorAll?.('*') || []);
+  if (enclosed.some((el) => BLOCKS.has(el.localName) && range.intersectsNode(el))) return 'multi';
+  if (enclosed.some((el) => el.localName === 'a' && range.intersectsNode(el))) return 'haslink';
   return '';
 }
 
@@ -391,7 +397,7 @@ export function insertLink(env, range, url, text, newTab) {
     // A wrapper emptied by this cut goes, also when an empty text is left in it (the selection began or ended exactly
     // at its edge; 1.0.0-beta.5, BUG-001): its copy in the link carries the content. An element that was empty
     // before, or one with an id or name, stays (review M-3); the copy is written without the id, so it is not doubled.
-    const empty = (el) => !el.textContent && !el.querySelector('*');
+    const empty = (el) => Array.from(el.childNodes).every((node) => node.nodeType === 3 && !node.data);
     for (const sib of [a.previousSibling, a.nextSibling]) {
       if (sib && sib.nodeType === 1 && cut.has(sib) && empty(sib) && !hasIdentity(sib) && !BLOCKS.has(sib.localName) && sib.localName !== 'br' && sib.localName !== 'img') sib.remove();
     }

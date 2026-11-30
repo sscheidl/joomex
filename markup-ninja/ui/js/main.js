@@ -51,7 +51,7 @@ const state = {
   version: '',          // version of the program, from the core
 };
 
-const editor = createCodeEditor(els, onTextChanged);
+const editor = createCodeEditor(els, onTextChanged, () => setStatus('Hier beginnt dein HTML-Dokument. Schreib deinen Text in den <body>.', true));
 let lastPane = 'code';  // where the pupil wrote last: 'page' or 'code' (for "Bild einfügen")
 const visual = createVisualEditor(els, editor, {
   document: () => state.doc, message: setStatus, layout: () => queueMicrotask(() => scheduleLayout()),
@@ -762,12 +762,17 @@ function pictureTag(src, size) {
 }
 
 function insertPicture(src, size) {
+  if (editor.atDocumentOpening) {
+    setStatus(PICTURE_PLACE, true);
+    return;
+  }
   const tag = pictureTag(src, size), alt = tag.indexOf('alt=""') + 5;
   editor.insert(tag, [alt, alt]);
   setStatus('Bild eingefügt. Schreibe bei alt="" in ein paar Wörtern, was auf dem Bild zu sehen ist.');
 }
 
 const PICTURE_FORMATS = 'jpg, png, gif, webp und svg';
+const PICTURE_PLACE = 'Setze den Cursor in den <body>, um ein Bild einzufügen.';
 
 // The size step of "Bild einfügen" (wish W10): width and height in pixels, or the width in percent of the space
 // on the page (the height then follows). Empty fields keep the picture's own size. Returns { width, height },
@@ -876,7 +881,12 @@ for (const [button, undo] of [[els.bUndo, true], [els.bRedo, false]]) {
 els.bFind.addEventListener('click', openFind);
 // `options.size`: false skips the size step (a picture replaced by a double click keeps its size).
 function askPicture(insert = insertPicture, options = {}) {
-  if (!state.doc || editor.locked || !startPicking()) return;
+  if (!state.doc || editor.locked) return;
+  if (insert === insertPicture && editor.atDocumentOpening) {
+    setStatus(PICTURE_PLACE, true);
+    return;
+  }
+  if (!startPicking()) return;
   const op = ++state.opId;
   // The place in the code is kept here with the revision of the text: every question on the way (size, a
   // picture outside the project) puts the caret of the code to its start when it closes, and while a copy runs

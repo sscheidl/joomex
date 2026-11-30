@@ -607,6 +607,10 @@ test('one file dialog at a time: further dialog actions wait until the dialog is
   assert.equal(await ui.page.isDisabled('#bOpen'), true, 'still locked until the core says the dialog closed');
   await ui.deliver({ type: 'dialogDone' });
   assert.equal(await ui.page.isEnabled('#bOpen'), true, 'free again after cancelling');
+  await ui.page.locator('#src').evaluate((src) => {
+    const at = src.value.indexOf('</body>');
+    src.setSelectionRange(at, at);
+  });
   await ui.page.click('#bPicture');
   await ui.page.click('#bProject', { force: true });
   assert.equal(await ui.count('pickPicture'), 1);
