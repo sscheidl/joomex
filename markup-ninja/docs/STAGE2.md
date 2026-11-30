@@ -26,7 +26,7 @@ What the Windows program does better than the single-file editor, because the pa
 
 ## 2. What is shared with the single-file editor
 
-The single-file editor's modules are our own code under MIT, with 106 tested cases behind them. The Windows program serves them by reference from `../html-school-editor/src/js/` through `ui/resources.json`.
+This section records the original stage 2 plan. At that stage `ui/resources.json` referred to MIT-licensed modules from `../html-school-editor/src/js/`. For current module ownership, see [module origins](MODULE_ORIGINS.md).
 
 | Module | Task | Use in the Windows program |
 | --- | --- | --- |
