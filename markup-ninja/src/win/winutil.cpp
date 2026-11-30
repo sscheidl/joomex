@@ -630,6 +630,14 @@ std::optional<std::wstring> pickPictureFile(HWND owner, const std::wstring& star
     return openDialog(owner, start, L"Bild einfügen (jpg, png, gif, webp, svg)", FOS_FILEMUSTEXIST, f, 2, fallback);
 }
 
+std::optional<std::wstring> pickLinkFile(HWND owner, const std::wstring& start, const std::wstring& fallback) {
+    static const COMDLG_FILTERSPEC f[] = {
+        {L"Webseiten (*.html, *.htm)", L"*.html;*.htm"},
+        {L"Alle Dateien", L"*.*"},
+    };
+    return openDialog(owner, start, L"Ziel für den Link suchen", FOS_FILEMUSTEXIST, f, 2, fallback);
+}
+
 std::optional<std::wstring> pickSaveFile(HWND owner, const std::wstring& start, const std::wstring& name, bool askOverwrite) {
     ComPtr<IFileSaveDialog> d;
     if (FAILED(CoCreateInstance(CLSID_FileSaveDialog, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&d)))) return std::nullopt;

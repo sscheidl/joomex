@@ -193,6 +193,9 @@ std::optional<std::wstring> pickFolder(HWND owner, const std::wstring& start);
 std::optional<std::wstring> pickPageFile(HWND owner, const std::wstring& start);
 // Starts in `start`, or in `fallback` if `start` cannot be shown.
 std::optional<std::wstring> pickPictureFile(HWND owner, const std::wstring& start, const std::wstring& fallback);
+// The target of a link ("Ziel suchen …"): web pages first, every file on request. Starts in `start`, or in
+// `fallback` if `start` cannot be shown.
+std::optional<std::wstring> pickLinkFile(HWND owner, const std::wstring& start, const std::wstring& fallback);
 // `askOverwrite` false: no overwrite question; the caller refuses an existing file itself.
 std::optional<std::wstring> pickSaveFile(HWND owner, const std::wstring& start, const std::wstring& name, bool askOverwrite);
 

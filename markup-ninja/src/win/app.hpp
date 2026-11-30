@@ -55,6 +55,7 @@ private:
     void newPage(const Segments& segs, std::string bytes, double op);
     void pickPicture(const Segments& page, double op);
     void copyPicture(const std::string& token, const Segments& page, double op);
+    void pickLinkTarget(const Segments& page, double op);
     void viewInBrowser(const Segments& segs);
     void revealPage(const Segments& segs);
     void deletePage(const Segments& segs, std::optional<Fingerprint> base, double id);

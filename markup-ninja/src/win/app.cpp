@@ -215,7 +215,7 @@ std::optional<Segments> projectSegmentsOf(const std::shared_ptr<ProjectBoundary>
 
 // The requests that open a system file dialog. One window shows one at a time (App::claimDialog).
 bool opensDialog(const std::string& type) {
-    return type == "openProject" || type == "openDialog" || type == "saveAs" || type == "pickPicture";
+    return type == "openProject" || type == "openDialog" || type == "saveAs" || type == "pickPicture" || type == "pickLinkTarget";
 }
 
 struct AtExit {
@@ -975,6 +975,8 @@ void App::onUiMessage(const Json& m) {
         if (const auto segs = pathSegments(m.at("page").str())) pickPicture(*segs, m.at("op").num());
     } else if (type == "copyPicture") {
         if (const auto segs = pathSegments(m.at("page").str())) copyPicture(m.at("token").str(), *segs, m.at("op").num());
+    } else if (type == "pickLinkTarget") {
+        if (const auto segs = pathSegments(m.at("page").str())) pickLinkTarget(*segs, m.at("op").num());
     } else if (type == "viewInBrowser") {
         if (const auto segs = pathSegments(m.at("path").str())) viewInBrowser(*segs);
     } else if (type == "revealPage") {
@@ -1262,6 +1264,31 @@ void App::copyPicture(const std::string& token, const Segments& page, double op)
             rescan("Bild kopiert nach bilder/" + name);
         });
     }, true)) postError("Das Bild konnte nicht kopiert werden", kWorkersBusy);
+}
+
+// "Ziel suchen …" in the link dialog (1.0.0-beta.5, FEATURE-001): a file of the project as the target of a link,
+// written as an address relative to `page`. Only an address goes back; the file is not opened, copied or changed,
+// and neither the page nor the project folder changes. The dialog starts in the folder of the page. A file that
+// lies outside the project folder, also through a junction or link, gives no address (`linkTargetOutside`). The
+// check runs on a file worker; an answer for an older project is dropped, and the interface takes only the answer
+// to its own request (`op`).
+void App::pickLinkTarget(const Segments& page, double op) {
+    if (root_.empty() || page.empty()) return;
+    const Segments dirs(page.begin(), page.end() - 1);
+    const auto file = pickLinkFile(window_, dirs.empty() ? root_ : joinPath(root_, dirs), root_);
+    if (!file) return;
+    const std::wstring f = *file;
+    const std::string name = toUtf8(lastComponent(f));
+    const auto bound = boundary_;
+    const UINT64 gen = projectGen_;
+    if (!fileWorkers_.submit([this, f, name, bound, gen, page, op]() {
+        auto segs = projectSegmentsOf(bound, f);
+        runLater([this, name, gen, page, op, segs = std::move(segs)]() {
+            if (gen != projectGen_) return;
+            if (segs) post(Json::object().set("type", "linkTarget").set("op", op).set("href", relativeAddress(page, *segs)));
+            else post(Json::object().set("type", "linkTargetOutside").set("op", op).set("name", name));
+        });
+    })) postStatus(kWorkersBusy, true);
 }
 
 // A rescue copy of the text in the editor while a save hangs (for example on a network drive that does not

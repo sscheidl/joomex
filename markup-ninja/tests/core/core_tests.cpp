@@ -80,6 +80,17 @@ static void testRelativeAddress() {
     CHECK_EQ(relativeAddress(S({"index.html"}), S({"Meine Bilder", "a#b?.png"})), std::string("Meine%20Bilder/a%23b%3F.png"));
     CHECK_EQ(relativeAddress(S({"index.html"}), S({"K\xC3\xA4tzchen.png"})), std::string("K%C3%A4tzchen.png"));
     CHECK_EQ(relativeAddress(S({"index.html"}), S({"100%.png"})), std::string("100%25.png"));
+    // link targets of "Ziel suchen …" (1.0.0-beta.5, FEATURE-001): the table of the classroom feedback of 2026-11-30
+    CHECK_EQ(relativeAddress(S({"index.html"}), S({"igel.html"})), std::string("igel.html"));
+    CHECK_EQ(relativeAddress(S({"index.html"}), S({"tiere", "igel.html"})), std::string("tiere/igel.html"));
+    CHECK_EQ(relativeAddress(S({"tiere", "igel.html"}), S({"index.html"})), std::string("../index.html"));
+    CHECK_EQ(relativeAddress(S({"tiere", "igel.html"}), S({"tiere", "fuchs.html"})), std::string("fuchs.html"));
+    CHECK_EQ(relativeAddress(S({"tiere", "igel.html"}), S({"bilder", "igel.jpg"})), std::string("../bilder/igel.jpg"));
+    CHECK_EQ(relativeAddress(S({"index.html"}), S({"\xC3\x9C" "ber uns.html"})), std::string("%C3%9Cber%20uns.html"));
+    CHECK_EQ(relativeAddress(S({"index.html"}), S({"datei#1.pdf"})), std::string("datei%231.pdf"));
+    CHECK_EQ(relativeAddress(S({"tiere", "igel.html"}), S({"tiere", "igel.html"})), std::string("igel.html"));  // the page itself
+    // never a backslash as a separator: a backslash in a segment is encoded
+    CHECK_EQ(relativeAddress(S({"index.html"}), S({"a\\b.html"})), std::string("a%5Cb.html"));
 }
 
 static void testCaseAndKinds() {
