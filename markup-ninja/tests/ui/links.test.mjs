@@ -388,3 +388,98 @@ test('classroom scenario (MOCK of the core): three animals linked through "Ziel 
   assert.ok((await ui.last('save')).text.includes('<a href="hase.html">Hase</a>.'));
   assert.deepEqual(ui.errors, []);
 });
+
+// ---------------------------------------------------------------- GPT review of 52aa2b2 (2026-11-30): M-1 to M-3
+
+// Sets a selection by node paths: [path from body to the start node, offset, path to the end node, offset]; a
+// path is a list of child indices.
+async function selectNodes(ui, start, startOffset, end, endOffset) {
+  await ui.frame.locator('body').evaluate((b, [s, so, e, eo]) => {
+    const d = b.ownerDocument;
+    d.defaultView.focus();
+    b.focus();
+    const at = (path) => path.reduce((n, i) => n.childNodes[i], b);
+    d.getSelection().setBaseAndExtent(at(s), so, at(e), eo);
+  }, [start, startOffset, end, endOffset]);
+}
+
+test('M-1: a late answer of "Ziel suchen …" does not overwrite what the pupil typed or ticked after the system dialog closed', async () => {
+  const ui = await openPage(page('<body><p>Igel</p></body>'));
+  await select(ui, 'Igel');
+  await ui.page.click('[data-edit="link"]');
+  await dialogOpen(ui);
+  // the order the core really sends: the dialog closes (dialogDone), the worker checks the file, then the answer
+  await ui.page.click('#bLinkTarget');
+  const first = await pick(ui);
+  await ui.deliver({ type: 'dialogDone' });
+  await ui.page.fill(addressField, 'von-hand.html');
+  await ui.deliver({ type: 'linkTarget', op: first.op, href: 'spaet.html' });
+  assert.equal(await ui.page.inputValue(addressField), 'von-hand.html', 'typing after the dialog wins');
+  await ui.deliver({ type: 'linkTargetOutside', op: first.op, name: 'x.html' });
+  assert.equal(await ui.page.textContent('#dlg .err'), '', 'no late message either');
+  // ticking "E-Mail" after the dialog: the late address is not taken
+  await ui.page.click('#bLinkTarget');
+  const second = await pick(ui);
+  await ui.deliver({ type: 'dialogDone' });
+  await box(ui, 1).check();
+  await ui.deliver({ type: 'linkTarget', op: second.op, href: 'spaet.html' });
+  assert.equal(await ui.page.inputValue(addressField), 'von-hand.html');
+  // without anything typed or ticked in between, the answer is still taken after dialogDone
+  await box(ui, 1).uncheck();
+  await ui.page.click('#bLinkTarget');
+  const third = await pick(ui);
+  await ui.deliver({ type: 'dialogDone' });
+  await ui.deliver({ type: 'linkTarget', op: third.op, href: 'igel.html' });
+  assert.equal(await ui.page.inputValue(addressField), 'igel.html');
+  await ui.answer('#dlg button[value="insert"]');
+  assert.equal(await bodyOf(ui), '<p><a href="igel.html">Igel</a></p>');
+  assert.deepEqual(ui.errors, []);
+});
+
+test('M-2: a selection that holds one or more whole links is refused before the dialog and changes nothing', async () => {
+  for (const body of [
+    '<p>Der <a href="igel.html">Igel</a> und der Fuchs</p>',
+    '<p>Der <a href="igel.html">Igel</a> und der <a href="fuchs.html">Fuchs</a> laufen</p>',
+    '<p>Der <strong><a href="igel.html">Igel</a></strong> und der Fuchs</p>',
+  ]) {
+    const ui = await openPage(page('<body>' + body + '</body>'));
+    const source = await ui.text();
+    await select(ui, 'Der', { to: body.includes('laufen') ? 'laufen' : 'Fuchs' });
+    await ui.page.click('[data-edit="link"]');
+    await ui.page.waitForFunction(() => /schon ein Link/.test(document.getElementById('status').textContent));
+    assert.equal(await ui.page.evaluate(() => document.getElementById('dlg').open), false, body);
+    assert.equal(await ui.text(), source, body);
+    assert.deepEqual(ui.errors, []);
+    await ui.page.close();
+  }
+});
+
+test('M-3: empty elements that were empty before, and emptied elements with an id, stay; only wrappers the cut emptied go', async () => {
+  // an empty anchor and an empty span with an id right next to the selection were there before: they stay
+  const anchor = await openPage(page('<body><p><a id="anker"></a>Igel und Fuchs</p></body>'));
+  await selectNodes(anchor, [0], 1, [0, 1], 4);
+  await link(anchor, 'igel.html');
+  assert.equal(await bodyOf(anchor), '<p><a id="anker"></a><a href="igel.html">Igel</a> und Fuchs</p>');
+  const span = await openPage(page('<body><p>Der Igel<span id="x"></span> und Fuchs</p></body>'));
+  await selectNodes(span, [0, 0], 4, [0], 1);
+  await link(span, 'igel.html');
+  assert.equal(await bodyOf(span), '<p>Der <a href="igel.html">Igel</a><span id="x"></span> und Fuchs</p>');
+  const icon = await openPage(page('<body><p><span class="icon"></span>Igel</p></body>'));
+  await selectNodes(icon, [0], 1, [0, 1], 4);
+  await link(icon, 'igel.html');
+  assert.equal(await bodyOf(icon), '<p><span class="icon"></span><a href="igel.html">Igel</a></p>');
+  // a selection across two elements: the emptied <strong> and <em> go, their copies carry the text into the link
+  const cross = await openPage(page('<body><p>Der <strong>stachelige</strong> <em>kleine</em> Igel</p></body>'));
+  await select(cross, 'stachelige', { to: 'kleine' });
+  await link(cross, 'igel.html');
+  assert.equal(await bodyOf(cross), '<p>Der <a href="igel.html"><strong>stachelige</strong> <em>kleine</em></a> Igel</p>');
+  // the same with an id on the emptied element: it stays where it was (the copy in the link is written without the
+  // id, so the id is neither lost nor doubled)
+  const ided = await openPage(page('<body><p>Der <strong id="stachel">stachelige</strong> <em>kleine</em> Igel</p></body>'));
+  await select(ided, 'stachelige', { to: 'kleine' });
+  await link(ided, 'igel.html');
+  const out = await bodyOf(ided);
+  assert.equal((out.match(/id="stachel"/g) || []).length, 1, out);
+  assert.equal(out, '<p>Der <strong id="stachel"></strong><a href="igel.html"><strong>stachelige</strong> <em>kleine</em></a> Igel</p>');
+  for (const u of [anchor, span, icon, cross, ided]) assert.deepEqual(u.errors, []);
+});

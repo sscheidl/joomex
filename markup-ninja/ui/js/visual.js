@@ -27,6 +27,7 @@ const NOTES = {
   part: 'Die Farbe gehört zu einem größeren Teil deiner Seite. Markiere den ganzen Teil, oder ändere sie links im HTML-Code.',
   intable: 'In eine Tabelle kann keine zweite Tabelle.',
   inlink: 'Die Markierung reicht über einen Link hinaus. Setze den Cursor in den Link, um ihn zu ändern.',
+  haslink: 'In deiner Markierung ist schon ein Link. Markiere nur Text ohne Link, oder setze den Cursor in den Link, um ihn zu ändern.',
   multi: 'Ein Link geht nur innerhalb eines Absatzes. Markiere Text in einem Absatz.',
   gone: 'Der Link hat sich inzwischen geändert. Klicke noch einmal hinein.',
 };

@@ -187,9 +187,13 @@ async function askLink({ edit = false, href = '', newTab = false, mail = false }
   const [mailField, mailBox] = box('Das ist eine E-Mail-Adresse', mail);
   const err = paragraph('', 'err');
   // the request belongs to this dialog, this page and this place of the page in the project
-  const request = { op: 0, doc: state.doc, path: state.doc?.path, open: true, address, err };
+  const request = { op: 0, doc: state.doc, path: state.doc?.path, open: true, address, err, mail: mailBox };
   request.sync = () => { find.disabled = mailBox.checked || state.picking || !state.doc || state.doc !== request.doc; };
-  mailBox.addEventListener('change', request.sync);
+  // The core sends dialogDone when the system dialog closes, before its worker has checked the chosen file. What
+  // the pupil types or ticks after that wins: the answer still on its way is no longer taken (review M-1).
+  const forget = () => { request.op = 0; };
+  address.addEventListener('input', forget);
+  mailBox.addEventListener('change', () => { forget(); request.sync(); });
   find.addEventListener('click', () => {
     request.sync();
     if (find.disabled || state.doc.path !== request.path || !startPicking()) return;
@@ -211,7 +215,7 @@ async function askLink({ edit = false, href = '', newTab = false, mail = false }
 // is still the open page at the same place.
 const linkPickFor = (m) => {
   const r = state.linkPick;
-  return r && r.open && r.op === m.op && r.doc === state.doc && state.doc?.path === r.path ? r : null;
+  return r && r.open && r.op && r.op === m.op && !r.mail.checked && r.doc === state.doc && state.doc?.path === r.path ? r : null;
 };
 
 // "Hilfe": a short guide, the version, the developer and the licences (MIT, WebView2).

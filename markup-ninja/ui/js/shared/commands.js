@@ -1,7 +1,8 @@
 // Markup Ninja's own copy of html-school-editor/src/js/commands.js, taken on 2026-11-30 from the frozen
 // single-file editor 1.0.0-beta.3 (SHA-256 of the original: f56744fb2495495a6a5eec6255a6f2d67aec890ed84693cc378cf2d27d4990cc).
 // The single-file editor is no longer developed (owner, 2026-11-30); changes for Markup Ninja are made here only.
-// Changes since the copy: insertLink drops formatting emptied by the cut (1.0.0-beta.5, BUG-001).
+// Changes since the copy (1.0.0-beta.5): insertLink drops only the wrappers its own cut emptied, never one with an id
+// or name (BUG-001; review M-3); linkProblem refuses a selection that holds a whole link (review M-2).
 //
 // Editing commands on the preview document. Block structure (paragraph, headings, lists), links and images
 // are built with plain DOM operations so that the resulting markup is predictable and valid. Only bold and
@@ -353,15 +354,23 @@ function unwrap(el) {
 
 const LINK = words('a');
 
-// Why a link cannot be created for this range, or '' if it can.
+// Why a link cannot be created for this range, or '' if it can. 'haslink' (1.0.0-beta.5, review M-2): a link lies
+// wholly inside the selection. A new link around it would have to take it apart; which address should count is not
+// clear, so nothing is changed.
 export function linkProblem(doc, range) {
   if (closestTag(range.startContainer, doc.body, LINK) || closestTag(range.endContainer, doc.body, LINK)) return 'inlink';
   if (!range.collapsed && blockOf(range.startContainer, doc.body) !== blockOf(range.endContainer, doc.body)) return 'multi';
+  if (!range.collapsed && Array.from(doc.body.querySelectorAll('a')).some((a) => range.intersectsNode(a))) return 'haslink';
   return '';
 }
 
+// An element that a link or a script of the page may point at: it is never removed as "empty" (review M-3).
+const hasIdentity = (el) => el.hasAttribute('id') || (el.localName === 'a' && el.hasAttribute('name'));
+
 export function insertLink(env, range, url, text, newTab) {
   const doc = env.doc;
+  const problem = linkProblem(doc, range);   // checked again here: nothing is changed for a range that is refused
+  if (problem) return problem;
   const a = doc.createElement('a');
   a.setAttribute(HREF_HOLDER, url);
   if (newTab) a.setAttribute(TARGET_HOLDER, '_blank');
@@ -369,16 +378,22 @@ export function insertLink(env, range, url, text, newTab) {
     a.textContent = text || url;
     range.insertNode(a);
   } else {
+    // The elements the cut goes through (they hold one end of the selection): only these can be emptied by it.
+    const cut = new Set();
+    for (const end of [range.startContainer, range.endContainer]) {
+      for (let n = end; n && n !== range.commonAncestorContainer; n = n.parentNode) if (n.nodeType === 1) cut.add(n);
+    }
     const frag = range.extractContents();
     for (const el of frag.querySelectorAll('*')) if (!env.info.has(el)) env.info.set(el, { t: null, copy: true });       // copies of cut elements
-    for (const inner of Array.from(frag.querySelectorAll('a'))) unwrap(inner);
+    for (const inner of Array.from(frag.querySelectorAll('a'))) unwrap(inner);  // guard only: 'haslink' refuses such a range
     a.appendChild(frag);
     range.insertNode(a);
-    // An element emptied by the cut goes, also when an empty text is left in it (the selection began or ended
-    // exactly at its edge, 1.0.0-beta.5, BUG-001).
+    // A wrapper emptied by this cut goes, also when an empty text is left in it (the selection began or ended exactly
+    // at its edge; 1.0.0-beta.5, BUG-001): its copy in the link carries the content. An element that was empty
+    // before, or one with an id or name, stays (review M-3); the copy is written without the id, so it is not doubled.
     const empty = (el) => !el.textContent && !el.querySelector('*');
     for (const sib of [a.previousSibling, a.nextSibling]) {
-      if (sib && sib.nodeType === 1 && empty(sib) && !BLOCKS.has(sib.localName) && sib.localName !== 'br' && sib.localName !== 'img') sib.remove();
+      if (sib && sib.nodeType === 1 && cut.has(sib) && empty(sib) && !hasIdentity(sib) && !BLOCKS.has(sib.localName) && sib.localName !== 'br' && sib.localName !== 'img') sib.remove();
     }
   }
   try { const sel = doc.getSelection(); sel.collapse(a.parentNode, Array.prototype.indexOf.call(a.parentNode.childNodes, a) + 1); } catch (e) { /* ignore */ }
