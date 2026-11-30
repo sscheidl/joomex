@@ -13,9 +13,14 @@ export function uiFiles() {
 export function stageUi(target) {
   fs.rmSync(target, { recursive: true, force: true });
   for (const [served, source] of Object.entries(uiFiles())) {
+    const from = path.resolve(ROOT, source);
+    // Markup Ninja stages only its own files (1.0.0-beta.6, issue #40; tools/check-resources.mjs checks more)
+    if (path.relative(ROOT, from).startsWith('..') || path.isAbsolute(path.relative(ROOT, from))) {
+      throw new Error(`ui/resources.json: ${served} lies outside Markup Ninja: ${source}`);
+    }
     const to = path.join(target, served);
     fs.mkdirSync(path.dirname(to), { recursive: true });
-    fs.copyFileSync(path.join(ROOT, source), to);
+    fs.copyFileSync(from, to);
   }
   return target;
 }

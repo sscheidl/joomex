@@ -14,7 +14,12 @@ These rules are binding for every contributor and every agent working in this fo
 
 * Work on a branch and merge by pull request, as RULES.md requires. No merge, release or new CI workflow without the owner's explicit approval.
 * Every behaviour change needs a test with a concrete expectation.
-* The single-file editor in `../html-school-editor/` is frozen (owner, 2026-11-30): nothing there is changed any more. The user interface still loads its modules `util.js`, `tokenizer.js`, `highlight.js`, `history.js`, `tree.js`, `project.js` and `format.js` from `../html-school-editor/src/js/` as they are (list in `ui/resources.json`). `serialize.js` and `commands.js` are Markup Ninja's own copies in `ui/js/shared/` since 1.0.0-beta.5; each names the original it was copied from and its own changes in its first lines. A change for Markup Ninja that would need one of the frozen modules is made in an own copy in the same way, never in `../html-school-editor/`.
+* **Markup Ninja stands alone (owner's decision of 2026-11-30, from 1.0.0-beta.6, issue #40).** The single-file editor in the folder `html-school-editor/` of this repository is discontinued, frozen and kept as historical code only. Markup Ninja is its only active successor.
+  * Nothing that Markup Ninja builds, tests, stages or runs may come from outside this folder, and nothing from the frozen folder: no source in `ui/resources.json`, no import, no build or test path, no copy step, no fallback.
+  * Every source in `ui/resources.json` names a file inside this folder. CMake refuses another one when it configures (on every platform). `tools/stage-ui.mjs` refuses it when it stages.
+  * `tools/check-resources.mjs` must pass. It is the test `resource_boundary` of `ctest` and `tests/ui/boundary.test.mjs` of the interface tests. It also checks imports, the files the interface names, and paths into the frozen folder. Weakening it, or making an exception in it, needs the owner's approval.
+  * The interface modules in `ui/js/shared/` belong to Markup Ninja. Their origin, hashes and the original licence notice (`ui/js/shared/LICENSE`) are recorded in [docs/PROVENANCE.md](docs/PROVENANCE.md). A change to one of them is made here, with its tests here, and named in the first lines of the file and in PROVENANCE.md.
+  * Nothing in the frozen folder is changed. Documentation may name it as history.
 * A new version number for every changed exe that leaves the repository.
 * Third-party components only for a demonstrated need; pin version, source, licence and SHA-256 in `dependencies.json`. Never commit downloaded packages or built binaries.
 
