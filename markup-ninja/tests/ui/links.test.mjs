@@ -124,6 +124,20 @@ test('BUG-001: a selection over two paragraphs is refused and changes nothing; u
   await ui.page.waitForFunction(() => /Absatz/.test(document.getElementById('status').textContent));
   assert.equal(await ui.page.evaluate(() => document.getElementById('dlg').open), false);
   assert.equal(await ui.text(), source.replace(/\r\n/g, '\n'), 'the code field holds LF breaks; the file keeps its own');
+  await ui.frame.locator('body').evaluate((body) => {
+    const doc = body.ownerDocument;
+    doc.defaultView.focus();
+    body.focus();
+    const range = doc.createRange();
+    range.setStartBefore(body.firstElementChild);
+    range.setEndAfter(body.lastElementChild);
+    const selection = doc.getSelection();
+    selection.removeAllRanges();
+    selection.addRange(range);
+  });
+  await ui.page.click('[data-edit="link"]');
+  assert.equal(await ui.page.locator('#dlg').evaluate((dialog) => dialog.open), false, 'the element-offset selection also fails before a dialog');
+  assert.equal(await ui.text(), source.replace(/\r\n/g, '\n'));
   const text = await openPage(page('<body>Hier findest du Informationen zum Igel:</body>'));
   await select(text, 'Igel');
   await link(text, WIKI);
@@ -180,6 +194,10 @@ test('BUG-002: the label of a dialog field stays clear of the focused field (lig
   }
   // the size step of "Bild einfügen": the same gap for its separate labels
   const pic = await openPage(page('<body><p>Igel</p></body>'));
+  await pic.page.locator('#src').evaluate((src) => {
+    const at = src.value.indexOf('Igel');
+    src.setSelectionRange(at, at);
+  });
   await pic.page.evaluate(() => { document.getElementById('bPicture').click(); });
   await pic.pictureReply({ type: 'picture', src: 'bilder/katze.png' }, true);
   await pic.page.waitForSelector('#psWidth');
@@ -481,5 +499,9 @@ test('M-3: empty elements that were empty before, and emptied elements with an i
   const out = await bodyOf(ided);
   assert.equal((out.match(/id="stachel"/g) || []).length, 1, out);
   assert.equal(out, '<p>Der <strong id="stachel"></strong><a href="igel.html"><strong>stachelige</strong> <em>kleine</em></a> Igel</p>');
-  for (const u of [anchor, span, icon, cross, ided]) assert.deepEqual(u.errors, []);
+  const comment = await openPage(page('<body><p><strong><!-- stay here -->Igel</strong> und <em>Fuchs</em></p></body>'));
+  await select(comment, 'Igel', { to: 'Fuchs' });
+  await link(comment, 'igel.html');
+  assert.equal(await bodyOf(comment), '<p><strong><!-- stay here --></strong><a href="igel.html"><strong>Igel</strong> und <em>Fuchs</em></a></p>');
+  for (const u of [anchor, span, icon, cross, ided, comment]) assert.deepEqual(u.errors, []);
 });
