@@ -1,10 +1,10 @@
-import { analyze, previewPosOf, renderView, srcElementRange, srcOffsetOf } from './shared/project.js';
+import { HREF_HOLDER, analyze, previewPosOf, renderView, srcElementRange, srcOffsetOf } from './shared/project.js';
 import { rescueHidden, serializeBody } from './shared/serialize.js';
 import { tokenize } from './shared/tokenizer.js';
 import { withTitle } from './shared/format.js';
 import {
-  blockOf, caretState, closestTag, dropEmptyLists, getRange, insertImage, insertLink, insertPlainText, insertTable,
-  isEditableAt, linkProblem, removeLinks, setAlign, setBlock, setColor, stepCell, tableAt, toggleInline, toggleList, changeImage,
+  blockOf, caretState, changeLink, closestTag, dropEmptyLists, getRange, insertImage, insertLink, insertPlainText, insertTable,
+  isEditableAt, linkAround, linkProblem, opensNewTab, removeLinks, setAlign, setBlock, setColor, stepCell, tableAt, toggleInline, toggleList, changeImage,
 } from './shared/commands.js';
 
 const PROJECT_ORIGIN = 'https://projekt.example';
@@ -26,8 +26,9 @@ const NOTES = {
   odd: 'Das style-Attribut an dieser Stelle kann der Editor nicht sicher ändern. Ändere es links im HTML-Code.',
   part: 'Die Farbe gehört zu einem größeren Teil deiner Seite. Markiere den ganzen Teil, oder ändere sie links im HTML-Code.',
   intable: 'In eine Tabelle kann keine zweite Tabelle.',
-  inlink: 'Hier ist schon ein Link. Entferne ihn zuerst mit „Link entfernen“.',
-  multi: 'Ein Link geht nur innerhalb eines Absatzes.',
+  inlink: 'Die Markierung reicht über einen Link hinaus. Setze den Cursor in den Link, um ihn zu ändern.',
+  multi: 'Ein Link geht nur innerhalb eines Absatzes. Markiere Text in einem Absatz.',
+  gone: 'Der Link hat sich inzwischen geändert. Klicke noch einmal hinein.',
 };
 
 export function createVisualEditor(els, editor, actions) {
@@ -460,16 +461,7 @@ export function createVisualEditor(els, editor, actions) {
     else if (command === 'image') {
       actions.picture((src, size) => run((range) => insertPicture(range, src, size), saved));
     } else if (command === 'link') {
-      const value = await actions.fields('Link einfügen', [
-        { label: 'Adresse', value: '' },
-        { label: 'In neuem Fenster öffnen', check: true },
-        { label: 'Das ist eine E-Mail-Adresse', check: true },
-      ]);
-      if (!value) return;
-      const [typed, newTab, mail] = value;
-      const href = linkAddress(typed, mail);
-      if (href) run((range) => linkProblem(doc, range) || insertLink(env, range, href, '', newTab), saved);
-      else actions.message(mail ? 'Die E-Mail-Adresse ist ungültig. Sie sieht so aus: name@example.de' : 'Die Link-Adresse ist ungültig.', true);
+      await linkCommand(saved);
     } else if (command === 'table') {
       const value = await actions.fields('Tabelle einfügen', [
         { label: 'Zeilen', value: '3' }, { label: 'Spalten', value: '2' }, { label: 'Erste Zeile als Kopfzeile', check: true },
@@ -480,6 +472,31 @@ export function createVisualEditor(els, editor, actions) {
         run((range) => insertTable(env, range, { rows, cols, head: value[2], border: true }), saved);
       } else actions.message('Wähle 1 bis 25 Zeilen und 1 bis 12 Spalten.', true);
     }
+  }
+
+  // "Link einfügen" (1.0.0-beta.5): with the caret or the whole selection inside one link, that link is changed
+  // ("Link bearbeiten", BUG-003): its address as written in the code and its boxes are filled in, and only href and
+  // target="_blank" are rewritten (changeLink), as one undo step; link text, inner elements and other attributes
+  // stay. Otherwise a new link is made. A selection that reaches beyond a link or over two blocks is refused before
+  // the dialog. After the dialog the place and the link are checked again (run, placeValid).
+  async function linkCommand(saved) {
+    if (!placeValid(saved)) { run(() => 'none', saved); return; }
+    const a = linkAround(doc, saved.range);
+    const problem = a ? '' : linkProblem(doc, saved.range);
+    if (problem) { actions.message(NOTES[problem], true); return; }
+    const written = a ? a.getAttribute(HREF_HOLDER) || '' : '';
+    const wasMail = /^mailto:/i.test(written);
+    const shown = wasMail ? written.slice(7) : written;
+    const value = await actions.link({ edit: !!a, href: shown, newTab: !!a && opensNewTab(a), mail: wasMail });
+    if (!value) return;
+    // an address left as it was is kept exactly as written, even one the check below would not accept
+    const href = a && value.href === shown && value.mail === wasMail ? written : linkAddress(value.href, value.mail);
+    if (!href) {
+      actions.message(value.mail ? 'Die E-Mail-Adresse ist ungültig. Sie sieht so aus: name@example.de' : 'Die Link-Adresse ist ungültig.', true);
+      return;
+    }
+    if (a) run((range) => (a.isConnected && linkAround(doc, range) === a ? changeLink(env, a, href, value.newTab) : 'gone'), saved);
+    else run((range) => linkProblem(doc, range) || insertLink(env, range, href, '', value.newTab), saved);
   }
 
   // The address for a new link, or '' if it is not valid. An e-mail address gets "mailto:" in front.

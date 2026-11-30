@@ -14,7 +14,7 @@ These rules are binding for every contributor and every agent working in this fo
 
 * Work on a branch and merge by pull request, as RULES.md requires. No merge, release or new CI workflow without the owner's explicit approval.
 * Every behaviour change needs a test with a concrete expectation.
-* The user interface uses four modules of the single-file editor directly (`../html-school-editor/src/js/`: `util.js`, `tokenizer.js`, `highlight.js`, `history.js`; list in `ui/resources.json`). A change there must pass the tests of both folders.
+* The single-file editor in `../html-school-editor/` is frozen (owner, 2026-11-30): nothing there is changed any more. The user interface still loads its modules `util.js`, `tokenizer.js`, `highlight.js`, `history.js`, `tree.js`, `project.js` and `format.js` from `../html-school-editor/src/js/` as they are (list in `ui/resources.json`). `serialize.js` and `commands.js` are Markup Ninja's own copies in `ui/js/shared/` since 1.0.0-beta.5; each names the original it was copied from and its own changes in its first lines. A change for Markup Ninja that would need one of the frozen modules is made in an own copy in the same way, never in `../html-school-editor/`.
 * A new version number for every changed exe that leaves the repository.
 * Third-party components only for a demonstrated need; pin version, source, licence and SHA-256 in `dependencies.json`. Never commit downloaded packages or built binaries.
 

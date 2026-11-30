@@ -36,6 +36,7 @@ const state = {
   opening: 0,           // op of the open or new page on its way (0: none); only its answer is taken
   deleting: null,       // confirmed deletion waiting for the native result
   picture: null,        // { op, doc } of the picture being chosen
+  linkPick: null,       // the open link dialog whose "Ziel suchen …" waits for the core: { op, doc, path, open, … }
   opId: 0,
   picking: false,       // a system file dialog was asked for and has not closed yet (one at a time)
   rescueId: 0,
@@ -54,7 +55,7 @@ const editor = createCodeEditor(els, onTextChanged);
 let lastPane = 'code';  // where the pupil wrote last: 'page' or 'code' (for "Bild einfügen")
 const visual = createVisualEditor(els, editor, {
   document: () => state.doc, message: setStatus, layout: () => queueMicrotask(() => scheduleLayout()),
-  fields: askVisualFields, picture: askPicture, shortcut: handleShortcut, focused: () => { lastPane = 'page'; palette.close(false); },
+  fields: askVisualFields, link: askLink, picture: askPicture, shortcut: handleShortcut, focused: () => { lastPane = 'page'; palette.close(false); },
   markSource: (range) => editor.markSource(range), zoom: (pane, dir) => zoomStep(pane, dir),
 });
 const palette = createPalette(els, (value) => visual.applyColor(value));
@@ -162,6 +163,56 @@ async function askVisualFields(title, fields) {
   const result = await ask(title, wrapper, [{ label: 'Einfügen', value: 'insert', primary: true }, { label: 'Abbrechen', value: 'cancel' }], () => inputs[0].select());
   return result === 'insert' ? inputs.map((input) => (input.type === 'checkbox' ? input.checked : input.value)) : null;
 }
+
+// The link dialog of the page side (1.0.0-beta.5): "Link einfügen", or "Link bearbeiten" for an existing link with
+// its address and boxes filled in (BUG-003). "Ziel suchen …" asks the core for a file of the project through the
+// system file dialog and puts the address relative to this page into the field (FEATURE-001); choosing a file
+// changes nothing else, and the pupil can still type any address. Returns { href, newTab, mail } or null.
+async function askLink({ edit = false, href = '', newTab = false, mail = false } = {}) {
+  const address = Object.assign(document.createElement('input'), { type: 'text', id: 'linkAddress', maxLength: 2048, value: href, autocomplete: 'off', spellcheck: false });
+  const label = Object.assign(document.createElement('label'), { htmlFor: 'linkAddress', textContent: 'Adresse' });
+  const find = Object.assign(document.createElement('button'), { type: 'button', id: 'bLinkTarget', textContent: 'Ziel suchen …' });
+  find.title = 'Eine Datei aus deinem Projektordner als Ziel wählen';
+  const row = document.createElement('div');
+  row.className = 'fieldRow';
+  row.append(address, find);
+  const box = (text, value) => {
+    const field = document.createElement('label');
+    const input = Object.assign(document.createElement('input'), { type: 'checkbox', checked: value });
+    field.className = 'check';
+    field.append(input, text);
+    return [field, input];
+  };
+  const [tabField, tabBox] = box('In neuem Fenster öffnen', newTab);
+  const [mailField, mailBox] = box('Das ist eine E-Mail-Adresse', mail);
+  const err = paragraph('', 'err');
+  // the request belongs to this dialog, this page and this place of the page in the project
+  const request = { op: 0, doc: state.doc, path: state.doc?.path, open: true, address, err };
+  request.sync = () => { find.disabled = mailBox.checked || state.picking || !state.doc || state.doc !== request.doc; };
+  mailBox.addEventListener('change', request.sync);
+  find.addEventListener('click', () => {
+    request.sync();
+    if (find.disabled || state.doc.path !== request.path || !startPicking()) return;
+    request.op = ++state.opId;
+    state.linkPick = request;
+    err.textContent = '';
+    request.sync();
+    send({ type: 'pickLinkTarget', op: request.op, page: request.path });
+  });
+  request.sync();
+  const answer = await ask(edit ? 'Link bearbeiten' : 'Link einfügen', [label, row, tabField, mailField, err],
+    [{ label: edit ? 'Übernehmen' : 'Einfügen', value: 'insert', primary: true }, { label: 'Abbrechen', value: 'cancel' }], () => address.select());
+  request.open = false;
+  if (state.linkPick === request) state.linkPick = null;
+  return answer === 'insert' ? { href: address.value, newTab: tabBox.checked, mail: mailBox.checked } : null;
+}
+
+// The answer of the core to "Ziel suchen …" is taken only by the dialog that asked, while it is open and its page
+// is still the open page at the same place.
+const linkPickFor = (m) => {
+  const r = state.linkPick;
+  return r && r.open && r.op === m.op && r.doc === state.doc && state.doc?.path === r.path ? r : null;
+};
 
 // "Hilfe": a short guide, the version, the developer and the licences (MIT, WebView2).
 function showHelp() {
@@ -1023,7 +1074,20 @@ const handlers = {
     state.missing = m.items || [];
     renderNotes();
   },
-  dialogDone() { state.picking = false; updateChrome(); },
+  dialogDone() { state.picking = false; state.linkPick?.sync(); updateChrome(); },
+  // "Ziel suchen …": the address of the chosen file, relative to the page (FEATURE-001)
+  linkTarget(m) {
+    const r = linkPickFor(m);
+    if (!r || typeof m.href !== 'string') return;
+    r.address.value = m.href;
+    r.err.textContent = '';
+    r.address.focus();
+  },
+  linkTargetOutside(m) {
+    const r = linkPickFor(m);
+    if (!r) return;
+    r.err.textContent = 'Die ausgewählte Datei liegt außerhalb deines Projektordners. Kopiere sie zuerst in deinen Projektordner, damit der Link auch auf anderen Computern funktioniert.';
+  },
   editViewFailed() {
     visual.disable();
     setStatus('Die Bearbeitungsansicht ist ausgefallen. Dein Text bleibt im HTML-Code erhalten.', true);

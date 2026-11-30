@@ -22,8 +22,9 @@ const MOCK_CORE = `
 const MIME = { '.html': 'text/html', '.css': 'text/css', '.js': 'text/javascript', '.svg': 'image/svg+xml', '.webp': 'image/webp', '.png': 'image/png' };
 export const b64 = (bytes) => Buffer.from(bytes).toString('base64');
 
-export async function openUi(browser) {
-  const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
+// `scale`: the device scale factor, as a Windows display scaling of 150 % (1.5) gives it.
+export async function openUi(browser, scale = 1) {
+  const page = await browser.newPage({ viewport: { width: 1280, height: 800 }, deviceScaleFactor: scale });
   const errors = [];
   page.on('pageerror', (e) => errors.push(String(e)));
   await page.addInitScript(MOCK_CORE);

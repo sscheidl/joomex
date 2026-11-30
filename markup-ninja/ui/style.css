@@ -221,8 +221,16 @@ dialog { border: 1px solid var(--line); border-radius: 10px; padding: 18px 20px;
 dialog::backdrop { background: rgba(33, 37, 41, .35); }
 dialog h3 { margin: 0 0 10px; font-size: 17px; }
 dialog p { margin: 6px 0; }
-dialog label { display: block; margin: 10px 0 4px; font-weight: 600; font-size: 14px; }
+/* A label above its field: 10px below it, so 6px stay visible when the focus ring (3px + 1px offset) is drawn
+   (1.0.0-beta.5, BUG-002). The same for a field inside its label. */
+dialog label { display: block; margin: 10px 0; font-weight: 600; font-size: 14px; }
+dialog label:not(.check) > input { display: block; margin-top: 10px; }
+dialog label:not(.check) + input, dialog label:not(.check) + select, dialog label:not(.check) + .fieldRow { margin-top: 0; }
 dialog input[type="text"], dialog select { width: 100%; font: inherit; padding: 5px 8px; border: 1px solid var(--line); border-radius: 6px; }
+/* the address and "Ziel suchen …" side by side; the field keeps most of the width */
+dialog .fieldRow { display: flex; gap: 8px; align-items: stretch; }
+dialog .fieldRow input[type="text"] { flex: 1 1 auto; min-width: 12em; width: auto; }
+dialog .fieldRow button { flex: 0 0 auto; }
 dialog .code { margin: 8px 0 0; padding: 6px 9px; border-radius: 6px; background: #f1f3f5; font-family: Consolas, "Courier New", monospace; font-size: 13px; overflow-wrap: anywhere; }
 dialog label.check { display: flex; align-items: center; gap: 8px; font-weight: 400; margin: 8px 0 0; }
 dialog label.check input { width: 18px; height: 18px; margin: 0; }

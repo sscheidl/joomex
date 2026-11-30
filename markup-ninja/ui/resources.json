@@ -21,8 +21,8 @@
     "/js/shared/history.js": "../html-school-editor/src/js/history.js",
     "/js/shared/tree.js": "../html-school-editor/src/js/tree.js",
     "/js/shared/project.js": "../html-school-editor/src/js/project.js",
-    "/js/shared/serialize.js": "../html-school-editor/src/js/serialize.js",
-    "/js/shared/commands.js": "../html-school-editor/src/js/commands.js",
+    "/js/shared/serialize.js": "ui/js/shared/serialize.js",
+    "/js/shared/commands.js": "ui/js/shared/commands.js",
     "/js/shared/format.js": "../html-school-editor/src/js/format.js"
   }
 }
