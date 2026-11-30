@@ -146,7 +146,7 @@ test('W1: "Hilfe" shows a short guide, the version, the developer, the year and 
   await ui.page.click('#bHelp');
   await ui.page.waitForSelector('dialog[open]');
   const body = await ui.page.textContent('#dlgBody');
-  for (const part of ['So fängst du an', 'Version 0.1.0-test', 'Stefan Scheidl', '2026', 'MIT License', 'Copyright (c) 2026 Stefan Scheidl', 'WebView2', 'Copyright (C) Microsoft Corporation', 'Umschalt+Enter'])
+  for (const part of ['So fängst du an', 'Version 0.1.0-test', 'Stefan Scheidl', '2026', 'MIT License', 'Copyright (c) 2026 Stefan Scheidl', 'Copyright (c) 2026 tAUREON', 'WebView2', 'Copyright (C) Microsoft Corporation', 'Umschalt+Enter'])
     assert.ok(body.includes(part), 'help names ' + part);
   assert.equal((await ui.last('layout')).visible, false, 'the native page view gives way to the dialog');
   await ui.answer('#dlg button[value="ok"]');
@@ -155,7 +155,7 @@ test('W1: "Hilfe" shows a short guide, the version, the developer, the year and 
   assert.equal(await ui.page.textContent('#dlgTitle'), 'Hilfe', 'F1 opens it too');
   await ui.page.keyboard.press('Escape');
   // the licence of the Windows editor names the developer; the repository and the single-file editor stay as they are
-  assert.match(fs.readFileSync(path.join(ROOT, 'LICENSE'), 'utf8'), /^MIT License\r?\n\r?\nCopyright \(c\) 2026 Stefan Scheidl\r?\n/);
+  assert.match(fs.readFileSync(path.join(ROOT, 'LICENSE'), 'utf8'), /^MIT License\r?\n\r?\nCopyright \(c\) 2026 Stefan Scheidl\r?\nCopyright \(c\) 2026 tAUREON\r?\n/);
   assert.match(fs.readFileSync(path.join(ROOT, '..', 'LICENSE'), 'utf8'), /Copyright \(c\) 2026 tAUREON/);
   assert.deepEqual(ui.errors, []);
 });

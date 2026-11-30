@@ -2,103 +2,94 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { b64, chromium, openUi, PROJECT } from './harness.mjs';
 
-const HTML = '<html lang="de"><head><title>Tiere</title></head><body><p>Igel</p></body></html>';
-const SOURCE = '<!doctype html>\n' + HTML;
-const IMAGE = '<img src="bilder/igel.jpg" alt="Igel">';
-const STATUS = '#status';
+const SOURCE = '<!doctype html>\n<head><title>Tiere</title></head>\n<body><p>Igel</p></body>\n</html>';
+const IMAGE = `<img SRC = 'bilder/igel.jpg' alt="Igel" width="24">`;
 let browser;
 test.before(async () => { browser = await chromium.launch(); });
 test.after(async () => { await browser.close(); });
 
 async function openPage(source = SOURCE) {
   const ui = await openUi(browser);
+  await ui.page.route('https://projekt.example/**', (route) => route.fulfill({ contentType: 'image/svg+xml', body: '<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24"/>' }));
   await ui.deliver(PROJECT);
   await ui.opened({ type: 'opened', seq: 1, path: 'index.html', name: 'index.html', data: b64(Buffer.from(source)) });
+  ui.frame = ui.page.frameLocator('#visualFrame');
   return ui;
 }
 
-async function select(ui, start, end = start) {
-  await ui.page.locator('#src').evaluate((src, [from, to]) => {
-    src.focus();
-    src.setSelectionRange(from, to);
-  }, [start, end]);
-}
-
-test('content before the explicit document opening is refused without an edit or a history step', async () => {
-  for (const [source, places] of [[SOURCE, [0, SOURCE.indexOf('<html')]], [HTML, [0]], ['<!doctype html>\n<title>Tiere</title><p>Igel</p>', [0]]]) {
-    const ui = await openPage(source);
-    for (const at of places) {
-      await select(ui, at);
-      await ui.page.keyboard.type('X');
-      await ui.page.keyboard.insertText(IMAGE);
-      assert.equal(await ui.text(), source);
-      assert.equal(await ui.page.locator('#src').evaluate((src) => src.selectionStart), at);
-      assert.equal(await ui.page.locator('#bUndo').isDisabled(), true);
-      assert.match(await ui.page.textContent(STATUS), /<body>/);
-    }
-    await ui.page.waitForSelector('#visualFrame', { state: 'visible' });
-    assert.deepEqual(ui.errors, []);
-    await ui.page.close();
-  }
-});
-
-test('a pasted tag before the opening is rolled back, while a comment and a full document paste go through', async () => {
+test('the code editor accepts misplaced markup at the opening and preserves it when editing the body visually', async () => {
   const ui = await openPage();
-  // Apply the textarea change and its input event, as the browser does when clipboard data is unavailable to beforeinput.
-  const paste = (value) => ui.page.locator('#src').evaluate((src, data) => {
-    src.dispatchEvent(new InputEvent('beforeinput', { bubbles: true, cancelable: true, inputType: 'insertFromPaste' }));
-    src.setRangeText(data, src.selectionStart, src.selectionEnd, 'end');
-    src.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertFromPaste' }));
-  }, value);
-  await select(ui, 0);
-  await paste(IMAGE);
-  assert.equal(await ui.text(), SOURCE);
-  await paste('<!-- unerledigt');
-  assert.equal(await ui.text(), SOURCE, 'a draft comment cannot swallow the document');
-  const leading = '<!-- Ein Kommentar mit <html> im Text -->\n\t\n';
-  await paste(leading);
-  assert.equal(await ui.text(), leading + SOURCE);
-  await select(ui, 0, (await ui.text()).length);
-  const replacement = SOURCE.replace('Igel', 'Fuchs');
-  await paste(replacement);
-  assert.equal(await ui.text(), replacement);
+  await ui.page.locator('#src').evaluate((src) => { src.focus(); src.setSelectionRange(0, 0); });
+  await ui.page.keyboard.insertText(IMAGE);
+  assert.equal(await ui.text(), IMAGE + SOURCE);
+  await ui.frame.locator('img').waitFor();
+  await ui.frame.locator('p').evaluate((p) => {
+    const doc = p.ownerDocument;
+    doc.defaultView.focus();
+    doc.body.focus();
+    doc.getSelection().collapse(p.firstChild, p.firstChild.length);
+  });
+  await ui.page.keyboard.type('!');
+  assert.equal(await ui.text(), IMAGE + SOURCE.replace('Igel</p>', 'Igel!</p>'));
+  assert.deepEqual(ui.errors, []);
   await ui.page.close();
 });
 
-test('already misplaced content can be removed and reinserted into the body', async () => {
-  const ui = await openPage(IMAGE + '\n' + SOURCE);
-  await ui.page.waitForSelector('#visualFrame', { state: 'hidden' });
-  await select(ui, 0, IMAGE.length + 1);
+test('a picture in head can be replaced, deleted and restored from the page side', async () => {
+  const source = SOURCE.replace('<head>', '<head>' + IMAGE);
+  const ui = await openPage(source);
+  const img = ui.frame.locator('img');
+  await img.dblclick();
+  assert.equal(await ui.count('pickPicture'), 1);
+  await ui.pictureReply({ type: 'picture', src: 'bilder/fuchs.jpg' });
+  await ui.deliver({ type: 'dialogDone' });
+  assert.equal(await ui.text(), source.replace('bilder/igel.jpg', 'bilder/fuchs.jpg'));
+  await img.click();
   await ui.page.keyboard.press('Delete');
   assert.equal(await ui.text(), SOURCE);
-  await ui.page.waitForSelector('#visualFrame', { state: 'visible' });
-  const at = SOURCE.indexOf('<body>') + '<body>'.length;
-  await select(ui, at);
-  await ui.page.keyboard.insertText(IMAGE);
-  assert.equal(await ui.text(), SOURCE.slice(0, at) + IMAGE + SOURCE.slice(at));
-  await ui.page.waitForSelector('#visualFrame', { state: 'visible' });
+  await ui.page.keyboard.press('Control+z');
+  assert.equal(await ui.text(), source.replace('bilder/igel.jpg', 'bilder/fuchs.jpg'));
+  await ui.page.keyboard.press('Control+z');
+  assert.equal(await ui.text(), source);
+  assert.deepEqual(ui.errors, []);
   await ui.page.close();
 });
 
-test('Bild einfügen waits for a position beyond the document opening and still inserts into the code', async () => {
-  const ui = await openPage();
-  for (const at of [0, SOURCE.indexOf('<html')]) {
-    await select(ui, at);
-    await ui.page.click('#bPicture');
-    assert.equal(await ui.count('pickPicture'), 0);
-    assert.match(await ui.page.textContent(STATUS), /Cursor in den <body>/);
-    assert.equal(await ui.text(), SOURCE);
-  }
-  await select(ui, 0, SOURCE.length);
-  await ui.page.click('#bPicture');
-  assert.equal(await ui.count('pickPicture'), 0, 'a picture cannot replace the opening along with the rest of the document');
-  const at = SOURCE.indexOf('</p>');
-  await select(ui, at);
-  await ui.page.click('#bPicture');
-  assert.equal(await ui.count('pickPicture'), 1);
-  await ui.pictureReply({ type: 'picture', src: 'bilder/igel.jpg' });
-  await ui.deliver({ type: 'dialogDone' });
-  assert.equal(await ui.text(), SOURCE.slice(0, at) + '<img src="bilder/igel.jpg" alt="">' + SOURCE.slice(at));
+test('a misplaced link can be edited and unlinked with the source spelling and label intact', async () => {
+  const anchor = `<a HREF = 'igel.html' class="tier"><strong>Zum Igel</strong></a>`;
+  const source = SOURCE.replace('<head>', '<head>' + anchor);
+  const ui = await openPage(source);
+  const link = ui.frame.locator('a');
+  await link.click();
+  await ui.page.click('[data-edit="link"]');
+  assert.equal(await ui.page.inputValue('#linkAddress'), 'igel.html');
+  await ui.page.fill('#linkAddress', 'fuchs.html');
+  await ui.answer('#dlg button[value="insert"]');
+  assert.equal(await ui.text(), source.replace('igel.html', 'fuchs.html'));
+  await link.click();
+  await ui.page.click('[data-edit="unlink"]');
+  assert.equal(await ui.text(), source.replace(anchor, '<strong>Zum Igel</strong>'));
+  assert.deepEqual(ui.errors, []);
+  await ui.page.close();
+});
+
+test('an image can still be removed when the body has no safe editable range', async () => {
+  const source = '<!doctype html><head>' + IMAGE + '</head><body><p>Igel';
+  const ui = await openPage(source);
+  await ui.frame.locator('img').click();
+  await ui.page.keyboard.press('Delete');
+  assert.equal(await ui.text(), source.replace(IMAGE, ''));
+  assert.deepEqual(ui.errors, []);
+  await ui.page.close();
+});
+
+test('identical images in head and body map to different source tags', async () => {
+  const normal = SOURCE.replace('Igel</p>', IMAGE + 'Igel</p>');
+  const source = normal.replace('<head>', '<head>' + IMAGE);
+  const ui = await openPage(source);
+  await ui.frame.locator('img').first().click();
+  await ui.page.keyboard.press('Delete');
+  assert.equal(await ui.text(), normal);
   assert.deepEqual(ui.errors, []);
   await ui.page.close();
 });

@@ -51,10 +51,10 @@ const state = {
   version: '',          // version of the program, from the core
 };
 
-const editor = createCodeEditor(els, onTextChanged, () => setStatus('Hier beginnt dein HTML-Dokument. Schreib deinen Text in den <body>.', true));
+const editor = createCodeEditor(els, onTextChanged);
 let lastPane = 'code';  // where the pupil wrote last: 'page' or 'code' (for "Bild einfügen")
 const visual = createVisualEditor(els, editor, {
-  document: () => state.doc, message: setStatus, layout: () => queueMicrotask(() => scheduleLayout()),
+  document: () => state.doc, project: () => projectGeneration, message: setStatus, layout: () => queueMicrotask(() => scheduleLayout()),
   fields: askVisualFields, link: askLink, picture: askPicture, shortcut: handleShortcut, focused: () => { lastPane = 'page'; palette.close(false); },
   markSource: (range) => editor.markSource(range), zoom: (pane, dir) => zoomStep(pane, dir),
 });
@@ -335,7 +335,7 @@ function updateChrome() {
 
 let lastLayout = '';
 function reportLayout() {
-  const visible = !!state.doc && !visual.editing && state.modal === 0;
+  const visible = !!state.doc && !visual.shown && state.modal === 0;
   const r = els.pvSlot.getBoundingClientRect(), k = window.devicePixelRatio || 1;
   const msg = { type: 'layout', visible, x: Math.round(r.left * k), y: Math.round(r.top * k), w: Math.max(0, Math.round(r.width * k)), h: Math.max(0, Math.round(r.height * k)) };
   const key = JSON.stringify(msg);
@@ -762,17 +762,12 @@ function pictureTag(src, size) {
 }
 
 function insertPicture(src, size) {
-  if (editor.atDocumentOpening) {
-    setStatus(PICTURE_PLACE, true);
-    return;
-  }
   const tag = pictureTag(src, size), alt = tag.indexOf('alt=""') + 5;
   editor.insert(tag, [alt, alt]);
   setStatus('Bild eingefügt. Schreibe bei alt="" in ein paar Wörtern, was auf dem Bild zu sehen ist.');
 }
 
 const PICTURE_FORMATS = 'jpg, png, gif, webp und svg';
-const PICTURE_PLACE = 'Setze den Cursor in den <body>, um ein Bild einzufügen.';
 
 // The size step of "Bild einfügen" (wish W10): width and height in pixels, or the width in percent of the space
 // on the page (the height then follows). Empty fields keep the picture's own size. Returns { width, height },
@@ -873,7 +868,7 @@ els.bSaveAs.addEventListener('click', saveAs);
 for (const [button, undo] of [[els.bUndo, true], [els.bRedo, false]]) {
   button.addEventListener('pointerdown', (e) => e.preventDefault());
   button.addEventListener('click', () => {
-    if (lastPane === 'page' && visual.editing) { visual.history(undo); return; }
+    if (lastPane === 'page' && visual.shown) { visual.history(undo); return; }
     if (undo) editor.undo(); else editor.redo();
     editor.focus();
   });
@@ -881,12 +876,7 @@ for (const [button, undo] of [[els.bUndo, true], [els.bRedo, false]]) {
 els.bFind.addEventListener('click', openFind);
 // `options.size`: false skips the size step (a picture replaced by a double click keeps its size).
 function askPicture(insert = insertPicture, options = {}) {
-  if (!state.doc || editor.locked) return;
-  if (insert === insertPicture && editor.atDocumentOpening) {
-    setStatus(PICTURE_PLACE, true);
-    return;
-  }
-  if (!startPicking()) return;
+  if (!state.doc || editor.locked || !startPicking()) return;
   const op = ++state.opId;
   // The place in the code is kept here with the revision of the text: every question on the way (size, a
   // picture outside the project) puts the caret of the code to its start when it closes, and while a copy runs

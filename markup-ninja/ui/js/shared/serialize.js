@@ -87,7 +87,8 @@ function paddingBreak(ctx, kids, i, j) {
   return breaks === 1;
 }
 
-const isLoose = (ctx, c) => !mappedT(ctx, c) && (c.nodeType === 3 || (c.nodeType === 1 && !BLOCKS.has(c.localName) && !c.hasAttribute('data-se-box')));
+const isLoose = (ctx, c) => !ctx.info.get(c)?.outside && !mappedT(ctx, c)
+  && (c.nodeType === 3 || (c.nodeType === 1 && !BLOCKS.has(c.localName) && !c.hasAttribute('data-se-box')));
 
 // True if the loose run kids[i..j) directly in the body continues text of the source in the same line, for example
 // a link made from part of that text (1.0.0-beta.5, BUG-001). Such a run stays where it is; only a run that stands
@@ -120,6 +121,7 @@ function emitKids(ctx, el, t, parentIndent) {
   let newBlockLast = false;
   for (let i = 0; i < kids.length; i++) {
     mark(ctx, el, i);
+    if (ctx.info.get(kids[i])?.outside) continue;  // already preserved outside the source body
     // New text typed directly into the body becomes a paragraph, unless it continues text of the source there.
     if (el === ctx.top && isLoose(ctx, kids[i])) {
       let j = i, solid = false;

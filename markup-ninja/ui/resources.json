@@ -14,15 +14,16 @@
     "/assets/ninja-hero.webp": "ui/assets/ninja-hero.webp",
     "/js/editor.js": "ui/js/editor.js",
     "/js/checks.js": "ui/js/checks.js",
+    "/js/clipboard.js": "ui/js/clipboard.js",
     "/js/breaks.js": "ui/js/breaks.js",
-    "/js/shared/util.js": "../html-school-editor/src/js/util.js",
-    "/js/shared/tokenizer.js": "../html-school-editor/src/js/tokenizer.js",
-    "/js/shared/highlight.js": "../html-school-editor/src/js/highlight.js",
-    "/js/shared/history.js": "../html-school-editor/src/js/history.js",
-    "/js/shared/tree.js": "../html-school-editor/src/js/tree.js",
-    "/js/shared/project.js": "../html-school-editor/src/js/project.js",
+    "/js/shared/util.js": "ui/js/shared/util.js",
+    "/js/shared/tokenizer.js": "ui/js/shared/tokenizer.js",
+    "/js/shared/highlight.js": "ui/js/shared/highlight.js",
+    "/js/shared/history.js": "ui/js/shared/history.js",
+    "/js/shared/tree.js": "ui/js/shared/tree.js",
+    "/js/shared/project.js": "ui/js/shared/project.js",
     "/js/shared/serialize.js": "ui/js/shared/serialize.js",
     "/js/shared/commands.js": "ui/js/shared/commands.js",
-    "/js/shared/format.js": "../html-school-editor/src/js/format.js"
+    "/js/shared/format.js": "ui/js/shared/format.js"
   }
 }
