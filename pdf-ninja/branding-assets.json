@@ -1,0 +1,68 @@
+{
+  "comment": "First-party branding graphics of PDF Ninja (owner's decision of 2026-12-03, same rules as markup-ninja/branding-assets.json): scripts/check_publication.py admits each file only at its exact path in pdf-ninja/assets/, with this SHA-256, at most max_bytes (never above 1 MiB) and with the content signature of its suffix. The design masters and the asset ZIP stay outside the repository.",
+  "files": {
+    "pdf-ninja/assets/pdf-ninja-hero.png": {
+      "sha256": "3df75a31aa111ebc31643ffa5b61bdc82febf78473e3d7e6b77ae43a7331ace2",
+      "max_bytes": 524288,
+      "format": "PNG, 1086 x 362, opaque",
+      "use": "picture at the top of the About dialog",
+      "source": "PDF-Ninja_Branding.zip supplied by the owner on 2026-12-03, hero/PDF-Ninja-hero.png of the branding ZIP, scaled from 2172 x 724 (the WebP is not used: the static Qt has no WebP plugin)"
+    },
+    "pdf-ninja/assets/pdf-ninja-icon-128.png": {
+      "sha256": "035f53d9af830b180084f3262863cd698395810999fbab6a81b6c74431eb9c83",
+      "max_bytes": 32768,
+      "format": "PNG, 128 x 128, transparent",
+      "use": "window icon (QApplication::setWindowIcon)",
+      "source": "PDF-Ninja_Branding.zip supplied by the owner on 2026-12-03, icons/PDF-Ninja-128.png of the branding ZIP, unchanged"
+    },
+    "pdf-ninja/assets/pdf-ninja-icon-16.png": {
+      "sha256": "e9bb417733adb5a0a01239186a3d532a3bf1f474af53e5a33cf0fe44f77c4a42",
+      "max_bytes": 4096,
+      "format": "PNG, 16 x 16, transparent",
+      "use": "window icon (QApplication::setWindowIcon)",
+      "source": "PDF-Ninja_Branding.zip supplied by the owner on 2026-12-03, icons/PDF-Ninja-16.png of the branding ZIP, unchanged"
+    },
+    "pdf-ninja/assets/pdf-ninja-icon-24.png": {
+      "sha256": "f83c6512dc48e95a7ccf5681ebfb125ccd598d0935bfb44f93ee9f2be72a2894",
+      "max_bytes": 4096,
+      "format": "PNG, 24 x 24, transparent",
+      "use": "window icon (QApplication::setWindowIcon)",
+      "source": "PDF-Ninja_Branding.zip supplied by the owner on 2026-12-03, icons/PDF-Ninja-24.png of the branding ZIP, unchanged"
+    },
+    "pdf-ninja/assets/pdf-ninja-icon-256.png": {
+      "sha256": "a4f2d2d1b6b05fdf117212f1204d27bfb863d4b1bd61d953ddce11bda55ca587",
+      "max_bytes": 65536,
+      "format": "PNG, 256 x 256, transparent",
+      "use": "window icon (QApplication::setWindowIcon)",
+      "source": "PDF-Ninja_Branding.zip supplied by the owner on 2026-12-03, icons/PDF-Ninja-256.png of the branding ZIP, unchanged"
+    },
+    "pdf-ninja/assets/pdf-ninja-icon-32.png": {
+      "sha256": "88c9280811bbb789d0ce3c3b4d7a019f3ac2254f0fbf9ed3f3615c8187a0b342",
+      "max_bytes": 4096,
+      "format": "PNG, 32 x 32, transparent",
+      "use": "window icon (QApplication::setWindowIcon)",
+      "source": "PDF-Ninja_Branding.zip supplied by the owner on 2026-12-03, icons/PDF-Ninja-32.png of the branding ZIP, unchanged"
+    },
+    "pdf-ninja/assets/pdf-ninja-icon-48.png": {
+      "sha256": "8d84435bcedf52bf62b12a0b217fc98e0d7b1e53116aaf218ec614e9897aa06d",
+      "max_bytes": 4096,
+      "format": "PNG, 48 x 48, transparent",
+      "use": "window icon (QApplication::setWindowIcon)",
+      "source": "PDF-Ninja_Branding.zip supplied by the owner on 2026-12-03, icons/PDF-Ninja-48.png of the branding ZIP, unchanged"
+    },
+    "pdf-ninja/assets/pdf-ninja-icon-64.png": {
+      "sha256": "b575b715d21dbc63fb162f680dbf3eba16cc3f6b18e30d86af405db69f9c6069",
+      "max_bytes": 8192,
+      "format": "PNG, 64 x 64, transparent",
+      "use": "window icon (QApplication::setWindowIcon)",
+      "source": "PDF-Ninja_Branding.zip supplied by the owner on 2026-12-03, icons/PDF-Ninja-64.png of the branding ZIP, unchanged"
+    },
+    "pdf-ninja/assets/pdf-ninja.ico": {
+      "sha256": "6c2649c7318a2650e9b0f07b8a8695f647e1f8460229cf413ed1e794b1b7c6e7",
+      "max_bytes": 131072,
+      "format": "ICO with PNG images 16, 20, 24, 32, 40, 48, 64, 96, 128 and 256 px",
+      "use": "icon of PDF-Ninja.exe (resource IDI_APPICON)",
+      "source": "PDF-Ninja_Branding.zip supplied by the owner on 2026-12-03, icons/PDF-Ninja.ico of the branding ZIP, unchanged"
+    }
+  }
+}
