@@ -1,0 +1,149 @@
+// PDF Ninja - document model: sources, pages with stable identities, masks, undo/redo
+// SPDX-License-Identifier: MIT
+#pragma once
+
+#include "pagegeometry.h"
+
+#include <QObject>
+#include <QRectF>
+#include <QString>
+
+#include <map>
+#include <memory>
+#include <set>
+#include <vector>
+
+namespace pdf
+{
+class PDFDocument;
+}
+
+namespace pdfninja
+{
+
+using SourceId = int;
+using PageUid = quint64;
+using MaskUid = quint64;
+
+/// A loaded PDF file. Sources are immutable and stay loaded for the whole session of a document,
+/// so that undo can always return to pages of an imported file.
+struct SourceDocument
+{
+    SourceId id = -1;
+    QString filePath;
+    QString displayName;
+    std::shared_ptr<const pdf::PDFDocument> document;
+    std::vector<PageGeometry> pages;
+    bool encrypted = false;
+    bool signatures = false;
+};
+
+/// A rectangle to be removed, in the default user space of the source page.
+struct Mask
+{
+    MaskUid id = 0;
+    QRectF rect;
+
+    bool operator==(const Mask&) const = default;
+};
+
+/// One page of the edited document. The uid is independent of the visible page number; masks and rotation
+/// belong to the uid, so they follow the page through reordering, import, deletion and duplication.
+struct PageEntry
+{
+    PageUid uid = 0;
+    SourceId source = -1;
+    int sourcePage = -1;     ///< Page index in the source document
+    int userQuarter = 0;     ///< Rotation chosen by the user, clockwise quarter turns, added to /Rotate
+    std::vector<Mask> masks;
+
+    bool operator==(const PageEntry&) const = default;
+};
+
+/// The pages of the document and the history of their changes. No GUI dependency.
+class DocumentModel : public QObject
+{
+    Q_OBJECT
+
+public:
+    explicit DocumentModel(QObject* parent = nullptr);
+    ~DocumentModel() override;
+
+    // ---- sources ----
+    /// Adds a loaded source. Returns its id.
+    SourceId addSource(SourceDocument source);
+    const SourceDocument* source(SourceId id) const;
+    const std::map<SourceId, SourceDocument>& sources() const { return m_sources; }
+
+    /// Starts a new document from all pages of \p sourceId. Clears the history.
+    void resetToSource(SourceId sourceId);
+    /// Removes everything.
+    void clear();
+
+    // ---- pages ----
+    const std::vector<PageEntry>& pages() const { return m_pages; }
+    int pageCount() const { return int(m_pages.size()); }
+    int indexOf(PageUid uid) const;
+    const PageEntry* page(PageUid uid) const;
+    const PageGeometry* geometry(const PageEntry& page) const;
+    int effectiveQuarter(const PageEntry& page) const;
+    int maskCount() const;
+
+    // ---- editing (each call is one undo step; returns false if nothing changed) ----
+    /// Moves the pages in their current relative order so that they are placed before the page that is at
+    /// \p insertBefore now (0..pageCount(); pageCount() = append).
+    bool movePages(const std::set<PageUid>& uids, int insertBefore);
+    bool rotatePages(const std::set<PageUid>& uids, int quarters);
+    /// Refuses to delete all pages (a document needs at least one page).
+    bool deletePages(const std::set<PageUid>& uids);
+    /// Inserts a copy of each page directly after it. Copies get new uids and own copies of the masks.
+    std::vector<PageUid> duplicatePages(const std::set<PageUid>& uids);
+    /// Inserts all pages of a source before \p insertBefore. Returns the new uids.
+    std::vector<PageUid> insertSourcePages(SourceId sourceId, int insertBefore);
+    /// Adds a mask. The rectangle is clipped to the visible area; empty results are ignored (returns 0).
+    MaskUid addMask(PageUid page, const QRectF& userRect);
+    bool setMaskRect(PageUid page, MaskUid mask, const QRectF& userRect);
+    bool removeMask(PageUid page, MaskUid mask);
+
+    // ---- history ----
+    bool canUndo() const { return m_undoPosition > 0; }
+    bool canRedo() const { return m_undoPosition < m_history.size(); }
+    QString undoText() const;
+    QString redoText() const;
+    bool undo();
+    bool redo();
+    /// Clears the history (used after an export, see docs/ARCHITECTURE.md "Undo boundary").
+    void clearHistory();
+
+    // ---- modification state ----
+    bool isModified() const;
+    void markSaved();
+
+Q_SIGNALS:
+    /// Emitted after every change of the page list or of masks.
+    void changed();
+
+private:
+    struct Step
+    {
+        QString text;
+        std::vector<PageEntry> before;
+        std::vector<PageEntry> after;
+    };
+
+    void commit(const QString& text, std::vector<PageEntry> before);
+    PageUid newPageUid() { return ++m_lastPageUid; }
+    MaskUid newMaskUid() { return ++m_lastMaskUid; }
+    PageEntry* mutablePage(PageUid uid);
+
+    std::map<SourceId, SourceDocument> m_sources;
+    std::vector<PageEntry> m_pages;
+    std::vector<Step> m_history;
+    size_t m_undoPosition = 0;
+    std::vector<PageEntry> m_savedPages;
+    SourceId m_lastSourceId = 0;
+    PageUid m_lastPageUid = 0;
+    MaskUid m_lastMaskUid = 0;
+};
+
+} // namespace pdfninja

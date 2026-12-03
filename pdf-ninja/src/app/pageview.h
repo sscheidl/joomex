@@ -1,0 +1,110 @@
+// PDF Ninja - central page view with zoom and the rectangle tool for anonymization
+// SPDX-License-Identifier: MIT
+#pragma once
+
+#include "documentmodel.h"
+#include "renderservice.h"
+
+#include <QAbstractScrollArea>
+#include <QImage>
+
+namespace pdfninja
+{
+
+/// Shows one page. Masks are drawn as white areas with a dashed frame (the frame exists only on screen).
+/// With the anonymization tool active, dragging with the left mouse button creates a mask; existing masks can be
+/// selected, moved, resized with the handles and deleted. All changes go through the DocumentModel (undo/redo).
+class PageView : public QAbstractScrollArea
+{
+    Q_OBJECT
+
+public:
+    enum class ZoomMode
+    {
+        Custom,
+        FitWidth,
+        FitPage
+    };
+
+    PageView(DocumentModel* document, RenderService* renderer, QWidget* parent = nullptr);
+
+    void setPage(PageUid uid);
+    PageUid page() const { return m_page; }
+
+    bool toolActive() const { return m_toolActive; }
+    void setToolActive(bool active);
+
+    double zoom() const { return m_zoom; }   ///< 1.0 = 100 % (physical size on the screen)
+    void setZoom(double zoom);
+    void setZoomMode(ZoomMode mode);
+    ZoomMode zoomMode() const { return m_zoomMode; }
+    void zoomIn();
+    void zoomOut();
+
+    MaskUid selectedMask() const { return m_selectedMask; }
+    bool deleteSelectedMask();
+
+Q_SIGNALS:
+    void zoomChanged(double zoom);
+    void toolDeactivated();
+    void nextPageRequested();
+    void previousPageRequested();
+    void selectedMaskChanged(pdfninja::MaskUid mask);
+
+protected:
+    void paintEvent(QPaintEvent* event) override;
+    void resizeEvent(QResizeEvent* event) override;
+    void mousePressEvent(QMouseEvent* event) override;
+    void mouseMoveEvent(QMouseEvent* event) override;
+    void mouseReleaseEvent(QMouseEvent* event) override;
+    void wheelEvent(QWheelEvent* event) override;
+    void keyPressEvent(QKeyEvent* event) override;
+    void contextMenuEvent(QContextMenuEvent* event) override;
+    void scrollContentsBy(int dx, int dy) override;
+    void focusOutEvent(QFocusEvent* event) override;
+    void focusInEvent(QFocusEvent* event) override;
+
+private:
+    enum class Drag
+    {
+        None,
+        Create,
+        Move,
+        Resize
+    };
+
+    const PageEntry* entry() const;
+    const PageGeometry* geometry() const;
+    int quarter() const;
+    double pixelsPerPoint() const;           ///< logical pixels per point at 100 %
+    QSizeF pageSizeOnScreen() const;          ///< logical pixels at the current zoom
+    QRectF pageRect() const;                  ///< page rectangle in viewport coordinates
+    QTransform userToView() const;
+    void updateScrollBars();
+    void applyZoomMode();
+    void setSelectedMask(MaskUid mask);
+    int handleAt(const QPointF& pos, const QRectF& rect) const;
+    MaskUid maskAt(const QPointF& pos) const;
+    QRectF selectedMaskViewRect() const;
+    QRectF dragViewRect() const;
+    void updateCursor(const QPointF& pos);
+    void cancelDrag();
+
+    DocumentModel* m_document;
+    RenderService* m_renderer;
+    PageUid m_page = 0;
+    bool m_toolActive = false;
+    double m_zoom = 1.0;
+    ZoomMode m_zoomMode = ZoomMode::FitWidth;
+    MaskUid m_selectedMask = 0;
+    QImage m_image;                ///< sharp image for m_imageKey
+    RenderKey m_imageKey;
+
+    Drag m_drag = Drag::None;
+    QPointF m_dragStart;
+    QPointF m_dragNow;
+    QRectF m_dragOriginal;         ///< view rectangle of the mask when a move/resize started
+    int m_handle = -1;             ///< 0..7 clockwise from top-left
+};
+
+} // namespace pdfninja

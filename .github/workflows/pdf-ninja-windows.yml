@@ -1,0 +1,163 @@
+# PDF Ninja: native Windows x64 build of the single executable, tests and checks.
+# Builds only pdf-ninja/. No release, no signing, no merge, no secrets. Artifacts expire after 14 days.
+name: PDF Ninja (Windows)
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [ 'feature/pdf-ninja-*' ]
+    paths: [ 'pdf-ninja/**', '.github/workflows/pdf-ninja-windows.yml' ]
+  pull_request:
+    paths: [ 'pdf-ninja/**', '.github/workflows/pdf-ninja-windows.yml' ]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pdf-ninja-windows-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  PDF4QT_COMMIT: ad154731d1a92c4c0c626ec813b7fa8d69d09e7c   # PDF4QT v1.7.1.0, see pdf-ninja/docs/UPSTREAM.md
+  VCPKG_COMMIT: 84297877a7c1a155661ea562462f1b72fab080d1    # = builtin-baseline of pdf-ninja/vcpkg.json
+  VERSION: 0.1.0-alpha.1
+
+jobs:
+  windows-x64:
+    runs-on: windows-2022
+    timeout-minutes: 340
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+
+      - name: Pinned sources (PDF4QT, vcpkg)
+        run: |
+          $pdf4qt = Join-Path $env:RUNNER_TEMP 'pdf4qt'
+          $vcpkg = Join-Path $env:RUNNER_TEMP 'vcpkg'
+          foreach ($p in @(@($pdf4qt, 'https://github.com/JakubMelka/PDF4QT.git', $env:PDF4QT_COMMIT), @($vcpkg, 'https://github.com/microsoft/vcpkg.git', $env:VCPKG_COMMIT))) {
+            git init -q $p[0]
+            git -C $p[0] fetch -q --depth 1 $p[1] $p[2]
+            git -C $p[0] checkout -q FETCH_HEAD
+            $head = git -C $p[0] rev-parse HEAD
+            if ($head -ne $p[2]) { throw "$($p[1]) is at $head, expected $($p[2])" }
+          }
+          & (Join-Path $vcpkg 'bootstrap-vcpkg.bat') -disableMetrics
+          "PDF4QT_SOURCE_DIR=$pdf4qt" >> $env:GITHUB_ENV
+          "VCPKG_ROOT=$vcpkg" >> $env:GITHUB_ENV
+          "VCPKG_DISABLE_METRICS=1" >> $env:GITHUB_ENV
+          "VCPKG_BINARY_SOURCES=clear;files,$(Join-Path $env:RUNNER_TEMP 'vcpkg-cache'),readwrite" >> $env:GITHUB_ENV
+          New-Item -ItemType Directory -Force -Path (Join-Path $env:RUNNER_TEMP 'vcpkg-cache') | Out-Null
+
+      - name: Restore vcpkg binary cache
+        id: cache
+        uses: actions/cache/restore@5a3ec84eff668545956fd18022155c47e93e2684 # v4.2.3
+        with:
+          path: ${{ runner.temp }}\vcpkg-cache
+          key: pdf-ninja-vcpkg-msvc2022-${{ env.VCPKG_COMMIT }}-${{ env.PDF4QT_COMMIT }}-${{ hashFiles('pdf-ninja/vcpkg.json', 'pdf-ninja/vcpkg-triplets/*') }}
+          restore-keys: |
+            pdf-ninja-vcpkg-msvc2022-${{ env.VCPKG_COMMIT }}-${{ env.PDF4QT_COMMIT }}-
+
+      - name: Visual Studio developer environment (x64)
+        run: |
+          $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          $names = '^(Path|INCLUDE|LIB|LIBPATH|VC[A-Za-z]*|Windows[A-Za-z]*|UCRTVersion|UniversalCRTSdkDir|VSINSTALLDIR|VisualStudioVersion|Platform|CommandPromptType|DevEnvDir|ExtensionSdkDir|VSCMD_[A-Z_]*|__VSCMD_[A-Za-z_]*)$'
+          cmd /c "`"$vs\VC\Auxiliary\Build\vcvars64.bat`" >nul && set" | ForEach-Object {
+            $index = $_.IndexOf('=')
+            if ($index -gt 0) {
+              $name = $_.Substring(0, $index)
+              if ($name -match $names) { "$name=$($_.Substring($index + 1))" >> $env:GITHUB_ENV }
+            }
+          }
+
+      - name: Configure (vcpkg builds the static dependencies, Qt included)
+        working-directory: pdf-ninja
+        timeout-minutes: 300
+        run: cmake --preset windows-release
+
+      - name: Save vcpkg binary cache
+        if: always() && steps.cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@5a3ec84eff668545956fd18022155c47e93e2684 # v4.2.3
+        with:
+          path: ${{ runner.temp }}\vcpkg-cache
+          key: pdf-ninja-vcpkg-msvc2022-${{ env.VCPKG_COMMIT }}-${{ env.PDF4QT_COMMIT }}-${{ hashFiles('pdf-ninja/vcpkg.json', 'pdf-ninja/vcpkg-triplets/*') }}
+
+      - name: Build
+        working-directory: pdf-ninja
+        run: cmake --build --preset windows-release --parallel
+
+      - name: No error dialogs (a crashing test must end, not wait for a click)
+        run: reg add "HKCU\Software\Microsoft\Windows\Windows Error Reporting" /v DontShowUI /t REG_DWORD /d 1 /f
+
+      - name: Start probe (diagnosis only; 60 s per program, thread stacks when one does not end)
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        timeout-minutes: 15
+        working-directory: pdf-ninja
+        run: |
+          python tests/fixtures/make_fixtures.py "$env:RUNNER_TEMP\probe-fixtures"
+          pwsh scripts/ci-hang-probe.ps1 -BuildDir build/windows-release -Fixtures "$env:RUNNER_TEMP\probe-fixtures"
+
+      - name: Unit tests (QtTest)
+        working-directory: pdf-ninja
+        timeout-minutes: 30
+        run: ctest --preset windows-release --verbose
+
+      - name: Test tools (Poppler, qpdf from conda-forge; only for the checks)
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        run: |
+          $tools = Join-Path $env:RUNNER_TEMP 'testtools'
+          & "$env:CONDA\Scripts\conda.exe" create -y -q -p $tools -c conda-forge --override-channels poppler qpdf
+          (Join-Path $tools 'Library\bin') >> $env:GITHUB_PATH
+
+      - name: Export and anonymization tests
+        if: ${{ !cancelled() }}
+        working-directory: pdf-ninja
+        timeout-minutes: 30
+        run: |
+          New-Item -ItemType Directory -Force -Path out/reports | Out-Null
+          python tests/run_export_tests.py build/windows-release/tests/pdf-ninja-testtool.exe --work "$env:RUNNER_TEMP\export-tests" --report out/reports/export-tests-windows.json
+
+      - name: Package and checks (imports, isolated start, UNC, manifest, licenses)
+        if: always()
+        working-directory: pdf-ninja
+        timeout-minutes: 30
+        run: pwsh scripts/ci-package.ps1 -BuildDir build/windows-release -OutDir out -Pdf4QtDir $env:PDF4QT_SOURCE_DIR -VcpkgRoot $env:VCPKG_ROOT -Version $env:VERSION
+
+      - name: Corresponding source (PDF Ninja, PDF4QT, Qt sources and vcpkg patches; LGPL-3.0)
+        working-directory: pdf-ninja
+        timeout-minutes: 20
+        run: pwsh scripts/make-source-archive.ps1 -OutDir out -Pdf4QtDir $env:PDF4QT_SOURCE_DIR -VcpkgRoot $env:VCPKG_ROOT -Version $env:VERSION
+
+      - name: Upload corresponding source
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: PDF-Ninja-${{ env.VERSION }}-corresponding-source
+          path: pdf-ninja/out/PDF-Ninja-${{ env.VERSION }}-corresponding-source.zip
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Upload executable (internal test build; only when every test and check passed)
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: PDF-Ninja-${{ env.VERSION }}-win-x64-internal
+          path: pdf-ninja/out/runtime/PDF-Ninja.exe
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Upload reports, manifest, checksums and licenses
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: PDF-Ninja-${{ env.VERSION }}-win-x64-reports
+          path: |
+            pdf-ninja/out/reports/
+            pdf-ninja/out/licenses/
+            pdf-ninja/out/build-manifest.json
+            pdf-ninja/out/SHA256SUMS.txt
+          if-no-files-found: warn
+          retention-days: 14

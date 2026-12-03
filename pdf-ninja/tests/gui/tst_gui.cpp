@@ -1,0 +1,328 @@
+// PDF Ninja - interface tests (QtTest, offscreen). Mouse and keyboard events are sent to the real widgets.
+// These are not interactive tests on Windows; see docs/TEST_REPORT.md.
+// SPDX-License-Identifier: MIT
+#include "mainwindow.h"
+#include "pageview.h"
+#include "pdfengine.h"
+#include "thumbnails.h"
+
+#include <QAbstractItemModel>
+#include <QDir>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QMimeData>
+#include <QScrollBar>
+#include <QSplitter>
+#include <QTemporaryDir>
+#include <QUrl>
+#include <QtTest>
+
+using namespace pdfninja;
+
+class GuiTest : public QObject
+{
+    Q_OBJECT
+
+private:
+    QString fixture(const char* name) const
+    {
+        return QDir(qEnvironmentVariable("PDF_NINJA_FIXTURES")).filePath(QString::fromLatin1(name));
+    }
+
+    static ThumbnailView* thumbnails(MainWindow& w) { return w.findChild<ThumbnailView*>(); }
+
+    /// Opens a fixture in a new window and waits until the page view has its first sharp image.
+    std::unique_ptr<MainWindow> open(const char* name)
+    {
+        auto w = std::make_unique<MainWindow>();
+        w->resize(1100, 800);
+        w->show();
+        if (!QTest::qWaitForWindowExposed(w.get()))
+        {
+            return nullptr;
+        }
+        if (!w->openFile(fixture(name)))
+        {
+            return nullptr;
+        }
+        QTest::qWait(50);
+        return w;
+    }
+
+    static void drag(QWidget* widget, QPoint from, QPoint to)
+    {
+        QTest::mousePress(widget, Qt::LeftButton, Qt::NoModifier, from);
+        const int steps = 6;
+        for (int i = 1; i <= steps; ++i)
+        {
+            const QPoint p = from + (to - from) * i / steps;
+            QMouseEvent move(QEvent::MouseMove, p, widget->mapToGlobal(p), Qt::NoButton, Qt::LeftButton, Qt::NoModifier);
+            QApplication::sendEvent(widget, &move);
+        }
+        QTest::mouseRelease(widget, Qt::LeftButton, Qt::NoModifier, to);
+    }
+
+private slots:
+    void initTestCase()
+    {
+        QVERIFY2(QFileInfo::exists(fixture("scan.pdf")), "PDF_NINJA_FIXTURES must point to the generated fixtures");
+        initializeEngineResources();
+    }
+
+    void opensAndShowsNumberedThumbnails()
+    {
+        auto w = open("scan.pdf");
+        QVERIFY(w);
+        ThumbnailView* list = thumbnails(*w);
+        QCOMPARE(list->model()->rowCount(), 3);
+        QCOMPARE(list->model()->index(2, 0).data().toString(), QStringLiteral("3"));
+        QCOMPARE(w->pageView()->page(), w->document()->pages().front().uid);
+        QVERIFY(w->windowTitle().contains(QStringLiteral("scan.pdf")));
+        // Thumbnails are rendered in the background: the cell of page 1 gets dark pixels within a few seconds.
+        QTRY_VERIFY_WITH_TIMEOUT(
+            [&] {
+                const QImage shot = list->viewport()->grab().toImage();
+                int dark = 0;
+                for (int y = 0; y < std::min(shot.height(), 200); y += 2)
+                    for (int x = 0; x < shot.width(); x += 2)
+                        dark += qGray(shot.pixel(x, y)) < 100;
+                return dark > 30;
+            }(),
+            8000);
+    }
+
+    void reorderKeepsSelectionAndMasks()
+    {
+        auto w = open("scan.pdf");
+        QVERIFY(w);
+        DocumentModel* doc = w->document();
+        ThumbnailView* list = thumbnails(*w);
+        const PageUid p1 = doc->pages()[0].uid, p2 = doc->pages()[1].uid, p3 = doc->pages()[2].uid;
+        QVERIFY(doc->addMask(p3, QRectF(100, 100, 50, 50)));
+        // Move pages 1 and 3 behind page 2 (as dropping them below page 2 does).
+        list->selectUids({ p1, p3 }, p3);
+        list->movePagesTo({ p1, p3 }, 2);
+        QCOMPARE(doc->pages()[0].uid, p2);
+        QCOMPARE(doc->pages()[1].uid, p1);
+        QCOMPARE(doc->pages()[2].uid, p3);
+        QCOMPARE(list->selectedUids(), (std::set<PageUid>{ p1, p3 }));
+        QCOMPARE(list->currentUid(), p3);
+        QCOMPARE(int(doc->page(p3)->masks.size()), 1);
+        QCOMPARE(list->model()->index(2, 0).data().toString(), QStringLiteral("3")); // numbers follow the order
+        // Undo restores the order, the selection stays on the same pages.
+        QVERIFY(doc->undo());
+        QCOMPARE(doc->pages()[0].uid, p1);
+        QCOMPARE(list->selectedUids(), (std::set<PageUid>{ p1, p3 }));
+        QVERIFY(w->isWindowModified());   // the mask is still there
+        QVERIFY(doc->undo());
+        QVERIFY(!w->isWindowModified()); // back to the opened state
+    }
+
+    void dropOfPdfFilesInsertsPages()
+    {
+        auto w = open("scan.pdf");
+        QVERIFY(w);
+        ThumbnailView* list = thumbnails(*w);
+        QMimeData mime;
+        mime.setUrls({ QUrl::fromLocalFile(fixture("scan-ocr.pdf")) });
+        const QRect first = list->visualRect(list->model()->index(0, 0));
+        const QPoint below(first.center().x(), first.bottom() - 2); // lower half of page 1 -> insert after it
+        QDragEnterEvent enter(below, Qt::CopyAction, &mime, Qt::LeftButton, Qt::NoModifier);
+        QApplication::sendEvent(list->viewport(), &enter);
+        QDropEvent drop(QPointF(below), Qt::CopyAction, &mime, Qt::LeftButton, Qt::NoModifier);
+        QApplication::sendEvent(list->viewport(), &drop);
+        QCOMPARE(w->document()->pageCount(), 5);
+        const SourceDocument* inserted = w->document()->source(w->document()->pages()[1].source);
+        QVERIFY(inserted && inserted->displayName == QStringLiteral("scan-ocr.pdf"));
+        QCOMPARE(list->selectedUids().size(), size_t(2));
+        QVERIFY(w->isWindowModified());
+    }
+
+    void rectangleToolCreatesEditsAndDeletesMasks()
+    {
+        auto w = open("geometry.pdf");
+        QVERIFY(w);
+        DocumentModel* doc = w->document();
+        PageView* view = w->pageView();
+        QWidget* vp = view->viewport();
+        const PageUid page = view->page();
+
+        // Without the tool, dragging creates nothing.
+        drag(vp, QPoint(200, 200), QPoint(300, 260));
+        QCOMPARE(doc->maskCount(), 0);
+
+        view->setToolActive(true);
+        drag(vp, QPoint(200, 200), QPoint(300, 260));
+        QCOMPARE(doc->maskCount(), 1);
+        const Mask created = doc->page(page)->masks.front();
+        QCOMPARE(view->selectedMask(), created.id);
+        // The rectangle is stored in user space: its size is the dragged size divided by the screen scale.
+        const double scale = view->zoom() * view->logicalDpiX() / 72.0;
+        QVERIFY(std::abs(created.rect.width() - 100.0 / scale) < 1.0 / scale + 1e-6);
+        QVERIFY(std::abs(created.rect.height() - 60.0 / scale) < 1.0 / scale + 1e-6);
+
+        // A tiny drag (an accidental click) is ignored.
+        drag(vp, QPoint(500, 500), QPoint(502, 501));
+        QCOMPARE(doc->maskCount(), 1);
+
+        // Move the selected mask by dragging its inside.
+        drag(vp, QPoint(250, 230), QPoint(290, 250));
+        const QRectF moved = doc->page(page)->masks.front().rect;
+        QVERIFY(std::abs((moved.left() - created.rect.left()) * scale - 40.0) < 1.5);
+        QVERIFY(std::abs((moved.top() - created.rect.top()) * scale + 20.0) < 1.5); // view y down = user y up
+        QCOMPARE(moved.size(), created.rect.size());
+
+        // Resize with the bottom-right handle.
+        drag(vp, QPoint(340, 280), QPoint(380, 300));
+        const QRectF resized = doc->page(page)->masks.front().rect;
+        QVERIFY(std::abs((resized.width() - moved.width()) * scale - 40.0) < 1.5);
+
+        // Undo/redo step through the changes.
+        QVERIFY(doc->undo());
+        QCOMPARE(doc->page(page)->masks.front().rect, moved);
+        QVERIFY(doc->redo());
+
+        // Delete removes the selected mask, Esc ends the tool.
+        view->setFocus();
+        QTest::keyClick(view, Qt::Key_Delete);
+        QCOMPARE(doc->maskCount(), 0);
+        QSignalSpy deactivated(view, &PageView::toolDeactivated);
+        QTest::keyClick(view, Qt::Key_Escape);
+        QCOMPARE(deactivated.count(), 1);
+        QVERIFY(!view->toolActive());
+    }
+
+    void masksAreShownWhiteAndFollowRotation()
+    {
+        auto w = open("geometry.pdf");
+        QVERIFY(w);
+        DocumentModel* doc = w->document();
+        PageView* view = w->pageView();
+        const PageUid page = view->page();
+        // geometry.pdf page 1: a black target square at 30..55 % of the width, 55..70 % of the height (600 x 800).
+        auto blackPixels = [&] {
+            const QImage shot = view->viewport()->grab().toImage();
+            int black = 0;
+            for (int y = 0; y < shot.height(); y += 2)
+                for (int x = 0; x < shot.width(); x += 2)
+                {
+                    const QColor c = shot.pixelColor(x, y);
+                    black += (c.red() < 40 && c.green() < 40 && c.blue() < 40);
+                }
+            return black;
+        };
+        QTRY_VERIFY_WITH_TIMEOUT(blackPixels() > 100, 8000); // the target is visible before masking
+        const QRectF target(180, 440, 150, 120);
+        QVERIFY(doc->addMask(page, target));
+        QTRY_COMPARE_WITH_TIMEOUT(blackPixels(), 0, 8000);
+        QVERIFY(doc->rotatePages({ page }, 1));
+        QCOMPARE(doc->page(page)->masks.front().rect, target); // stored independent of the rotation
+        QTRY_COMPARE_WITH_TIMEOUT(blackPixels(), 0, 8000);   // still covered in the rotated view
+        QVERIFY(doc->undo());
+        QVERIFY(doc->undo());
+        QTRY_VERIFY_WITH_TIMEOUT(blackPixels() > 100, 8000);
+    }
+
+    void escapeCancelsDrawing()
+    {
+        auto w = open("scan.pdf");
+        QVERIFY(w);
+        PageView* view = w->pageView();
+        view->setToolActive(true);
+        view->setFocus();
+        QTest::mousePress(view->viewport(), Qt::LeftButton, Qt::NoModifier, QPoint(200, 200));
+        QMouseEvent move(QEvent::MouseMove, QPointF(300, 300), view->viewport()->mapToGlobal(QPointF(300, 300)), Qt::NoButton,
+                         Qt::LeftButton, Qt::NoModifier);
+        QApplication::sendEvent(view->viewport(), &move);
+        QTest::keyClick(view, Qt::Key_Escape);
+        QTest::mouseRelease(view->viewport(), Qt::LeftButton, Qt::NoModifier, QPoint(300, 300));
+        QCOMPARE(w->document()->maskCount(), 0);
+        QVERIFY(view->toolActive()); // first Esc cancels the drawing, the tool stays active
+    }
+
+    void screenshots()
+    {
+        const QString folder = qEnvironmentVariable("PDF_NINJA_SCREENSHOTS");
+        if (folder.isEmpty())
+        {
+            QSKIP("PDF_NINJA_SCREENSHOTS not set");
+        }
+        QDir().mkpath(folder);
+        auto w = open("scan-ocr.pdf");
+        QVERIFY(w);
+        w->resize(1200, 820);
+        DocumentModel* doc = w->document();
+        ThumbnailView* list = thumbnails(*w);
+        auto settle = [] { QTest::qWait(1500); };
+        settle();
+        w->grab().save(QDir(folder).filePath("01-main-window.png"));
+
+        // Insert a second file after page 1 (as a drop from the file manager) and move the last page to the front.
+        QMimeData mime;
+        mime.setUrls({ QUrl::fromLocalFile(fixture("scan.pdf")) });
+        const QRect first = list->visualRect(list->model()->index(0, 0));
+        const QPointF below(first.center().x(), first.bottom() - 2);
+        QDragEnterEvent enter(below.toPoint(), Qt::CopyAction, &mime, Qt::LeftButton, Qt::NoModifier);
+        QApplication::sendEvent(list->viewport(), &enter);
+        QDropEvent drop(below, Qt::CopyAction, &mime, Qt::LeftButton, Qt::NoModifier);
+        QApplication::sendEvent(list->viewport(), &drop);
+        list->movePagesTo({ doc->pages().back().uid }, 0);
+        settle();
+        w->grab().save(QDir(folder).filePath("02-reorder-and-import.png"));
+
+        // Anonymization tool: the two markers of the first scan-ocr page, boxes from the fixture manifest.
+        QFile manifestFile(fixture("fixtures.json"));
+        QVERIFY(manifestFile.open(QIODevice::ReadOnly));
+        const QJsonObject markers = QJsonDocument::fromJson(manifestFile.readAll()).object()
+                                        .value("scan-ocr.pdf").toObject().value("pages").toArray().at(0).toObject()
+                                        .value("markers").toObject();
+        auto box = [&](const char* name) {
+            const QJsonArray a = markers.value(QLatin1String(name)).toArray();
+            return QRectF(QPointF(a[0].toDouble(), a[1].toDouble()), QPointF(a[2].toDouble(), a[3].toDouble())).normalized();
+        };
+        PageUid scanOcrPage1 = 0;
+        for (const PageEntry& p : doc->pages())
+        {
+            const SourceDocument* src = doc->source(p.source);
+            if (src && src->displayName == QStringLiteral("scan-ocr.pdf") && p.sourcePage == 0)
+                scanOcrPage1 = p.uid;
+        }
+        QVERIFY(scanOcrPage1);
+        list->setCurrentUid(scanOcrPage1);
+        PageView* view = w->pageView();
+        view->setZoomMode(PageView::ZoomMode::FitPage);
+        view->setToolActive(true);
+        QVERIFY(doc->addMask(scanOcrPage1, box("TEST_NAME_9A_XYZ")));
+        QVERIFY(doc->addMask(scanOcrPage1, box("TEST_GRADE_123")));
+        settle();
+        drag(view->viewport(), QPoint(500, 300), QPoint(620, 340));
+        settle();
+        w->grab().save(QDir(folder).filePath("03-anonymization-tool.png"));
+    }
+
+    void zoomModes()
+    {
+        auto w = open("scan.pdf");
+        QVERIFY(w);
+        PageView* view = w->pageView();
+        view->setZoom(1.0);
+        QCOMPARE(view->zoom(), 1.0);
+        view->zoomIn();
+        QVERIFY(view->zoom() > 1.2);
+        view->setZoomMode(PageView::ZoomMode::FitPage);
+        const double fitPage = view->zoom();
+        view->setZoomMode(PageView::ZoomMode::FitWidth);
+        QVERIFY(view->zoom() >= fitPage);
+        // Page Down scrolls to the end of the page first, then shows the next page.
+        for (int i = 0; i < 10 && w->document()->indexOf(view->page()) == 0; ++i)
+        {
+            QTest::keyClick(view, Qt::Key_PageDown);
+        }
+        QCOMPARE(w->document()->indexOf(view->page()), 1);
+        QCOMPARE(view->verticalScrollBar()->value(), 0);
+    }
+};
+
+QTEST_MAIN(GuiTest)
+#include "tst_gui.moc"

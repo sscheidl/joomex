@@ -1,0 +1,636 @@
+#!/usr/bin/env python3
+"""Export and anonymization tests of PDF Ninja (test IDs of docs/TEST_REPORT.md).
+
+The tests drive the real export code through pdf-ninja-testtool and check the results with independent tools:
+Poppler (pdftotext, pdfimages, pdftoppm, pdfinfo) and qpdf. Only synthetic fixtures (tests/fixtures) are used.
+
+    python run_export_tests.py <path to pdf-ninja-testtool> [--work DIR] [--report FILE.json]
+
+Exit code 0 = all executed tests passed. Tests whose tools are missing are reported as NOT RUN.
+"""
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import os
+import platform
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE / 'fixtures'))
+import make_fixtures  # noqa: E402
+
+RESULTS: list[dict] = []
+TOOL = ''
+WORK = Path()
+FX = Path()
+MANIFEST: dict = {}
+
+
+# ---------------------------------------------------------------------------------------------------------------
+# Helpers
+# ---------------------------------------------------------------------------------------------------------------
+
+def have(*tools: str) -> bool:
+    return all(shutil.which(t) for t in tools)
+
+
+def run(args: list, check: bool = True, **kw) -> subprocess.CompletedProcess:
+    env = dict(os.environ, LANG='C.UTF-8', LC_ALL='C.UTF-8', QT_QPA_PLATFORM=os.environ.get('QT_QPA_PLATFORM', 'offscreen'),
+               QT_FORCE_STDERR_LOGGING='1')
+    kw.setdefault('timeout', 300)  # a hanging program fails the test instead of blocking the run
+    p = subprocess.run([str(a) for a in args], capture_output=True, env=env, **kw)
+    if check and p.returncode != 0:
+        raise AssertionError(f'{args[0]} failed ({p.returncode}): {p.stderr.decode(errors="replace")[-500:]}')
+    return p
+
+
+def tool(*args, check=True) -> dict:
+    p = run([TOOL, *args], check=False)
+    lines = [l for l in p.stdout.decode('utf-8', 'replace').splitlines() if l.startswith('{')]
+    if check and p.returncode != 0:
+        raise AssertionError(f'testtool {args[0]} exit {p.returncode}: {(lines[-1] if lines else p.stderr.decode(errors="replace")[-400:])}')
+    data = json.loads(lines[-1]) if lines else {}
+    data['_exit'] = p.returncode
+    data['_stderr'] = p.stderr.decode('utf-8', 'replace')[-400:]
+    return data
+
+
+def export(name: str, sources: list, pages: list, **options) -> tuple[dict, Path]:
+    job = {'sources': [str(FX / s) for s in sources], 'pages': pages, **options}
+    job_path = WORK / f'{name}.json'
+    job_path.write_text(json.dumps(job))
+    out = WORK / f'{name}.pdf'
+    if out.exists():
+        out.unlink()
+    result = tool('export', job_path, out, check=False)
+    return result, out
+
+
+def analyze(sources: list, pages: list) -> dict:
+    job_path = WORK / 'analyze.json'
+    job_path.write_text(json.dumps({'sources': [str(FX / s) for s in sources], 'pages': pages}))
+    return tool('analyze', job_path)
+
+
+def sha(path: Path) -> str:
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def text(pdf: Path, page: int | None = None) -> str:
+    args = ['pdftotext', '-q']
+    if page:
+        args += ['-f', page, '-l', page]
+    return run(args + [pdf, '-']).stdout.decode('utf-8', 'replace')
+
+
+def decompressed(pdf: Path) -> bytes:
+    """All objects with all streams decoded (qpdf QDF mode), so markers inside compressed streams become visible."""
+    out = WORK / (pdf.stem + '.qdf.pdf')
+    run(['qpdf', '--qdf', '--object-streams=disable', '--decode-level=all', '--normalize-content=n', pdf, out], check=False)
+    return out.read_bytes()
+
+
+def pnm(path: Path) -> tuple[int, int, int, bytes]:
+    data = path.read_bytes()
+    parts, pos = [], 0
+    while len(parts) < 4:
+        while data[pos:pos + 1].isspace():
+            pos += 1
+        if data[pos:pos + 1] == b'#':
+            pos = data.index(b'\n', pos) + 1
+            continue
+        end = pos
+        while not data[end:end + 1].isspace():
+            end += 1
+        parts.append(data[pos:end])
+        pos = end
+    pos += 1
+    channels = 3 if parts[0] == b'P6' else 1
+    return int(parts[1]), int(parts[2]), channels, data[pos:]
+
+
+def render(pdf: Path, page: int, dpi: int, tag: str) -> tuple[int, int, bytes]:
+    prefix = WORK / f'{pdf.stem}-{tag}-p{page}-{dpi}'
+    run(['pdftoppm', '-cropbox', '-r', dpi, '-f', page, '-l', page, '-singlefile', pdf, prefix])
+    w, h, c, data = pnm(prefix.with_suffix('.ppm'))
+    return w, h, data
+
+
+def page_info(pdf: Path) -> list[dict]:
+    out = run(['pdfinfo', '-f', '1', '-l', '9999', '-box', pdf]).stdout.decode()
+    pages: dict[int, dict] = {}
+    for line in out.splitlines():
+        if line.startswith('Page ') and ':' in line:
+            head, value = line.split(':', 1)
+            parts = head.split()
+            if len(parts) >= 3:
+                n, key = int(parts[1]), ' '.join(parts[2:])
+                pages.setdefault(n, {})[key] = value.strip()
+    return [pages[k] for k in sorted(pages)]
+
+
+def user_to_px(x: float, y: float, vis: list, rot: int, width: int, height: int) -> tuple[float, float]:
+    """Independent implementation of the page mapping: visible box, clockwise rotation, rendered pixel size."""
+    L, B, R, T = vis
+    w, h = R - L, T - B
+    X0, Y0 = x - L, T - y
+    q = (rot // 90) % 4
+    if q == 0:
+        X, Y, dw, dh = X0, Y0, w, h
+    elif q == 1:
+        X, Y, dw, dh = h - Y0, X0, h, w
+    elif q == 2:
+        X, Y, dw, dh = w - X0, h - Y0, w, h
+    else:
+        X, Y, dw, dh = Y0, w - X0, h, w
+    return X * width / dw, Y * height / dh
+
+
+def box_px(box: list, vis: list, rot: int, width: int, height: int) -> tuple[int, int, int, int]:
+    xs, ys = [], []
+    for x in (box[0], box[2]):
+        for y in (box[1], box[3]):
+            px, py = user_to_px(x, y, vis, rot, width, height)
+            xs.append(px)
+            ys.append(py)
+    return int(min(xs)), int(min(ys)), int(max(xs) + 0.999), int(max(ys) + 0.999)
+
+
+def pixel(img: tuple, x: int, y: int) -> tuple:
+    w, h, data = img
+    i = (y * w + x) * 3
+    return data[i], data[i + 1], data[i + 2]
+
+
+def region_all(img: tuple, rect: tuple, inset: int, predicate) -> bool:
+    x0, y0, x1, y1 = rect
+    for y in range(max(0, y0 + inset), min(img[1], y1 - inset)):
+        for x in range(max(0, x0 + inset), min(img[0], x1 - inset)):
+            if not predicate(pixel(img, x, y)):
+                return False
+    return True
+
+
+def diff_outside(a: tuple, b: tuple, holes: list, margin: int) -> tuple[float, float]:
+    """Mean absolute difference and share of strongly different pixels outside the holes (rectangles + margin)."""
+    assert a[0] == b[0] and a[1] == b[1], f'size {a[:2]} vs {b[:2]}'
+    w, h = a[0], a[1]
+    total, count, strong = 0, 0, 0
+    for y in range(h):
+        for x in range(w):
+            if any(r[0] - margin <= x < r[2] + margin and r[1] - margin <= y < r[3] + margin for r in holes):
+                continue
+            i = (y * w + x) * 3
+            d = max(abs(a[2][i + k] - b[2][i + k]) for k in range(3))
+            total += d
+            count += 1
+            strong += d > 64
+    return total / max(1, count), strong / max(1, count)
+
+
+def record(test_id: str, title: str, fn) -> None:
+    started = time.time()
+    entry = {'id': test_id, 'title': title}
+    try:
+        details = fn()
+        entry['status'] = 'PASS'
+        entry['details'] = details or ''
+    except NotRun as e:
+        entry['status'] = 'NOT RUN'
+        entry['details'] = str(e)
+    except Exception as e:  # noqa: BLE001 - every failure is reported
+        entry['status'] = 'FAIL'
+        entry['details'] = f'{type(e).__name__}: {e}'
+    entry['seconds'] = round(time.time() - started, 2)
+    RESULTS.append(entry)
+    print(f"{entry['status']:8} {test_id:4} {title} ({entry['seconds']} s) {entry['details'] if entry['status'] != 'PASS' else ''}", flush=True)
+
+
+class NotRun(Exception):
+    pass
+
+
+def require(*tools: str) -> None:
+    missing = [t for t in tools if not shutil.which(t)]
+    if missing:
+        raise NotRun('missing tools: ' + ', '.join(missing))
+
+
+def markers(fixture: str, page: int) -> dict:
+    return MANIFEST[fixture]['pages'][page]['markers']
+
+
+# ---------------------------------------------------------------------------------------------------------------
+# Tests
+# ---------------------------------------------------------------------------------------------------------------
+
+def t_r01():
+    require('pdfimages', 'pdftoppm')
+    m = markers('scan.pdf', 0)
+    result, out = export('r01', ['scan.pdf'], [{'source': 0, 'page': 0, 'masks': [m['TEST_NAME_9A_XYZ'], m['TEST_GRADE_123']]},
+                                                {'source': 0, 'page': 1}, {'source': 0, 'page': 2}])
+    assert result['ok'], result
+    # Extract the new image of page 1 and check the marker areas pixel by pixel.
+    prefix = WORK / 'r01-img'
+    run(['pdfimages', '-f', '1', '-l', '1', out, prefix])
+    images = sorted(WORK.glob('r01-img-*'))
+    assert len(images) == 1, f'page 1 has {len(images)} images'
+    iw, ih, ch, data = pnm(images[0])
+    vis = [0, 0, 595, 842]
+    for name in ('TEST_NAME_9A_XYZ', 'TEST_GRADE_123'):
+        x0, y0, x1, y1 = box_px(m[name], vis, 0, iw, ih)
+        for y in range(y0, y1):
+            row = data[(y * iw + x0) * ch:(y * iw + x1) * ch]
+            assert all(v == 255 for v in row), f'{name}: non-white pixel in the masked image area'
+    # The original scan image (decoded) of page 1 is not in the result.
+    run(['pdfimages', '-f', '1', '-l', '1', FX / 'scan.pdf', WORK / 'r01-orig'])
+    original = hashlib.sha256(pnm(next(WORK.glob('r01-orig-*')))[3]).hexdigest()
+    run(['pdfimages', out, WORK / 'r01-all'])
+    found = [hashlib.sha256(pnm(p)[3]).hexdigest() for p in WORK.glob('r01-all-*')]
+    assert original not in found, 'the original image of page 1 is still in the file'
+    assert len(found) == 3
+    return f"image {iw}x{ih} at {result['dpis']} dpi; marker areas opaque white; original image stream absent"
+
+
+def t_r02():
+    require('pdftotext', 'qpdf')
+    m = markers('scan-ocr.pdf', 0)
+    result, out = export('r02', ['scan-ocr.pdf'], [{'source': 0, 'page': 0, 'masks': [m['TEST_NAME_9A_XYZ']]}, {'source': 0, 'page': 1}])
+    assert result['ok'], result
+    page1 = text(out, 1)
+    assert page1.strip() == '', f'page 1 still has text: {page1!r}'
+    page2 = text(out, 2)
+    assert 'TEST_NAME_9A_XYZ' in page2 and 'TEST_GRADE_123' in page2, 'the OCR layer of the unchanged page 2 was lost'
+    # Structural: decoded content of the whole file contains the marker only once per kept page (page 2).
+    raw = decompressed(out)
+    assert raw.count(b'TEST_NAME_9A_XYZ') == 1, f'marker occurs {raw.count(b"TEST_NAME_9A_XYZ")} times in decoded objects'
+    return 'page 1: no extractable text (also not the unmasked OCR words of that page); page 2 keeps its OCR layer'
+
+
+def t_r03_r07():
+    require('pdftotext', 'qpdf', 'pdfinfo')
+    m = markers('native.pdf', 0)
+    pages = [{'source': 0, 'page': 0, 'masks': [m['TEST_NAME_9A_XYZ']]}, {'source': 0, 'page': 1}, {'source': 0, 'page': 2}]
+    a = analyze(['native.pdf'], pages)
+    assert a['confirmations'], 'the shared form XObject was not reported'
+    result, out = export('r03-unconfirmed', ['native.pdf'], pages)
+    assert not result['ok'] and not out.exists(), 'export without confirmation must be refused'
+    result, out = export('r03', ['native.pdf'], pages, acceptShared=True)
+    assert result['ok'], result
+    raw = decompressed(out)
+    leaked = [s for s in MANIFEST['native.pdf']['secrets'] if s.encode() in raw]
+    assert not leaked, f'leaked: {leaked}'
+    data = out.read_bytes()
+    assert data.count(b'%%EOF') == 1 and b'/Prev' not in data, 'not a single new revision'
+    # Page 1: exactly one image, no annotations, no fonts; pages 2/3: text and form XObject kept.
+    qjson = json.loads(run(['qpdf', '--json', '--json-key=pages', out]).stdout)
+    page1 = qjson['pages'][0]
+    page1_object = run(['qpdf', '--show-object=' + ','.join(page1['object'].split()[:2]), out]).stdout.decode()
+    assert len(page1['images']) == 1 and '/Annots' not in page1_object and '/Font' not in page1_object and '/DPart' not in page1_object, page1_object
+    t2 = text(out, 2)
+    assert 'KEEP_TEXT_PAGE_2' in t2 and 'TEST_FORM_XOBJECT_55' in t2, 'unchanged page 2 lost text'
+    assert 'TEST_NAME_9A_XYZ' in t2, 'page 2 was not masked and must keep its text'
+    assert text(out, 1).strip() == ''
+    info = run(['pdfinfo', out]).stdout.decode()
+    assert 'TEST_TITLE_INFO' not in info and 'TEST_INFO_AUTHOR' not in info
+    return 'secrets of the masked page, document metadata, outline, destinations, attachments, field values and the old revision are gone; pages 2-3 keep text and form XObject'
+
+
+def t_r03_normal():
+    require('qpdf', 'pdftotext')
+    result, out = export('normal', ['native.pdf'], [{'source': 0, 'page': 1}, {'source': 0, 'page': 0}, {'source': 0, 'page': 2}])
+    assert result['ok'], result
+    raw = decompressed(out)
+    kept = [s for s in ('TEST_OUTLINE_TITLE_22', 'TEST_TITLE_INFO', 'TEST_XMP_AUTHOR_77', 'TEST_PAGE_AF_CONTENT_12') if s.encode() in raw]
+    assert len(kept) == 4, f'a normal export should keep document data, kept only {kept}'
+    assert 'KEEP_TEXT_PAGE_2' in text(out, 1)
+    return 'export without masks keeps outline, information dictionary and XMP metadata; order changed'
+
+
+def t_r04():
+    require('pdftoppm', 'pdfinfo')
+    entries = MANIFEST['geometry.pdf']['pages']
+    pages = [{'source': 0, 'page': i, 'masks': [e['target']]} for i, e in enumerate(entries)]
+    result, out = export('r04', ['geometry.pdf'], pages)
+    assert result['ok'], result
+    info_in, info_out = page_info(FX / 'geometry.pdf'), page_info(out)
+    report = []
+    for i, e in enumerate(entries):
+        rot = int(info_in[i]['rot'])
+        assert int(info_out[i]['rot']) == rot, f"{e['name']}: rotation {info_out[i]['rot']} != {rot}"
+        orig = render(FX / 'geometry.pdf', i + 1, 36, 'in')
+        res = render(out, i + 1, 36, 'out')
+        assert orig[:2] == res[:2], f"{e['name']}: size {res[:2]} != {orig[:2]}"
+        target = box_px(e['target'], e['visible'], rot, orig[0], orig[1])
+        # Mapping sanity on the original: the target is black, the red corner is where the mapping expects it.
+        assert region_all(orig, target, 2, lambda p: max(p) < 60), f"{e['name']}: mapping check failed on the original"
+        assert region_all(res, target, 1, lambda p: min(p) >= 250), f"{e['name']}: mask area not white"
+        vb = e['visible']
+        c = 0.08 * min(vb[2] - vb[0], vb[3] - vb[1])
+        red = box_px([vb[0], vb[3] - c, vb[0] + c, vb[3]], vb, rot, res[0], res[1])
+        assert region_all(res, red, 2, lambda p: p[0] > 200 and p[1] < 60 and p[2] < 60), f"{e['name']}: red corner misplaced"
+        blue = box_px([vb[2] - c, vb[1], vb[2], vb[1] + c], vb, rot, res[0], res[1])
+        assert region_all(res, blue, 2, lambda p: p[2] > 200 and p[0] < 60), f"{e['name']}: blue corner misplaced"
+        mean, strong = diff_outside(orig, res, [target], 2)
+        assert mean < 4 and strong < 0.003, f"{e['name']}: outside the mask mean diff {mean:.2f}, strong {strong:.4f}"
+        report.append(f"{e['name']} ok (diff {mean:.2f})")
+    return '; '.join(report)
+
+
+def t_viewer_mapping():
+    """The page drawing of the application (PageDrawContext + PageGeometry) against Poppler, all rotations."""
+    require('pdftoppm')
+    entries = MANIFEST['geometry.pdf']['pages']
+    worst = 0.0
+    for i, e in enumerate(entries):
+        orig = render(FX / 'geometry.pdf', i + 1, 36, 'vm')
+        png = WORK / f'vm-{i}.png'
+        tool('render', FX / 'geometry.pdf', i, 0, orig[0], png)
+        own = decode_png(png)
+        assert abs(own[1] - orig[1]) <= 1, f"{e['name']}: height {own[1]} vs {orig[1]}"
+        h = min(own[1], orig[1])
+        a = (orig[0], h, orig[2][:orig[0] * h * 3])
+        b = (own[0], h, own[2][:own[0] * h * 3])
+        mean, strong = diff_outside(a, b, [], 0)
+        worst = max(worst, mean)
+        assert mean < 6 and strong < 0.01, f"{e['name']}: mean {mean:.2f}, strong {strong:.4f}"
+    return f'max mean difference to Poppler {worst:.2f} (0-255) over 7 page geometries'
+
+
+def decode_png(path: Path) -> tuple[int, int, bytes]:
+    import struct
+    import zlib
+    data = path.read_bytes()
+    assert data[:8] == b'\x89PNG\r\n\x1a\n'
+    pos, idat, w = 8, b'', 0
+    while pos < len(data):
+        length, kind = struct.unpack('>I4s', data[pos:pos + 8])
+        chunk = data[pos + 8:pos + 8 + length]
+        if kind == b'IHDR':
+            w, h, depth, ctype = struct.unpack('>IIBB', chunk[:10])
+            assert depth == 8 and ctype in (2, 6), (depth, ctype)
+            bpp = 3 if ctype == 2 else 4
+        elif kind == b'IDAT':
+            idat += chunk
+        pos += 12 + length
+    raw = zlib.decompress(idat)
+    stride = w * bpp
+    out = bytearray()
+    prev = bytearray(stride)
+    i = 0
+    for _ in range(h):
+        f = raw[i]
+        line = bytearray(raw[i + 1:i + 1 + stride])
+        i += 1 + stride
+        for x in range(stride):
+            a = line[x - bpp] if x >= bpp else 0
+            b = prev[x]
+            c = prev[x - bpp] if x >= bpp else 0
+            if f == 1:
+                line[x] = (line[x] + a) & 255
+            elif f == 2:
+                line[x] = (line[x] + b) & 255
+            elif f == 3:
+                line[x] = (line[x] + (a + b) // 2) & 255
+            elif f == 4:
+                p = a + b - c
+                pa, pb, pc = abs(p - a), abs(p - b), abs(p - c)
+                line[x] = (line[x] + (a if pa <= pb and pa <= pc else b if pb <= pc else c)) & 255
+        prev = line
+        for x in range(w):
+            out += line[x * bpp:x * bpp + 3]
+    return w, h, bytes(out)
+
+
+def t_r05():
+    require('pdftoppm')
+    m = markers('scan.pdf', 0)
+    n, g = m['TEST_NAME_9A_XYZ'], m['TEST_GRADE_123']
+    overlapping = [n, [n[0] + 20, n[1] - 10, n[2] + 40, n[3] - 5]]
+    pages = [{'source': 0, 'page': 2}, {'source': 0, 'page': 0, 'masks': overlapping},
+             {'source': 0, 'page': 0, 'masks': [g]}, {'source': 0, 'page': 1, 'rotate': 1}]
+    result, out = export('r05', ['scan.pdf'], pages)
+    assert result['ok'], result
+    vis = [0, 0, 595, 842]
+    p2 = render(out, 2, 50, 'r05')
+    p3 = render(out, 3, 50, 'r05')
+    for r in overlapping:
+        assert region_all(p2, box_px(r, vis, 0, p2[0], p2[1]), 1, lambda p: min(p) >= 250), 'overlapping masks: area not white'
+    assert not region_all(p2, box_px(g, vis, 0, p2[0], p2[1]), 2, lambda p: min(p) >= 250), 'page 2 must keep the grade (not masked there)'
+    assert region_all(p3, box_px(g, vis, 0, p3[0], p3[1]), 1, lambda p: min(p) >= 250), 'duplicate: own mask missing'
+    assert not region_all(p3, box_px(n, vis, 0, p3[0], p3[1]), 2, lambda p: min(p) >= 250), 'duplicate: got the mask of the other copy'
+    info = page_info(out)
+    assert info[3]['rot'] == '90', 'rotation of moved page lost'
+    # A copy without masks next to a masked copy of the same original is blocked.
+    blocked = analyze(['scan.pdf'], [{'source': 0, 'page': 0, 'masks': [n]}, {'source': 0, 'page': 0}])
+    assert blocked['blocking'], 'unmasked duplicate of a masked page must block the export'
+    return 'overlapping masks united, duplicated pages carry their own masks, reorder + rotation correct, unmasked duplicate blocked'
+
+
+def t_r06():
+    require('pdftotext', 'pdfimages', 'pdftoppm')
+    m = markers('scan-ocr.pdf', 0)
+    result, out = export('r06', ['scan-ocr.pdf'], [{'source': 0, 'page': 0, 'masks': [m['TEST_GRADE_123']]}, {'source': 0, 'page': 1}])
+    assert result['ok'], result
+    lst = run(['pdfimages', '-list', out]).stdout.decode().splitlines()[2:]
+    page2 = [l.split() for l in lst if l.split()[0] == '2']
+    assert len(page2) == 1 and page2[0][12] == '100', f'page 2 image changed: {page2}'
+    run(['pdfimages', '-f', '2', '-l', '2', FX / 'scan-ocr.pdf', WORK / 'r06-a'])
+    run(['pdfimages', '-f', '2', '-l', '2', out, WORK / 'r06-b'])
+    a = pnm(next(WORK.glob('r06-a-*')))[3]
+    b = pnm(next(WORK.glob('r06-b-*')))[3]
+    assert a == b, 'page 2 image data changed'
+    assert text(FX / 'scan-ocr.pdf', 2) == text(out, 2), 'page 2 text changed'
+    r1, r2 = render(FX / 'scan-ocr.pdf', 2, 72, 'r06i'), render(out, 2, 72, 'r06o')
+    assert r1 == r2, 'page 2 renders differently'
+    return 'unchanged page: same image data (100 ppi, not rasterized), identical text extraction and identical rendering'
+
+
+def t_r08():
+    require('pdftoppm')
+    m = markers('shared.pdf', 0)
+    pages = [{'source': 0, 'page': 0, 'masks': [m['TEST_SHARED_LOGO_31']]}, {'source': 0, 'page': 1}]
+    a = analyze(['shared.pdf'], pages)
+    assert a['confirmations'] and '2' in a['confirmations'][0], a
+    result, out = export('r08-refused', ['shared.pdf'], pages)
+    assert not result['ok'] and not out.exists()
+    result, out = export('r08', ['shared.pdf'], pages, acceptShared=True)
+    assert result['ok'], result
+    p2 = render(out, 2, 50, 'r08')
+    logo = box_px(m['TEST_SHARED_LOGO_31'], [0, 0, 595, 842], 0, p2[0], p2[1])
+    assert not region_all(p2, logo, 2, lambda p: min(p) >= 250), 'page 2 logo should remain (documented behaviour)'
+    return 'shared image reported before export; refused without confirmation; with confirmation page 1 rasterized, page 2 unchanged'
+
+
+def t_r09():
+    require('pdftoppm', 'pdfinfo')
+    m = markers('scan-ocr.pdf', 1)
+    result, out = export('r09', ['scan-ocr.pdf', 'geometry.pdf'],
+                         [{'source': 0, 'page': 1, 'masks': [m['TEST_NAME_9A_XYZ']]}, {'source': 1, 'page': 3, 'rotate': 1},
+                          {'source': 1, 'page': 6}])
+    assert result['ok'], result
+    info = page_info(out)
+    src0, src1 = page_info(FX / 'scan-ocr.pdf'), page_info(FX / 'geometry.pdf')
+    assert len(info) == 3
+    assert info[0]['size'] == src0[1]['size'] and info[0]['rot'] == '0'
+    assert info[1]['rot'] == '180' and info[2]['rot'] == '90'
+    orig = render(FX / 'scan-ocr.pdf', 2, 40, 'r09i')
+    res = render(out, 1, 40, 'r09o')
+    hole = box_px(m['TEST_NAME_9A_XYZ'], [0, 0, 595, 842], 0, orig[0], orig[1])
+    mean, strong = diff_outside(orig, res, [hole], 3)
+    assert mean < 6 and strong < 0.01, f'mean {mean:.2f} strong {strong:.4f}'
+    return f'reopened: page count, sizes and orientations as planned; outside the mask mean difference {mean:.2f}'
+
+
+def t_u02():
+    require('pdftotext', 'pdfinfo')
+    pages = [{'source': 0, 'page': 5}, {'source': 1, 'page': 0}, {'source': 0, 'page': 2, 'rotate': -1}, {'source': 0, 'page': 0}]
+    result, out = export('u02', ['scan-60.pdf', 'scan-ocr.pdf'], pages)
+    assert result['ok'], result
+    texts = [text(out, i + 1) for i in range(4)]
+    assert 'PAGE_06' in texts[0] and 'PAGE_01' in texts[1] and 'PAGE_03' in texts[2] and 'PAGE_01' in texts[3], texts
+    assert page_info(out)[2]['rot'] == '270'
+    return 'reorder, deletion (pages left out), import from a second file and rotation produce the planned order'
+
+
+def t_s01():
+    m = markers('scan.pdf', 0)
+    pages = [{'source': 0, 'page': 0, 'masks': [m['TEST_NAME_9A_XYZ']]}]
+    before = {p.name: sha(p) for p in FX.glob('*.pdf')}
+    job = WORK / 's01.json'
+    job.write_text(json.dumps({'sources': [str(FX / 'scan.pdf')], 'pages': pages}))
+    r = tool('export', job, WORK / 'missing-folder' / 'x.pdf', check=False)
+    assert not r['ok'] and r['error'], 'missing folder'
+    existing = WORK / 's01-existing.pdf'
+    existing.write_bytes(b'existing target')
+    r = tool('export', job, existing, check=False)
+    assert not r['ok'] and existing.read_bytes() == b'existing target', 'existing target changed without permission'
+    r = tool('export', job, FX / 'scan.pdf', check=False)
+    assert not r['ok'] and 'original' in r['error'], 'original must not be overwritten'
+    # Also when overwriting existing files was confirmed (as the save dialog does), a source file is never replaced.
+    job_overwrite = WORK / 's01-overwrite.json'
+    job_overwrite.write_text(json.dumps({'sources': [str(FX / 'scan.pdf')], 'pages': pages, 'overwrite': True}))
+    r = tool('export', job_overwrite, FX / 'scan.pdf', check=False)
+    assert not r['ok'] and 'original' in r['error'], 'original replaced although only overwriting was allowed'
+    r = tool('export', job_overwrite, existing, check=False)
+    assert r['ok'] and existing.read_bytes().startswith(b'%PDF'), 'confirmed overwrite of a non-source target failed'
+    blocker = WORK / 's01-file-as-folder'
+    blocker.write_bytes(b'x')
+    r = tool('export', job, blocker / 'x.pdf', check=False)
+    assert not r['ok']
+    after = {p.name: sha(p) for p in FX.glob('*.pdf')}
+    assert before == after, 'a source file changed'
+    leftovers = list(WORK.rglob('.pdf-ninja-*'))
+    assert not leftovers, f'temporary files left: {leftovers}'
+    return ('missing folder, existing target without confirmation, original as target (also with confirmed overwrite) and an unwritable '
+            'path refused; confirmed overwrite of another file works; sources unchanged; no temporary files')
+
+
+def t_s02():
+    out = []
+    for name in ('broken.pdf', 'not-a-pdf.pdf'):
+        r = tool('info', FX / name, check=False)
+        assert r['_exit'] == 2 and 'egmentation' not in r['_stderr'], f'{name}: {r}'
+        out.append(f'{name} refused')
+    if have('qpdf'):
+        enc = FX / 'encrypted-empty-user.pdf'
+        run(['qpdf', '--encrypt', '', 'owner-secret', '256', '--', FX / 'scan.pdf', enc])
+        a = analyze(['encrypted-empty-user.pdf'], [{'source': 0, 'page': 0}])
+        assert a['blocking'], 'encrypted source must block saving'
+        enc2 = FX / 'encrypted-user.pdf'
+        run(['qpdf', '--encrypt', 'user-secret', 'owner-secret', '256', '--', FX / 'scan.pdf', enc2])
+        r = tool('info', enc2, check=False)
+        assert r['_exit'] == 2, 'password protected file opened without password'
+        out.append('encrypted files: opening needs the password, saving blocked')
+    a = analyze(['signed.pdf'], [{'source': 0, 'page': 0}])
+    assert a['notes'] and 'signature' in a['notes'][0], a
+    out.append('signature warning')
+    # A page too large for 300 dpi: clear error, nothing written.
+    big = make_fixtures.PDF()
+    cat, pages_ref = big.reserve(), big.reserve()
+    content = big.add(make_fixtures.PDF.stream(b'', b'0 0 0 rg 0 0 100 100 re f'))
+    page = big.add(f'<< /Type /Page /Parent {pages_ref} 0 R /MediaBox [0 0 14400 14400] /Contents {content} 0 R >>'.encode())
+    make_fixtures.page_tree(big, [page], pages_ref)
+    big.set(cat, f'<< /Type /Catalog /Pages {pages_ref} 0 R >>'.encode())
+    (FX / 'huge.pdf').write_bytes(big.serialize(cat))
+    result, target = export('s02-huge', ['huge.pdf'], [{'source': 0, 'page': 0, 'masks': [[0, 0, 100, 100]]}])
+    assert not result['ok'] and 'too large' in result['error'] and not target.exists(), result
+    out.append('oversized page refused with a message')
+    return '; '.join(out)
+
+
+def t_p01():
+    entries = MANIFEST['scan-60.pdf']['pages']
+    pages = []
+    for i in range(60):
+        p = {'source': 0, 'page': i}
+        if i % 12 == 0:
+            p['masks'] = [entries[i]['markers']['TEST_NAME_9A_XYZ']]
+        pages.append(p)
+    started = time.time()
+    result, out = export('p01', ['scan-60.pdf'], pages)
+    wall = time.time() - started
+    assert result['ok'], result
+    started = time.time()
+    for i in range(60):
+        tool('render', FX / 'scan-60.pdf', i, 0, 160, WORK / f'thumb-{i}.png')
+    thumbs = time.time() - started
+    peak = None
+    try:
+        import resource
+        peak = resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss // 1024
+    except ImportError:
+        pass
+    return (f"60 pages, 5 masked: export {wall:.1f} s wall (engine {result['milliseconds'] / 1000:.1f} s), output {result['fileSize'] / 1e6:.2f} MB; "
+            f"60 thumbnails (160 px, one process per page) {thumbs:.1f} s; peak RSS of a child process {peak} MB; {platform.processor() or platform.machine()}, {os.cpu_count()} CPUs")
+
+
+def main() -> int:
+    global TOOL, WORK, FX, MANIFEST
+    parser = argparse.ArgumentParser()
+    parser.add_argument('tool')
+    parser.add_argument('--work')
+    parser.add_argument('--report')
+    args = parser.parse_args()
+    TOOL = str(Path(args.tool).resolve())
+    WORK = Path(args.work) if args.work else Path(tempfile.mkdtemp(prefix='pdf-ninja-tests-'))
+    if WORK.exists():
+        shutil.rmtree(WORK)
+    WORK.mkdir(parents=True)
+    FX = WORK / 'fixtures'
+    run([sys.executable, HERE / 'fixtures' / 'make_fixtures.py', FX])
+    MANIFEST = json.loads((FX / 'fixtures.json').read_text())
+
+    record('R01', 'scan with visible marker', t_r01)
+    record('R02', 'scan with invisible OCR text layer', t_r02)
+    record('R03', 'native page: text, vectors, form XObject, annotations, field; document data (R07)', t_r03_r07)
+    record('R03b', 'export without masks keeps document data', t_r03_normal)
+    record('R04', 'CropBox, origin, UserUnit, 90/180/270', t_r04)
+    record('U01', 'page drawing of the application vs. Poppler (all geometries)', t_viewer_mapping)
+    record('R05', 'overlapping masks, moved and duplicated pages', t_r05)
+    record('R06', 'mixed document, one page anonymized', t_r06)
+    record('R08', 'shared image resources', t_r08)
+    record('R09', 're-open, sizes, orientation, content outside masks', t_r09)
+    record('U02', 'reorder, rotate, import, delete (export path)', t_u02)
+    record('S01', 'write errors, original protection', t_s01)
+    record('S02', 'damaged, encrypted, signed, oversized', t_s02)
+    record('P01', '60-page scan', t_p01)
+
+    environment = {'platform': platform.platform(), 'python': platform.python_version(),
+                   'tools': {t: bool(shutil.which(t)) for t in ('pdftotext', 'pdfimages', 'pdftoppm', 'pdfinfo', 'qpdf')}}
+    if args.report:
+        Path(args.report).write_text(json.dumps({'environment': environment, 'results': RESULTS}, indent=1, ensure_ascii=False))
+    failed = [r for r in RESULTS if r['status'] == 'FAIL']
+    print(f"\n{len(RESULTS) - len(failed)} of {len(RESULTS)} not failed ({sum(r['status'] == 'NOT RUN' for r in RESULTS)} not run)")
+    return 1 if failed else 0
+
+
+if __name__ == '__main__':
+    sys.exit(main())

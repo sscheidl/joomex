@@ -1,0 +1,196 @@
+// PDF Ninja - command line tool for tests (not shipped). Uses exactly the export code of the application.
+//
+//   pdf-ninja-testtool info <file.pdf>
+//   pdf-ninja-testtool render <file.pdf> <pageIndex> <userQuarter> <width> <out.png>
+//   pdf-ninja-testtool analyze <job.json>
+//   pdf-ninja-testtool export <job.json> <out.pdf>
+//
+// job.json: { "sources": ["a.pdf", ...],
+//             "pages": [ { "source": 0, "page": 0, "rotate": 1, "masks": [[x0, y0, x1, y1], ...] }, ... ],
+//             "acceptShared": false, "overwrite": false, "minDpi": 300, "maxDpi": 600 }
+// Mask coordinates are in the default user space of the source page. "rotate" is added to /Rotate (quarters).
+// SPDX-License-Identifier: MIT
+#include "exporter.h"
+#include "pdfengine.h"
+
+#include <QFile>
+#include <QGuiApplication>
+#include <QImage>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QTextStream>
+
+#include <cstdio>
+
+using namespace pdfninja;
+
+static QTextStream& out()
+{
+    static QTextStream stream(stdout);
+    return stream;
+}
+
+static int fail(const QString& message)
+{
+    QTextStream(stderr) << message << Qt::endl;
+    return 2;
+}
+
+static bool load(const QString& path, SourceDocument* source, QString* error)
+{
+    LoadResult result = loadPdfFile(path, [](QString*) { return false; });
+    if (result.status != LoadResult::Status::Ok)
+    {
+        *error = path + QStringLiteral(": ") + result.errorMessage;
+        return false;
+    }
+    *source = std::move(result.source);
+    return true;
+}
+
+static bool readJob(const QString& path, ExportJob* job, ExportOptions* options, QString* error)
+{
+    QFile file(path);
+    if (!file.open(QIODevice::ReadOnly))
+    {
+        *error = QStringLiteral("cannot read ") + path;
+        return false;
+    }
+    const QJsonObject root = QJsonDocument::fromJson(file.readAll()).object();
+    const QJsonArray sources = root.value("sources").toArray();
+    for (int i = 0; i < sources.size(); ++i)
+    {
+        SourceDocument source;
+        if (!load(sources[i].toString(), &source, error))
+        {
+            return false;
+        }
+        job->documents[i] = source.document;
+        job->geometries[i] = source.pages;
+        job->sourcePaths[i] = source.filePath;
+        job->encrypted[i] = source.encrypted;
+        job->signatures[i] = source.signatures;
+    }
+    for (const QJsonValue& value : root.value("pages").toArray())
+    {
+        const QJsonObject p = value.toObject();
+        ExportJob::Page page;
+        page.uid = quint64(job->pages.size() + 1);
+        page.source = p.value("source").toInt();
+        page.sourcePage = p.value("page").toInt();
+        if (!job->geometries.count(page.source) || page.sourcePage < 0 ||
+            page.sourcePage >= int(job->geometries[page.source].size()))
+        {
+            *error = QStringLiteral("invalid page reference");
+            return false;
+        }
+        page.quarter = normalizeQuarter(job->geometries[page.source][page.sourcePage].baseQuarter + p.value("rotate").toInt());
+        for (const QJsonValue& m : p.value("masks").toArray())
+        {
+            const QJsonArray a = m.toArray();
+            page.masks.push_back(QRectF(QPointF(a[0].toDouble(), a[1].toDouble()), QPointF(a[2].toDouble(), a[3].toDouble())).normalized());
+        }
+        job->pages.push_back(std::move(page));
+    }
+    options->acceptSharedResources = root.value("acceptShared").toBool(false);
+    options->allowOverwrite = root.value("overwrite").toBool(false);
+    options->raster.minimumDpi = root.value("minDpi").toInt(300);
+    options->raster.maximumDpi = root.value("maxDpi").toInt(600);
+    return true;
+}
+
+int main(int argc, char* argv[])
+{
+    if (qEnvironmentVariableIsEmpty("QT_QPA_PLATFORM"))
+    {
+        qputenv("QT_QPA_PLATFORM", "offscreen");
+    }
+    QGuiApplication app(argc, argv);
+    const QStringList args = app.arguments();
+    if (args.size() < 3)
+    {
+        return fail(QStringLiteral("usage: see the comment at the top of pdfninja_testtool.cpp"));
+    }
+    const QString command = args[1];
+    QString error;
+
+    if (command == QLatin1String("info"))
+    {
+        SourceDocument source;
+        if (!load(args[2], &source, &error))
+        {
+            return fail(error);
+        }
+        QJsonArray pages;
+        for (const PageGeometry& g : source.pages)
+        {
+            pages.append(QJsonObject{ { "visible", QJsonArray{ g.visibleBox.left(), g.visibleBox.top(), g.visibleBox.right(), g.visibleBox.bottom() } },
+                                      { "userUnit", g.userUnit },
+                                      { "quarter", g.baseQuarter } });
+        }
+        out() << QJsonDocument(QJsonObject{ { "pages", pages }, { "encrypted", source.encrypted }, { "signatures", source.signatures } }).toJson(QJsonDocument::Compact) << Qt::endl;
+        return 0;
+    }
+
+    if (command == QLatin1String("render") && args.size() == 7)
+    {
+        SourceDocument source;
+        if (!load(args[2], &source, &error))
+        {
+            return fail(error);
+        }
+        const int pageIndex = args[3].toInt();
+        const PageGeometry& g = source.pages.at(size_t(pageIndex));
+        const int quarter = normalizeQuarter(g.baseQuarter + args[4].toInt());
+        const QSizeF display = g.displaySizePoints(quarter);
+        const int width = args[5].toInt();
+        const QSize size(width, int(std::lround(width * display.height() / display.width())));
+        PageDrawContext context(source.document);
+        QStringList errors;
+        const QImage image = context.render(pageIndex, g, quarter, size, &errors);
+        if (!image.save(args[6], "PNG"))
+        {
+            return fail(QStringLiteral("cannot write ") + args[6]);
+        }
+        out() << QJsonDocument(QJsonObject{ { "errors", QJsonArray::fromStringList(errors) } }).toJson(QJsonDocument::Compact) << Qt::endl;
+        return 0;
+    }
+
+    ExportJob job;
+    ExportOptions options;
+    if (!readJob(args[2], &job, &options, &error))
+    {
+        return fail(error);
+    }
+
+    if (command == QLatin1String("analyze"))
+    {
+        const ExportAnalysis analysis = analyzeExport(job);
+        out() << QJsonDocument(QJsonObject{ { "blocking", QJsonArray::fromStringList(analysis.blocking) },
+                                            { "confirmations", QJsonArray::fromStringList(analysis.confirmations) },
+                                            { "notes", QJsonArray::fromStringList(analysis.notes) } }).toJson(QJsonDocument::Compact) << Qt::endl;
+        return 0;
+    }
+
+    if (command == QLatin1String("export") && args.size() == 4)
+    {
+        const ExportResult result = exportPdf(job, args[3], options, nullptr, nullptr);
+        QJsonArray dpis;
+        for (int dpi : result.statistics.dpis)
+        {
+            dpis.append(dpi);
+        }
+        out() << QJsonDocument(QJsonObject{ { "ok", result.ok },
+                                            { "error", result.error },
+                                            { "warnings", QJsonArray::fromStringList(result.warnings) },
+                                            { "pages", result.statistics.pages },
+                                            { "rasterized", result.statistics.rasterizedPages },
+                                            { "dpis", dpis },
+                                            { "fileSize", double(result.statistics.fileSize) },
+                                            { "milliseconds", double(result.statistics.milliseconds) } }).toJson(QJsonDocument::Compact) << Qt::endl;
+        return result.ok ? 0 : 1;
+    }
+
+    return fail(QStringLiteral("unknown command"));
+}

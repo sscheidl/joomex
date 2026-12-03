@@ -1,0 +1,144 @@
+# Architecture of PDF Ninja 0.1.0-alpha.1
+
+## Decision
+
+One small Qt Widgets front end of its own, linked against the PDF engine of PDF4QT (`Pdf4QtLibCore`), compiled as a
+static library. No second process, no second application, no new PDF parser, no browser engine, no Python runtime.
+
+Considered and rejected:
+
+* **Reduced PDF4QT Editor with built-in PageMaster** – the Editor is built from `Pdf4QtLibGui` (program controller,
+  plugins loaded at run time as DLLs, text-to-speech, OCR dialogs, signatures, network). Reducing it would mean
+  deep changes in upstream code and a much larger executable; plugins as separate DLLs contradict the single EXE.
+* **PDF4QT native redaction** – rewrites every page (see `docs/UPSTREAM.md`); not compatible with "unchanged pages
+  are not rasterized".
+* **`PDFDocumentManipulator` image pages** – lossy (QPdfWriter, DCT) – replaced by own lossless image pages.
+
+## Layers
+
+```text
+src/app/   (Qt Widgets)       MainWindow · ThumbnailView/PageListModel/ThumbnailDelegate · PageView · RenderService
+              │ uses
+src/core/  (no Widgets)       DocumentModel · PageGeometry · PageDrawContext/loadPdfFile · renderMaskedPage
+              │                ExportJob/analyzeExport/buildExportDocument/exportPdf · writeFileAtomically
+              │ narrow adapter
+pdf4qt_core (static)          PDFDocumentReader · PDFRenderer/PDFPrecompiledPage · PDFAnnotationManager
+                              PDFDocumentManipulator · PDFDocumentBuilder · PDFDocumentSanitizer · PDFOptimizer
+                              PDFDocumentWriter
+```
+
+`src/core` is tested without a window (`tests/core`, `tests/run_export_tests.py` via `pdf-ninja-testtool`);
+`src/app` is tested offscreen (`tests/gui`).
+
+## Document model (`src/core/documentmodel.*`)
+
+* `SourceDocument`: a loaded file (immutable `pdf::PDFDocument` in a `shared_ptr`, page geometries, flags
+  `encrypted`, `signatures`). Sources stay loaded for the whole session of a document (undo can return to pages of
+  an imported file). Files are read completely into memory and closed; they are never written.
+* `PageEntry { uid, source, sourcePage, userQuarter, masks }`. The uid is independent of the visible page number.
+  Masks, rotation and undo refer to the uid, so they follow the page through reordering, import, deletion and
+  duplication; a duplicate gets a new uid and copies of the masks with new mask ids.
+* Undo/redo: every edit stores the page list before and after (snapshot). Page lists are small (no images), so this
+  is simple and exact. `isModified()` compares with the saved page list.
+* **Undo boundary:** after a successful save, the saved file is loaded as the new document and the history is
+  cleared. Removed content of the new file can therefore not be "undone" back into it; the original file is still
+  unchanged on disk.
+
+## Coordinates (`src/core/pagegeometry.*`)
+
+* Masks are stored in the **default user space of the source page** (PDF units, y upwards), not in screen pixels.
+* Visible area = CropBox ∩ MediaBox (normalized). `/UserUnit` is kept as a factor for physical sizes.
+* Display orientation = (`/Rotate` + rotation chosen by the user) mod 4, clockwise.
+* `PageGeometry::userToDevice(target, quarter)` is the only mapping from user space to pixels. The page view, the
+  thumbnails, the mouse tool (inverse) and the export image use it. It is tested in `tests/core` (all four
+  orientations, offsets) and against Poppler (`run_export_tests.py`, U01 and R04, independent Python implementation).
+* Mask pixels are rounded outwards (`outwardPixelRect`): never a thin remaining strip.
+
+## Interface (`src/app`)
+
+* `RenderService`: page images on a thread pool (2 threads), priority for the page view, a 256 MB cache, results of
+  a closed document are dropped (generation counter). A `PageDrawContext` per source keeps font cache, colour
+  management, optional content and the annotation manager, and serializes drawing with a mutex.
+* `ThumbnailView`: list of numbered thumbnails, extended selection, internal drag-and-drop (drop indicator, auto
+  scroll) → `DocumentModel::movePages`; PDF files dropped from the file manager are inserted at the drop position.
+  The selection is kept by uid across all model changes. Delete asks before deleting pages; the last page cannot be
+  deleted.
+* `PageView`: one page, zoom (fit width, whole page, 50–400 %, Ctrl+wheel), rectangle tool, select/move/resize with
+  eight handles, delete, Esc (cancel drag → deselect → end tool), Page Up/Down. Drags smaller than 4 screen pixels
+  are ignored.
+* `MainWindow`: menus, tool bar with text labels, status bar ("Page x of y", "n redactions – applied permanently when
+  saved"), unsaved-changes prompt on open/close, password dialog, save flow. Saving shows no information dialog
+  (owner's decision of 2026-12-03): only problems that block saving and errors are reported; graphics shared with
+  unmasked pages are accepted by the interface (what those pages show stays as shown). The About dialog shows the
+  version, a license note and a button for all license texts; with the branding graphics present (`assets/`,
+  `branding-assets.json`) it also shows the hero picture, and the EXE and windows carry the PDF Ninja icon.
+* No settings are stored; `QApplication` has no organization name; file dialogs start in the folder of the current
+  file. (The Windows file dialog itself may remember recent folders in the user profile; this is Windows behaviour.)
+
+## Export (`src/core/exporter.*`, `rasterpage.*`, `safefile.*`)
+
+1. **Snapshot**: `ExportJob::fromModel` copies pages, masks, absolute orientation and the source documents
+   (`shared_ptr`) in the interface thread. The worker thread uses only the snapshot.
+2. **Analysis** (`analyzeExport`): blocking findings (encrypted sources; a masked page whose original appears again
+   unmasked), confirmations (image or form XObjects of a masked page that also appear on an unmasked page – same
+   object or same data ≥ 256 bytes), notes (signatures become invalid).
+3. **Masked pages** (`renderMaskedPage`): resolution = max(300 dpi, effective resolution of the page's images),
+   at most 600 dpi; refused with a message above 65 535 px per side or 1.5 · 10⁹ pixels. The visible area is drawn
+   unrotated in horizontal bands (16 Mpx per band) with page content and visible annotations; the mask pixels are
+   filled with opaque white (no antialiasing) and then verified pixel by pixel. Rows are filtered with the PNG Paeth
+   predictor and compressed with Flate while rendering (DeviceGray when all pixels are grey, else DeviceRGB). No
+   alpha channel, no lossy compression, nothing from under a mask reaches the output.
+4. **Raster document**: one page per masked page, MediaBox = visible size in the source page's user units, `/UserUnit`
+   of the source page, resources = only `/Im0`, content = `q w 0 0 h 0 0 cm /Im0 Do Q`.
+5. **Assembly** with `PDFDocumentManipulator`: unchanged pages come from their source documents (objects copied,
+   content not touched; `/Rotate` set to the absolute orientation), masked pages from the raster document with the
+   absolute orientation as `/Rotate`. A single source without masks stays on the manipulator's single-document path
+   (outline, names etc. are kept).
+6. **Anonymizing clean-up** (only when masks exist):
+   * every page object that is not a page of the result (the replaced originals, reachable through link
+     destinations, outlines, field trees, …) → all references to it become `null`;
+   * catalog: `Outlines DPartRoot Names Dests AcroForm OpenAction AA StructTreeRoot Metadata PieceInfo Perms
+     Collection AF SpiderInfo Threads Legal PageLabels URI` removed;
+   * pages of the result: `Thumb PieceInfo Metadata AA B DPart` removed; their annotations lose `Parent` and `IRT`
+     (so the form field tree with values of removed pages is unreachable; widgets keep their appearance);
+   * `PDFDocumentSanitizer`: document information, metadata streams, outline, embedded files, search index,
+     thumbnails, page labels;
+   * `PDFOptimizer`: remove null entries and unreachable objects, shrink the storage.
+7. **Leak check**: streams (SHA-256 of the raw data, ≥ 32 bytes) and strings (≥ 4 bytes) reachable from a replaced
+   source page – minus those also reachable from kept pages – must not occur in the result; no orphan page object may
+   remain. Otherwise the export stops with "Interner Prüffehler" and writes nothing. The traversal from a page does
+   not follow `/Parent` and `/P` and stops at other pages. A mutation test (clean-up step 6a disabled) showed that the
+   check catches the link-destination leak (2 streams, 4 strings, 1 page object).
+8. **Writing** (`writeFileAtomically`): a temporary file `.pdf-ninja-XXXXXX.tmp` in the target folder, the complete
+   new PDF (no incremental update, no old bytes), flush to disk (`FlushFileBuffers`/`fsync`), close, re-open with
+   `PDFDocumentReader` (strict mode) → `verifyWrittenDocument` (page count, orientation, physical size, masked pages
+   contain only the new image and content stream) and the leak check again on the re-opened file → one rename
+   (`MoveFileExW` with `MOVEFILE_WRITE_THROUGH`, with `MOVEFILE_REPLACE_EXISTING` only after the user confirmed
+   overwriting). The temporary file is removed on every error; there is no fallback to direct overwriting.
+   A loaded source file is never replaced, also not when overwriting was confirmed in the dialog, except a file
+   that PDF Ninja itself wrote in this session (Ctrl+S after the first save).
+9. PDF version of the result: 1.7, or 2.0 when a source is 2.x.
+
+## Threads
+
+The interface thread owns the model and the widgets. Rendering runs on the `RenderService` pool, the export on
+`QtConcurrent::run` with a cancel flag. Engine objects are shared only immutably (`PDFDocument`) or behind the
+`PageDrawContext` mutex; the export creates its own contexts.
+
+## Security and privacy properties
+
+* No network code is called; Qt Network is linked (required by the engine) without TLS; no telemetry, no updates.
+* PDF JavaScript, actions, links and attachments are never executed or opened (the core library does not run them;
+  the page view does not handle link clicks; the About dialog does not open links).
+* No document contents, file names or passwords are logged; there is no log file. Passwords are only passed to the
+  engine. Temporary files exist only during a save, in the target folder, and are removed on errors.
+* Memory of closed documents is released by the shared pointers; PDF Ninja makes no claim about wiping RAM, OS
+  caches or files.
+
+## Known limits
+
+* Masks are rectangles in the orientation of the source page; rotated rectangles do not exist.
+* Shared images (logos, repeated scans) stay on unmasked pages as they are; the export API reports them, the
+  interface does not ask (a part of such an image that is hidden on an unmasked page would also stay in the file).
+* Annotations of masked pages are rendered as pixels (as visible on screen); hidden annotations are not drawn.
+* Very large pages are refused instead of tiled vertically; horizontal bands keep memory bounded for normal sizes.

@@ -1,0 +1,21 @@
+PDF Ninja - source code and relinking (LGPL-3.0, section 4)
+
+PDF-Ninja.exe is a combined work. PDF Ninja's own code is licensed under the MIT license (PDF-Ninja-LICENSE.txt).
+It contains Qt (Copyright (C) The Qt Company Ltd. and other contributors), linked statically and used under the
+GNU Lesser General Public License version 3 (LGPL-3.0.txt; it refers to GPL-3.0.txt). The other libraries are under
+permissive licenses (THIRD_PARTY_NOTICES.md, Qt-third-party-attributions.md and the other files in this folder).
+
+You may modify Qt and rebuild ("relink") PDF Ninja with your modified Qt. Everything needed for that is available:
+
+* The corresponding source archive of each build, PDF-Ninja-<version>-corresponding-source.zip, is distributed
+  together with the executable. It contains:
+  - the complete source code of PDF Ninja (MIT) and of the PDF4QT engine (MIT) at the commits of the build,
+  - the unmodified Qt source archives (qtbase and qtsvg) of the version used,
+  - the vcpkg port files and patches that were applied to Qt, the vcpkg triplet and the build scripts,
+  - instructions (BUILD_WINDOWS.md).
+* The source code of PDF Ninja is also public: https://github.com/sscheidl/joomex (folder pdf-ninja).
+* Qt sources: https://download.qt.io/archive/qt/ (version and checksum in the build manifest).
+
+The build manifest (build-manifest.json) names the exact commits, versions and checksums of a build.
+No term of the distribution of PDF Ninja restricts modifying the work or reverse engineering it for debugging such
+modifications.

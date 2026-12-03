@@ -1,0 +1,23 @@
+{
+  "name": "pdf-ninja",
+  "version-string": "0.1.0-alpha.1",
+  "description": "Dependencies of PDF Ninja. blend2d, asmjit and clipper2 come from the overlay ports of the pinned PDF4QT commit.",
+  "builtin-baseline": "84297877a7c1a155661ea562462f1b72fab080d1",
+  "dependencies": [
+    {
+      "name": "qtbase",
+      "default-features": false,
+      "features": [ "concurrent", "doubleconversion", "freetype", "gui", "harfbuzz", "network", "pcre2", "png", "testlib", "thread", "widgets" ]
+    },
+    { "name": "qtsvg", "default-features": false },
+    "openssl",
+    "lcms",
+    "zlib",
+    "openjpeg",
+    "freetype",
+    "libjpeg-turbo",
+    "libpng",
+    "blend2d",
+    "clipper2"
+  ]
+}
