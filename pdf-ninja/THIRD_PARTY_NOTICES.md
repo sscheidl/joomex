@@ -1,7 +1,7 @@
 # Third-party notices
 
-PDF Ninja 0.1.0-alpha.1 is a single executable. The components below are linked into it statically. Their full
-license texts are embedded in the executable (Help → About PDF Ninja and licenses) and are part of the license
+PDF Ninja is a single executable. The components below are linked into it statically. Their full
+license texts are embedded in the executable (Help → About PDF Ninja → Licenses …) and are part of the license
 package of every build (`licenses/`). Versions are those of the pinned build inputs (`docs/UPSTREAM.md`,
 `vcpkg.json` baseline `84297877a7c1a155661ea562462f1b72fab080d1`); the build manifest of each CI run lists what was
 actually linked.
