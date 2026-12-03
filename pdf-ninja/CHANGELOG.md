@@ -1,6 +1,8 @@
 # Changelog
 
-## Unreleased
+## 1.0.0-rc.2 – 2026-12-04 – release candidate, pre-release for the school-computer test
+
+Replaces 1.0.0-rc.1, which has the optional-content fault below.
 
 A1 object matrix: tests for the object classes the review of 2026-12-03 listed as not measured (M01–M11,
 `docs/TEST_REPORT.md`). They found two faults, both fixed:

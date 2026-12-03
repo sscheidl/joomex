@@ -3,7 +3,7 @@
 A small offline Windows program for scanned school documents: put pages in order and permanently remove
 selected areas (white rectangles) before the document is passed on, for example to an external OCR service.
 
-**Status: 1.0.0-rc.1 – release candidate, not released yet.** Built and tested on Windows CI, reviewed twice
+**Status: 1.0.0-rc.2 – release candidate, published as a pre-release for the school-computer test.** Built and tested on Windows CI, reviewed twice
 independently (`docs/reviews/`), school-computer test passed (`docs/SCHOOL_PC_ACCEPTANCE.md`). Check every result
 yourself before passing it on: one passed test is no proof for all PDF files, and PDF Ninja makes no claim of GDPR
 compliance or certified anonymization.
