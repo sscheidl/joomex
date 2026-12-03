@@ -583,11 +583,12 @@ static pdf::PDFDocument anonymizeAssembledDocument(const pdf::PDFDocument& assem
                  "Metadata", "PieceInfo", "Perms", "Collection", "AF", "SpiderInfo", "Threads", "Legal",
                  "PageLabels", "URI" });
 
-    // 3. Pages of the result: thumbnails, private data, page actions, article beads; annotations lose their links
-    //    to form fields and to other annotations (the field tree may hold values of removed pages).
+    // 3. Pages of the result: thumbnails, private data, page actions, article beads, associated files; annotations
+    //    lose their links to form fields and to other annotations (the field tree may hold values of removed pages)
+    //    and their associated files.
     for (const pdf::PDFObjectReference& page : pages)
     {
-        removeKeys(builder, page, { "Thumb", "PieceInfo", "Metadata", "AA", "B", "DPart" });
+        removeKeys(builder, page, { "Thumb", "PieceInfo", "Metadata", "AA", "B", "DPart", "AF" });
         const pdf::PDFObject& pageObject = builder.getObjectByReference(page);
         if (!pageObject.isDictionary())
         {
@@ -607,7 +608,7 @@ static pdf::PDFDocument anonymizeAssembledDocument(const pdf::PDFDocument& assem
             }
             for (const pdf::PDFObjectReference& annotation : annotations)
             {
-                removeKeys(builder, annotation, { "Parent", "IRT" });
+                removeKeys(builder, annotation, { "Parent", "IRT", "AF" });
             }
         }
     }

@@ -257,9 +257,13 @@ def make_native(out: Path, manifest: dict) -> None:
     note = pdf.add(f'<< /Type /Annot /Subtype /Text /Rect [500 750 520 770] /Contents (TEST_COMMENT_44) /T (TEST_AUTHOR_33) /P {page_refs[0]} 0 R >>'.encode())
     link_to_page1 = pdf.add(f'<< /Type /Annot /Subtype /Link /Rect [72 100 200 120] /Border [0 0 0] /Dest [{page_refs[0]} 0 R /XYZ 0 842 0] >>'.encode())
     annots = {0: [widget, note], 1: [link_to_page1], 2: []}
+    # An associated file of the (unmasked) page 2: removed by anonymizing exports, kept by normal exports.
+    page_af_file = pdf.add(PDF.stream(b'/Type /EmbeddedFile', b'TEST_PAGE_AF_CONTENT_12'))
+    page_af = pdf.add(f'<< /Type /Filespec /F (TEST_PAGE_AF_NAME.txt) /EF << /F {page_af_file} 0 R >> >>'.encode())
     for i, ref in enumerate(page_refs):
         annot_entry = f' /Annots [{" ".join(f"{a} 0 R" for a in annots[i])}]' if annots[i] else ''
-        pdf.set(ref, f'<< /Type /Page /Parent {pages_ref} 0 R /MediaBox [0 0 {A4[0]} {A4[1]}] /Resources << /Font << /F1 {font} 0 R >> /XObject << /Fx {form_xobject} 0 R >> >> /Contents {contents[i]} 0 R{annot_entry} >>'.encode())
+        af_entry = f' /AF [{page_af} 0 R]' if i == 1 else ''
+        pdf.set(ref, f'<< /Type /Page /Parent {pages_ref} 0 R /MediaBox [0 0 {A4[0]} {A4[1]}] /Resources << /Font << /F1 {font} 0 R >> /XObject << /Fx {form_xobject} 0 R >> >> /Contents {contents[i]} 0 R{annot_entry}{af_entry} >>'.encode())
     page_tree(pdf, page_refs, pages_ref)
     outline_item = pdf.reserve()
     outlines = pdf.add(f'<< /Type /Outlines /First {outline_item} 0 R /Last {outline_item} 0 R /Count 1 >>'.encode())
@@ -283,7 +287,8 @@ def make_native(out: Path, manifest: dict) -> None:
     (out / 'native.pdf').write_bytes(final)
     manifest['native.pdf'] = {'pages': entries, 'secrets': ['TEST_COMMENT_44', 'TEST_AUTHOR_33', 'TEST_FIELD_VALUE_66', 'TEST_OUTLINE_TITLE_22',
                                                               'TEST_DEST_88', 'TEST_ATTACHMENT_CONTENT_11', 'TEST_ATTACHMENT_NAME', 'TEST_XMP_AUTHOR_77',
-                                                              'TEST_TITLE_INFO', 'TEST_INFO_AUTHOR_99', 'TEST_OLD_REVISION_77', 'TEST_LABEL_']}
+                                                              'TEST_TITLE_INFO', 'TEST_INFO_AUTHOR_99', 'TEST_OLD_REVISION_77', 'TEST_LABEL_',
+                                                              'TEST_PAGE_AF_CONTENT_12', 'TEST_PAGE_AF_NAME']}
 
 
 def make_geometry(out: Path, manifest: dict) -> None:

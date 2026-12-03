@@ -306,8 +306,8 @@ def t_r03_normal():
     result, out = export('normal', ['native.pdf'], [{'source': 0, 'page': 1}, {'source': 0, 'page': 0}, {'source': 0, 'page': 2}])
     assert result['ok'], result
     raw = decompressed(out)
-    kept = [s for s in ('TEST_OUTLINE_TITLE_22', 'TEST_TITLE_INFO', 'TEST_XMP_AUTHOR_77') if s.encode() in raw]
-    assert len(kept) == 3, f'a normal export should keep document data, kept only {kept}'
+    kept = [s for s in ('TEST_OUTLINE_TITLE_22', 'TEST_TITLE_INFO', 'TEST_XMP_AUTHOR_77', 'TEST_PAGE_AF_CONTENT_12') if s.encode() in raw]
+    assert len(kept) == 4, f'a normal export should keep document data, kept only {kept}'
     assert 'KEEP_TEXT_PAGE_2' in text(out, 1)
     return 'export without masks keeps outline, information dictionary and XMP metadata; order changed'
 
@@ -512,6 +512,13 @@ def t_s01():
     assert not r['ok'] and existing.read_bytes() == b'existing target', 'existing target changed without permission'
     r = tool('export', job, FX / 'scan.pdf', check=False)
     assert not r['ok'] and 'Original' in r['error'], 'original must not be overwritten'
+    # Also when overwriting existing files was confirmed (as the save dialog does), a source file is never replaced.
+    job_overwrite = WORK / 's01-overwrite.json'
+    job_overwrite.write_text(json.dumps({'sources': [str(FX / 'scan.pdf')], 'pages': pages, 'overwrite': True}))
+    r = tool('export', job_overwrite, FX / 'scan.pdf', check=False)
+    assert not r['ok'] and 'Original' in r['error'], 'original replaced although only overwriting was allowed'
+    r = tool('export', job_overwrite, existing, check=False)
+    assert r['ok'] and existing.read_bytes().startswith(b'%PDF'), 'confirmed overwrite of a non-source target failed'
     blocker = WORK / 's01-file-as-folder'
     blocker.write_bytes(b'x')
     r = tool('export', job, blocker / 'x.pdf', check=False)
@@ -520,7 +527,8 @@ def t_s01():
     assert before == after, 'a source file changed'
     leftovers = list(WORK.rglob('.pdf-ninja-*'))
     assert not leftovers, f'temporary files left: {leftovers}'
-    return 'missing folder, existing target, original as target and unwritable path refused; sources and target unchanged; no temporary files'
+    return ('missing folder, existing target without confirmation, original as target (also with confirmed overwrite) and an unwritable '
+            'path refused; confirmed overwrite of another file works; sources unchanged; no temporary files')
 
 
 def t_s02():

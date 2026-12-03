@@ -40,6 +40,12 @@
 namespace pdfninja
 {
 
+/// German singular/plural without a loaded translation file; \p many contains %1.
+static QString plural(int n, const QString& one, const QString& many)
+{
+    return n == 1 ? one : many.arg(n);
+}
+
 MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent)
 {
     setAcceptDrops(true);
@@ -242,8 +248,9 @@ void MainWindow::updateActions()
     m_open->setEnabled(!m_busy);
     m_undo->setEnabled(m_document.canUndo() && !m_busy);
     m_redo->setEnabled(m_document.canRedo() && !m_busy);
-    m_undo->setText(m_document.canUndo() ? tr("&Rückgängig: %1").arg(m_document.undoText()) : tr("&Rückgängig"));
-    m_redo->setText(m_document.canRedo() ? tr("&Wiederholen: %1").arg(m_document.redoText()) : tr("&Wiederholen"));
+    // Short texts in menu and tool bar; the step that would be undone is shown in the tooltip.
+    m_undo->setToolTip(m_document.canUndo() ? tr("Rückgängig: %1 (Strg+Z)").arg(m_document.undoText()) : tr("Rückgängig (Strg+Z)"));
+    m_redo->setToolTip(m_document.canRedo() ? tr("Wiederholen: %1 (Strg+Y)").arg(m_document.redoText()) : tr("Wiederholen (Strg+Y)"));
     m_anonymize->setEnabled(hasDocument && !m_busy);
     m_removeMask->setEnabled(m_view->selectedMask() != 0 && !m_busy);
     for (QAction* a : { m_rotateLeft, m_rotateRight, m_duplicate, m_delete })
@@ -268,7 +275,8 @@ void MainWindow::updateStatus()
     }
     else if (masks)
     {
-        m_statusMasks->setText(tr("%n Anonymisierung(en) vorgemerkt – erst nach dem Speichern dauerhaft entfernt", nullptr, masks));
+        m_statusMasks->setText(plural(masks, tr("1 Anonymisierung vorgemerkt – erst nach dem Speichern dauerhaft entfernt"),
+                                        tr("%1 Anonymisierungen vorgemerkt – erst nach dem Speichern dauerhaft entfernt")));
     }
     else
     {
@@ -404,7 +412,7 @@ void MainWindow::insertFiles(const QStringList& paths, int row)
     if (!all.empty())
     {
         m_thumbnails->selectUids(all, all.front());
-        statusBar()->showMessage(tr("%n Seite(n) eingefügt.", nullptr, int(all.size())), 5000);
+        statusBar()->showMessage(plural(int(all.size()), tr("1 Seite eingefügt."), tr("%1 Seiten eingefügt.")), 5000);
     }
 }
 
@@ -499,9 +507,13 @@ bool MainWindow::save(bool askForName)
     if (job.anonymizing())
     {
         const int pages = int(std::count_if(job.pages.begin(), job.pages.end(), [](const auto& p) { return !p.masks.empty(); }));
-        info << tr("%n Seite(n) mit Anonymisierungen werden als Bild neu erzeugt (mindestens 300 dpi). Auf diesen Seiten "
-                   "sind die markierten Stellen danach dauerhaft entfernt; Text lässt sich dort nicht mehr markieren oder "
-                   "durchsuchen, Links und Formularfelder gehen dort verloren.", nullptr, pages);
+        info << plural(pages,
+                       tr("1 Seite mit Anonymisierungen wird als Bild neu erzeugt (mindestens 300 dpi). Auf dieser Seite "
+                          "sind die markierten Stellen danach dauerhaft entfernt; Text lässt sich dort nicht mehr markieren "
+                          "oder durchsuchen, Links und Formularfelder gehen dort verloren."),
+                       tr("%1 Seiten mit Anonymisierungen werden als Bild neu erzeugt (mindestens 300 dpi). Auf diesen "
+                          "Seiten sind die markierten Stellen danach dauerhaft entfernt; Text lässt sich dort nicht mehr "
+                          "markieren oder durchsuchen, Links und Formularfelder gehen dort verloren."));
         info << tr("Alle anderen Seiten behalten ihren Inhalt. Dokumentinformationen, Lesezeichen, Anhänge und "
                    "Metadaten werden entfernt.");
         info << tr("Prüfen Sie bitte selbst, ob weitere personenbezogene Angaben enthalten sind – auf anderen Seiten, "
@@ -600,7 +612,7 @@ bool MainWindow::save(bool askForName)
     QString message = tr("Gespeichert: %1").arg(QFileInfo(target).fileName());
     if (result.statistics.rasterizedPages)
     {
-        message += tr(" – %n Seite(n) anonymisiert.", nullptr, result.statistics.rasterizedPages);
+        message += plural(result.statistics.rasterizedPages, tr(" – 1 Seite anonymisiert."), tr(" – %1 Seiten anonymisiert."));
     }
     statusBar()->showMessage(message, 10000);
     if (!result.warnings.isEmpty())
@@ -641,7 +653,8 @@ void MainWindow::deleteSelection()
         return;
     }
     const auto answer = QMessageBox::question(this, tr("Seiten löschen"),
-                                              tr("%n ausgewählte Seite(n) löschen? (Rückgängig mit Strg+Z)", nullptr, int(uids.size())),
+                                              plural(int(uids.size()), tr("Die ausgewählte Seite löschen? (Rückgängig mit Strg+Z)"),
+                                                     tr("%1 ausgewählte Seiten löschen? (Rückgängig mit Strg+Z)")),
                                               QMessageBox::Yes | QMessageBox::No, QMessageBox::No);
     if (answer == QMessageBox::Yes)
     {

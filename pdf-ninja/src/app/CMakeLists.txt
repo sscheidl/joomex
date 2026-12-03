@@ -30,19 +30,26 @@ if(NOT PDF_NINJA_LICENSE_DIR AND DEFINED VCPKG_INSTALLED_DIR AND DEFINED VCPKG_T
     endforeach()
 endif()
 
-qt_add_executable(PDF-Ninja WIN32
-    main.cpp
+# Interface classes as a library, so the GUI tests can use them without main().
+add_library(pdf_ninja_ui STATIC
     mainwindow.h mainwindow.cpp
     pageview.h pageview.cpp
     thumbnails.h thumbnails.cpp
     renderservice.h renderservice.cpp
 )
+target_include_directories(pdf_ninja_ui PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
+target_link_libraries(pdf_ninja_ui PUBLIC pdf_ninja_core Qt6::Widgets Qt6::Concurrent)
+if(MSVC)
+    target_compile_options(pdf_ninja_ui PRIVATE /W4)
+endif()
+
+qt_add_executable(PDF-Ninja WIN32 main.cpp)
 list(TRANSFORM _pdf_ninja_resources PREPEND "${PDF_NINJA_RESOURCE_ROOT}/")
 qt_add_resources(PDF-Ninja pdf_ninja_resources
     PREFIX "/pdf-ninja"
     BASE "${PDF_NINJA_RESOURCE_ROOT}"
     FILES ${_pdf_ninja_resources})
-target_link_libraries(PDF-Ninja PRIVATE pdf_ninja_core Qt6::Widgets Qt6::Concurrent)
+target_link_libraries(PDF-Ninja PRIVATE pdf_ninja_ui)
 if(WIN32)
     target_link_libraries(PDF-Ninja PRIVATE Psapi)
     set_target_properties(PDF-Ninja PROPERTIES OUTPUT_NAME "PDF-Ninja")

@@ -80,6 +80,8 @@ public:
     void selectUids(const std::vector<PageUid>& uids, PageUid current);
     PageUid currentUid() const;
     void setCurrentUid(PageUid uid);
+    /// Moves the given pages before \p row (as a drop does) and keeps them selected.
+    void movePagesTo(const std::vector<PageUid>& uids, int row);
 
 Q_SIGNALS:
     void currentPageChanged(pdfninja::PageUid uid);

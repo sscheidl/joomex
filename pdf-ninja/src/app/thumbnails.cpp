@@ -53,7 +53,8 @@ QVariant PageListModel::data(const QModelIndex& index, int role) const
             QString text = tr("Seite %1").arg(index.row() + 1);
             if (!page.masks.empty())
             {
-                text += tr(", %n Anonymisierung(en) vorgemerkt", nullptr, int(page.masks.size()));
+                text += page.masks.size() == 1 ? tr(", 1 Anonymisierung vorgemerkt")
+                                               : tr(", %1 Anonymisierungen vorgemerkt").arg(page.masks.size());
             }
             if (const SourceDocument* source = m_document->source(page.source))
             {
@@ -374,6 +375,13 @@ void ThumbnailView::setCurrentUid(PageUid uid)
     selectUids({ uid }, uid);
 }
 
+void ThumbnailView::movePagesTo(const std::vector<PageUid>& uids, int row)
+{
+    const PageUid current = currentUid();
+    m_model->document()->movePages(std::set<PageUid>(uids.begin(), uids.end()), row);
+    selectUids(uids, std::find(uids.begin(), uids.end(), current) != uids.end() ? current : (uids.empty() ? 0 : uids.front()));
+}
+
 void ThumbnailView::updateThumbnailWidth()
 {
     const int width = std::max(60, viewport()->width() - 2 * PADDING - 2 * spacing());
@@ -472,12 +480,8 @@ void ThumbnailView::dropEvent(QDropEvent* event)
     const QPoint pos = event->position().toPoint();
     if (event->source() == this)
     {
-        const std::vector<PageUid> uids = PageListModel::uidsFromMime(event->mimeData());
-        const PageUid current = currentUid();
-        const int row = dropRow(pos);
         // The model reorders the pages; the view must not remove anything itself (the model has no removeRows).
-        m_model->document()->movePages(std::set<PageUid>(uids.begin(), uids.end()), row);
-        selectUids(uids, current);
+        movePagesTo(PageListModel::uidsFromMime(event->mimeData()), dropRow(pos));
         event->setDropAction(Qt::MoveAction);
         event->accept();
         stopAutoScroll();
