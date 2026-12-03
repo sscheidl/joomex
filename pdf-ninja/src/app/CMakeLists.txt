@@ -8,6 +8,11 @@ configure_file("${PDF_NINJA_PDF4QT_SOURCE_DIR}/Pdf4QtLibCore/cmaps/LICENSE.txt" 
 configure_file("${PDF_NINJA_PDF4QT_SOURCE_DIR}/Pdf4QtLibCore/liberation-fonts-ttf/LICENSE" "${PDF_NINJA_RESOURCE_ROOT}/licenses/Liberation-fonts-LICENSE.txt" COPYONLY)
 set(_pdf_ninja_resources THIRD_PARTY_NOTICES.md licenses/PDF-Ninja-LICENSE.txt licenses/PDF4QT-LICENSE.txt
     licenses/Adobe-CMap-resources-LICENSE.txt licenses/Liberation-fonts-LICENSE.txt)
+# Qt under the LGPL-3.0: license texts, Qt's internal third-party notices and where to get the source (licenses/).
+foreach(_file IN ITEMS LGPL-3.0.txt GPL-3.0.txt Qt-third-party-attributions.md SOURCE.txt)
+    configure_file("${PROJECT_SOURCE_DIR}/licenses/${_file}" "${PDF_NINJA_RESOURCE_ROOT}/licenses/${_file}" COPYONLY)
+    list(APPEND _pdf_ninja_resources "licenses/${_file}")
+endforeach()
 
 # License texts of the linked third-party components (collected by the build script from vcpkg, one file each).
 set(PDF_NINJA_LICENSE_DIR "" CACHE PATH "Folder with license texts of the linked dependencies, embedded into the executable")

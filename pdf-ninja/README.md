@@ -4,8 +4,11 @@ A small offline Windows program for scanned school documents: put pages in order
 selected areas (white rectangles) before the document is passed on, for example to an external OCR service.
 
 **Status: 0.1.0-alpha.1 – internal test build, not released.** Do not use it with real personal data before the
-school-computer acceptance test (`docs/SCHOOL_PC_ACCEPTANCE.md`), the independent review (`docs/CODEX_REVIEW.md`)
-and the license decision (`THIRD_PARTY_NOTICES.md`, `docs/LICENSES.md`) are done.
+school-computer acceptance test (`docs/SCHOOL_PC_ACCEPTANCE.md`) and the independent review (`docs/CODEX_REVIEW.md`)
+are done.
+
+**License:** PDF Ninja is MIT. The executable contains Qt, linked statically under the LGPL-3.0; whoever passes the
+EXE on passes on the corresponding-source archive of the same build with it (`docs/LICENSES.md`).
 
 ## What it does
 

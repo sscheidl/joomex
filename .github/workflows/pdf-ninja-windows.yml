@@ -128,8 +128,20 @@ jobs:
         timeout-minutes: 30
         run: pwsh scripts/ci-package.ps1 -BuildDir build/windows-release -OutDir out -Pdf4QtDir $env:PDF4QT_SOURCE_DIR -VcpkgRoot $env:VCPKG_ROOT -Version $env:VERSION
 
-      - name: Upload executable (internal test build)
-        if: always()
+      - name: Corresponding source (PDF Ninja, PDF4QT, Qt sources and vcpkg patches; LGPL-3.0)
+        working-directory: pdf-ninja
+        timeout-minutes: 20
+        run: pwsh scripts/make-source-archive.ps1 -OutDir out -Pdf4QtDir $env:PDF4QT_SOURCE_DIR -VcpkgRoot $env:VCPKG_ROOT -Version $env:VERSION
+
+      - name: Upload corresponding source
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: PDF-Ninja-${{ env.VERSION }}-corresponding-source
+          path: pdf-ninja/out/PDF-Ninja-${{ env.VERSION }}-corresponding-source.zip
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Upload executable (internal test build; only when every test and check passed)
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: PDF-Ninja-${{ env.VERSION }}-win-x64-internal

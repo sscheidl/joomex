@@ -132,7 +132,9 @@ $manifest | ConvertTo-Json -Depth 8 | Set-Content -Encoding utf8 (Join-Path $Out
 
 $licenses = Join-Path $OutDir 'licenses'
 New-Item -ItemType Directory -Force -Path $licenses | Out-Null
-Copy-Item (Join-Path $source 'THIRD_PARTY_NOTICES.md'), (Join-Path $source 'LICENSE') $licenses
+Copy-Item (Join-Path $source 'THIRD_PARTY_NOTICES.md') $licenses
+Copy-Item (Join-Path $source 'LICENSE') (Join-Path $licenses 'PDF-Ninja-LICENSE.txt')
+Copy-Item (Join-Path $source 'licenses/*') $licenses   # LGPL/GPL texts, Qt third-party notices, SOURCE.txt
 Copy-Item (Join-Path $Pdf4QtDir 'LICENSE') (Join-Path $licenses 'PDF4QT-LICENSE.txt')
 Copy-Item (Join-Path $Pdf4QtDir 'Pdf4QtLibCore/cmaps/LICENSE.txt') (Join-Path $licenses 'Adobe-CMap-resources-LICENSE.txt')
 Copy-Item (Join-Path $Pdf4QtDir 'Pdf4QtLibCore/liberation-fonts-ttf/LICENSE') (Join-Path $licenses 'Liberation-fonts-LICENSE.txt')

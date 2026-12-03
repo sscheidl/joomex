@@ -61,6 +61,18 @@ folder, UNC start, no files next to the EXE, only Windows modules loaded).
   virus scanner holds the new file).
 * CI scripts: a read-only ACL that also blocked starting the EXE, and a relative report path for the smoke start.
 
+## Manual test on Windows by the owner (2026-12-03)
+
+With the CI build of run 47097568647 on the owner's Windows PC, using one real document of the owner (9 pages;
+the document stays outside the repository, the CI and this report): start of the portable EXE, opening, display
+of thumbnails and pages, anonymizing one page and saving – no error messages, no display problems. An independent
+analysis of the original and the exported file outside PDF Ninja (by the owner, with another AI tool) reported:
+9 pages kept; only page 1 rasterized (300 dpi, 2550 × 3300 px); masked areas white in the image; text layer and
+content stream of page 1 removed; no earlier revision; pages 2–9 pixel-identical with identical decoded content
+streams, text and links; document metadata removed; file size +5.7 %. These values are the owner's report, not
+measured by this project's tests. Still open: school-computer acceptance test (owner), error cases in live operation
+(owner), independent code review (`docs/CODEX_REVIEW.md`).
+
 ## Unit and interface tests (ctest)
 
 * `core` (19): quarter normalization, user→device mapping for all four orientations (corners, round trip),

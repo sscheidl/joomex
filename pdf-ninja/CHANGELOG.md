@@ -20,11 +20,12 @@ First version.
   saved), oversized pages.
 * Tests: unit, offscreen interface (also with scale factor 2) and export tests with independent tools (Poppler, qpdf)
   on synthetic files; Windows CI with import, isolated-start, read-only and UNC checks.
+* Licenses: PDF Ninja stays MIT; LGPL-3.0 material for the static Qt (license texts, notices in the About dialog,
+  Qt third-party attributions, corresponding-source archive built by the CI) – `docs/LICENSES.md`.
 
 ### Backlog (not in alpha.1)
 
 * P1: selecting/copying/searching existing text; adding or editing text with the engine's content editor.
-* Distribution package with Qt source / LGPL material (see `docs/LICENSES.md`).
 * Optional lossless mode based on the native redaction of the engine (needs its own tests).
 * German/English translation files (texts are already `tr()`).
 * Own icon and logo; name check before any public release.

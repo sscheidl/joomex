@@ -9,7 +9,7 @@ actually linked.
 | Component | Version | License | Source |
 |---|---|---|---|
 | PDF4QT (Pdf4QtLibCore, PDF engine) | 1.7.1.0, commit `ad154731d1a9` | MIT | github.com/JakubMelka/PDF4QT |
-| Qt (qtbase: Core, Gui, Widgets, Network, Concurrent, Xml; qtsvg) | 6.11.3 | LGPL-3.0-only (alternatively GPL-2.0/3.0) | qt.io, via vcpkg |
+| Qt (qtbase: Core, Gui, Widgets, Network, Concurrent, Xml; qtsvg), © The Qt Company Ltd. and other contributors | 6.11.3 | LGPL-3.0-only (alternatively GPL-2.0/3.0) | qt.io, via vcpkg; third-party code inside Qt: `licenses/Qt-third-party-attributions.md` |
 | OpenSSL | 3.6.5 | Apache-2.0 | openssl.org |
 | FreeType | 2.15.0 | FreeType License (FTL), chosen instead of GPL-2.0 | freetype.org |
 | HarfBuzz | 15.0.0 | MIT ("Old MIT") | harfbuzz.github.io |
@@ -34,19 +34,14 @@ Required acknowledgements:
 * Portions of this software are copyright © The FreeType Project (www.freetype.org). All rights reserved.
 * This software is based in part on the work of the Independent JPEG Group.
 
-## Qt and the LGPL (open point before distribution)
+## Qt and the LGPL-3.0
 
-Qt is used under the GNU Lesser General Public License v3. Linking Qt statically is permitted by the LGPL only when
-the recipient can relink the application with a modified version of Qt. For PDF Ninja this is intended to be met by:
+Qt is Copyright (C) The Qt Company Ltd. and other contributors and is used under the GNU Lesser General Public
+License version 3 (`licenses/LGPL-3.0.txt`, which refers to `licenses/GPL-3.0.txt`). It is linked statically. You may
+modify Qt and rebuild PDF Ninja with it: the corresponding-source archive that accompanies every distributed
+executable contains the source of PDF Ninja (MIT) and PDF4QT (MIT), the unmodified Qt sources, the vcpkg patches
+applied to Qt and the build scripts (`licenses/SOURCE.txt`). The third-party code inside Qt is listed with its
+copyright lines in `licenses/Qt-third-party-attributions.md`.
 
-1. the complete source code of PDF Ninja (this folder, MIT) and of PDF4QT (MIT) at the commits listed in the build
-   manifest,
-2. the build scripts and pinned inputs (`CMakePresets.json`, `vcpkg.json`, `vcpkg-triplets/`,
-   `scripts/build-windows.ps1`, `.github/workflows/pdf-ninja-windows.yml`) that rebuild the executable with any Qt,
-3. the Qt source code of the version used (obtainable from qt.io or the vcpkg port of the pinned baseline), offered
-   together with every distributed executable,
-4. this notice, the LGPL text and the Qt license texts.
-
-**Status: not cleared.** Whether this is sufficient for the intended distribution (school network, colleagues,
-public download) must be decided by the project owner before the executable is passed on. Until then the build is an
-internal test build. See `docs/LICENSES.md`.
+PDF Ninja's own code is under the MIT license. Review and the rules for passing the executable on:
+`docs/LICENSES.md`.

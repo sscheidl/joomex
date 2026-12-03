@@ -4,8 +4,12 @@ Kleines Windows-Programm ohne Installation: Seiten eingescannter Schuldokumente 
 dauerhaft weiß überdecken, bevor das Dokument weitergegeben wird (z. B. an eine externe Texterkennung).
 
 **Stand: 0.1.0-alpha.1 – interne Testversion, nicht freigegeben.** Vor dem Einsatz mit echten personenbezogenen
-Daten sind der Test am Schulrechner (`docs/SCHOOL_PC_ACCEPTANCE.md`), die unabhängige Prüfung
-(`docs/CODEX_REVIEW.md`) und die Lizenzentscheidung (`docs/LICENSES.md`) nötig.
+Daten sind der Test am Schulrechner (`docs/SCHOOL_PC_ACCEPTANCE.md`) und die unabhängige Prüfung
+(`docs/CODEX_REVIEW.md`) nötig.
+
+**Lizenz:** PDF Ninja steht unter MIT. Die EXE enthält Qt, fest eingebunden unter der LGPL-3.0. Wer die EXE
+weitergibt, gibt das Quellcode-Archiv desselben Builds (`PDF-Ninja-<Version>-corresponding-source.zip`) mit
+(`docs/LICENSES.md`).
 
 ## Bedienung
 

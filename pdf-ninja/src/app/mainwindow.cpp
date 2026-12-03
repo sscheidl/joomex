@@ -745,7 +745,12 @@ void MainWindow::showAbout()
                       "Arbeitet vollständig offline.\n\n"
                       "**Interne Testversion – nicht freigegeben.** Vor dem Einsatz mit echten personenbezogenen Daten "
                       "sind ein Test auf dem Schulrechner und eine unabhängige Prüfung nötig.\n\n"
-                      "PDF-Engine: PDF4QT %2 (Commit %3), Qt %4.\n\n---\n\n")
+                      "PDF-Engine: PDF4QT %2 (Commit %3), Qt %4.\n\n"
+                      "PDF Ninja steht unter der MIT-Lizenz. Das Programm enthält Qt (© The Qt Company Ltd. und "
+                      "weitere Beitragende), fest eingebunden und genutzt unter der GNU Lesser General Public License "
+                      "Version 3 (Texte LGPL-3.0 und GPL-3.0 unten). Sie dürfen Qt verändern und PDF Ninja damit neu "
+                      "erstellen; der vollständige Quellcode (PDF Ninja, PDF4QT, Qt) liegt jeder weitergegebenen "
+                      "Programmdatei bei, siehe SOURCE.txt unten.\n\n---\n\n")
                        .arg(QStringLiteral(PDF_NINJA_VERSION), QStringLiteral(PDF_NINJA_PDF4QT_VERSION),
                             QStringLiteral(PDF_NINJA_PDF4QT_COMMIT).left(12), QString::fromLatin1(qVersion()));
     QFile notices(QStringLiteral(":/pdf-ninja/THIRD_PARTY_NOTICES.md"));
