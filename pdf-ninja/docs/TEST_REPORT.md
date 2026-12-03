@@ -1,0 +1,67 @@
+# Test report – PDF Ninja 0.1.0-alpha.1
+
+Only synthetic files were used (`tests/fixtures/make_fixtures.py`, markers such as `TEST_NAME_9A_XYZ`,
+`TEST_GRADE_123`). Status per ID: **PASS / FAIL / NOT RUN**. "Linux" means the cloud development environment
+(offscreen, no window system); it does not replace a test on Windows. "Windows CI" means a GitHub-hosted
+`windows-2022` runner (administrator account, no school policies); it does not replace the school-computer test
+(`docs/SCHOOL_PC_ACCEPTANCE.md`).
+
+## Environments
+
+| | Linux (MEASURED 2026-12-03) | Windows CI |
+|---|---|---|
+| System | Ubuntu 24.04.5, x86_64, Intel Xeon 2.3 GHz, 2 vCPU, 7 GB RAM | `windows-2022` runner, see `build-manifest.json` of the run |
+| Build | GCC 13.3, CMake 3.28, Ninja, Release; Qt 6.10.2 (shared, conda-forge), engine static | MSVC 2022, vcpkg baseline `84297877`, Qt 6.11.3 static, `/MT` |
+| Commit | `a7a62e7` (tests rerun on later commits, see the pull request) | see the run |
+| Tools | Poppler 24.02 (pdftotext, pdfimages, pdftoppm, pdfinfo), qpdf 11.9.0, Python 3.13 | Poppler and qpdf from conda-forge (if installable), Python 3 of the runner |
+
+Commands (Linux):
+
+```sh
+ctest --test-dir build/linux-dev --output-on-failure                     # core, fixtures, gui, gui-hidpi
+python3 tests/run_export_tests.py build/linux-dev/tests/pdf-ninja-testtool --report report.json
+```
+
+## Results
+
+| ID | Test | Linux | Windows CI | Evidence / notes |
+|---|---|---|---|---|
+| B01 | Windows release build x64 | NOT RUN (no Windows) | see below | CI log of the run |
+| B02 | start from a folder containing only the EXE | NOT RUN | see below | `ci-package.ps1`: isolated folder, `smoke.json` (`rendered`, `modules`) |
+| B03 | standard user, read-only EXE folder, offline | NOT RUN | partial (read-only folder via deny ACL; **administrator** account; runner has network) | standard user and offline: school-PC test |
+| B04 | Unicode/space paths, other working directory | PASS (unit test `safeWrite…` with "Zieldatei mit Ümlaut.pdf") | see below (data folder "PDF Ninja Prüfung äöü ß", file "Klassenarbeit Muster ä.pdf", working dir ≠ EXE dir) | |
+| B05 | USB / mapped drive / UNC / real school PC | NOT RUN | UNC `\\localhost\C$\…` if reachable, else NOT RUN; USB, mapped drive, school PC: NOT RUN | school-PC test |
+| U01 | thumbnails, page numbers, zoom, High-DPI | PASS (offscreen; `gui` and `gui-hidpi` with `QT_SCALE_FACTOR=2`; page drawing vs. Poppler: max. mean difference 0.21/255 over 7 geometries) | ctest `gui`, `gui-hidpi` (offscreen) | not interactive; real Windows scaling 100–200 % in the school-PC test |
+| U02 | multi reorder, rotation, import, delete; undo/redo | PASS (model unit tests, `gui` reorder/drop tests, export path U02) | ctest + export tests | drag-and-drop simulated (drop handler and model; no real mouse drag) |
+| U03 | edit/delete rectangles before export, no accidental page loss | PASS (`gui`: create, tiny click ignored, move, resize, undo/redo, Delete, Esc order; model: last page cannot be deleted) | ctest | Delete of pages asks for confirmation (dialog not automated) |
+| R01 | scan with visible name and grade | PASS – new image 2480 × 3509 px (300 dpi), every pixel of both marker areas 255, original image (decoded) not in the file | export tests | `pdfimages` |
+| R02 | scan + invisible OCR text | PASS – masked page: no extractable text at all; the unmasked page keeps its OCR layer; decoded objects contain the marker once (kept page) | export tests | `pdftotext`, `qpdf --qdf` |
+| R03 | native text/vector page, form XObject, annotations, field | PASS – masked page = one image, no `/Annots`, `/Font`, `/DPart`; secrets of the page and of the document absent from all decoded objects; pages 2–3 keep text and form XObject | export tests | shared form XObject requires the confirmation (also tested: refused without it) |
+| R04 | CropBox/MediaBox, origin, UserUnit, 90/180/270 | PASS – 7 geometries: rotation kept, size equal, target area white, red/blue corners at the expected place, mean difference outside the mask 0.56–0.90/255 | export tests | independent Python mapping + Poppler |
+| R05 | overlapping masks, moved/duplicated pages | PASS – union white; each duplicate has its own masks; rotation of a moved page kept; an unmasked duplicate of a masked page blocks | export tests | |
+| R06 | mixed document, one page anonymized | PASS – unchanged page: same image data (100 ppi), identical text extraction, pixel-identical rendering | export tests | |
+| R07 | old revision, orphans, old streams, metadata, attachments | PASS – one `%%EOF`, no `/Prev`; `TEST_OLD_REVISION_77`, Info, XMP, outline, destinations, catalog and page-level attachments, field value, page labels absent | export tests (R03) | mutation test: without step 6a of the clean-up the leak check refuses the export (2 streams, 4 strings, 1 page object) |
+| R08 | shared images / repeated markers | PASS – reported before export (page numbers), refused without confirmation, with confirmation page 1 rasterized and page 2 unchanged (logo stays – documented) | export tests | |
+| R09 | re-open and render, outside masks | PASS – page count, sizes, orientations as planned across two sources; mean difference outside the mask 2.46/255 | export tests | 300 dpi image vs. original rendered at 40 dpi |
+| S01 | cancel, write error, locked target, network loss | PASS (partial) – missing folder, existing target without confirmation, original as target (also with confirmed overwrite, and through another path spelling – unit test), unwritable path: refused, sources unchanged, no temporary file left | export tests, unit tests | locked target (`ERROR_SHARING_VIOLATION`) and network loss: Windows/school only, NOT RUN; cancel: implemented (flag checked per band and before writing), not automated |
+| S02 | damaged/encrypted PDFs, large pages, limits | PASS – broken and non-PDF files refused without crash; password-protected file not opened without password; encrypted file: saving blocked; signature warning; 200-inch page refused with a message, nothing written | export tests | |
+| P01 | 50–100-page scan | MEASURED – 60 pages, 5 masked: export 1.2 s, 0.56 MB; 60 thumbnails (160 px) 2.4 s in separate processes; peak RSS 94 MB | export tests | Linux, 2 vCPU; Windows values: `build-manifest.json` and Windows report |
+
+## Unit and interface tests (ctest)
+
+* `core` (19): quarter normalization, user→device mapping for all four orientations (corners, round trip),
+  UserUnit sizes, clipping, outward pixel rounding, mask pixel rectangle, model move/rotate/delete/duplicate/insert,
+  masks follow pages, undo/redo, last page protected, safe write (no overwrite, verification failure keeps the target,
+  no temporary file left, missing folder), same file through other spellings.
+* `gui` / `gui-hidpi` (8 each): numbered thumbnails rendered, reorder keeps selection and masks, file drop inserts
+  pages, rectangle tool, masks hide content in the view also after rotation, Esc cancels drawing, zoom modes and
+  Page Down. Optional `screenshots` (environment variable `PDF_NINJA_SCREENSHOTS`).
+
+## Open risks
+
+* Windows interaction with a real mouse, Windows display scaling, AppLocker/WDAC/SmartScreen, network drives and
+  standard accounts are only covered by the manual school-computer test.
+* The leak check compares raw stream data and strings ≥ 4 bytes; a leak in a different encoding or in very short
+  strings would not be found by it (the structural clean-up is the primary protection).
+* Shared images can only be confirmed, not removed partially.
+* One passed test is no proof for all PDFs.
