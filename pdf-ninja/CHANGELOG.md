@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+Local Windows build (no change to the program or the CI build):
+
+* `scripts/build-windows.ps1` opens the Visual Studio environment first and only then sets `VCPKG_ROOT`, so the
+  pinned vcpkg is used and not the one bundled with Visual Studio (that one failed on harfbuzz in a path with
+  spaces); a failing configure, build or test now stops the script.
+* Export tests run the test tools with `TZ=UTC`: on a German Windows `pdfinfo` printed the time zone name in the
+  ANSI code page and five tests failed on decoding it.
+
 ## 1.0.0-rc.1 – 2026-12-03 – release candidate, not released
 
 End of the alpha stage (owner's decision of 2026-12-03): school-computer test passed with 0.1.0-alpha.1, second

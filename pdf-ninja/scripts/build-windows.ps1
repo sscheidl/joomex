@@ -29,6 +29,17 @@ function Get-Pinned([string]$Dir, [string]$Url, [string]$Commit) {
     if ($head -ne $Commit) { throw "$Url is at $head, expected $Commit" }
 }
 
+# Visual Studio developer environment (x64), unless already active. It comes first: vcvars64.bat sets VCPKG_ROOT to
+# the vcpkg bundled with Visual Studio, which would replace the pinned checkout below. The bundled vcpkg also builds
+# inside the project's build folder, and a path with spaces there breaks the meson ports (harfbuzz: LNK1181).
+if (-not (Get-Command cl.exe -ErrorAction SilentlyContinue)) {
+    $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+    cmd /c "`"$vs\VC\Auxiliary\Build\vcvars64.bat`" >nul && set" | ForEach-Object {
+        $i = $_.IndexOf('=')
+        if ($i -gt 0) { [Environment]::SetEnvironmentVariable($_.Substring(0, $i), $_.Substring($i + 1)) }
+    }
+}
+
 New-Item -ItemType Directory -Force -Path $WorkDir | Out-Null
 $env:PDF4QT_SOURCE_DIR = Join-Path $WorkDir 'pdf4qt'
 $env:VCPKG_ROOT = Join-Path $WorkDir 'vcpkg'
@@ -39,15 +50,9 @@ if (-not (Test-Path (Join-Path $env:VCPKG_ROOT 'vcpkg.exe'))) {
     & (Join-Path $env:VCPKG_ROOT 'bootstrap-vcpkg.bat') -disableMetrics
 }
 
-# Visual Studio developer environment (x64), unless already active.
-if (-not (Get-Command cl.exe -ErrorAction SilentlyContinue)) {
-    $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
-    cmd /c "`"$vs\VC\Auxiliary\Build\vcvars64.bat`" >nul && set" | ForEach-Object {
-        $i = $_.IndexOf('=')
-        if ($i -gt 0) { [Environment]::SetEnvironmentVariable($_.Substring(0, $i), $_.Substring($i + 1)) }
-    }
-}
-
+# From here on a failing cmake, ctest or test run stops the script (before, a failed configure went on to the build
+# and the packaging and ended with a misleading "Missing PDF-Ninja.exe").
+$PSNativeCommandUseErrorActionPreference = $true
 Push-Location $source
 try {
     cmake --preset windows-release
