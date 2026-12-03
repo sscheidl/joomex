@@ -585,15 +585,19 @@ bool MainWindow::save(bool askForName)
             }
         }
     }
+    // State of the target as the user confirmed it (dialog or question above, or Ctrl+S on the session's output).
+    const bool targetExisted = QFileInfo::exists(target);
+    const QString targetIdentity = targetExisted ? fileIdentity(target) : QString();
 
     // No information dialog before saving (owner's decision of 2026-12-03): only problems that block saving are
     // reported (above) and errors after it. Graphics shared with unmasked pages are accepted: what is visible on those
     // pages stays as shown in the view.
     ExportOptions options;
     options.acceptSharedResources = true;
-    // Only a target that existed when the user confirmed it may be replaced; a file that appears later is not
-    // overwritten (the move refuses it).
-    options.allowOverwrite = QFileInfo::exists(target);
+    // Only the target the user confirmed may be replaced: it existed then and is still the same file (checked
+    // again right before the move); a file that appears later is not overwritten.
+    options.allowOverwrite = targetExisted;
+    options.confirmedTargetIdentity = targetIdentity;
     options.protectedPaths = m_originals;
     if (replacingOwnOutput)
     {
@@ -602,6 +606,18 @@ bool MainWindow::save(bool askForName)
 
     auto cancel = std::make_shared<std::atomic_bool>(false);
     QProgressDialog progress(tr("Saving …"), tr("Cancel"), 0, 0, this);
+    QPointer<QProgressDialog> commitPointer(&progress);
+    options.commitStarted = [commitPointer]
+    {
+        QMetaObject::invokeMethod(qApp, [commitPointer]
+                                  {
+                                      if (commitPointer)
+                                      {
+                                          commitPointer->setCancelButton(nullptr);
+                                          commitPointer->setLabelText(tr("Moving the file into place …"));
+                                      }
+                                  }, Qt::QueuedConnection);
+    };
     progress.setWindowModality(Qt::WindowModal);
     progress.setMinimumDuration(300);
     progress.setAutoClose(false);

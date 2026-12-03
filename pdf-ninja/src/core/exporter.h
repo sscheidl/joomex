@@ -61,6 +61,12 @@ struct ExportOptions
     /// The one file this session wrote itself and may write again although it is now a source of the job (Ctrl+S
     /// after a save). Never wins over \p protectedPaths.
     QString replaceableOutput;
+    /// fileIdentity() of the target when the user confirmed replacing it (empty: the target did not exist). Checked
+    /// again as the last step before the move; a changed or replaced target is not overwritten (review A1-H1).
+    QString confirmedTargetIdentity;
+    /// Called (from the worker thread) at the commit point, right before the file is moved into place; from here on
+    /// cancelling has no effect (review A1-M1). The interface removes its cancel button.
+    std::function<void()> commitStarted;
 };
 
 struct ExportStatistics

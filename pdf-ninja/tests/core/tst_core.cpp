@@ -246,6 +246,23 @@ private slots:
         QCOMPARE(QDir(dir.path()).entryList(QDir::Files | QDir::Hidden).size(), 1);
     }
 
+    void fileIdentityDistinguishesFiles()
+    {
+        QTemporaryDir dir;
+        const QString a = dir.filePath(QStringLiteral("a.pdf"));
+        const QString b = dir.filePath(QStringLiteral("b.pdf"));
+        for (const QString& path : { a, b })
+        {
+            QFile file(path);
+            QVERIFY(file.open(QIODevice::WriteOnly));
+            file.write("x");
+        }
+        QVERIFY(!fileIdentity(a).isEmpty());
+        QCOMPARE(fileIdentity(a), fileIdentity(QDir(dir.path()).filePath(QStringLiteral("./a.pdf"))));
+        QVERIFY(fileIdentity(a) != fileIdentity(b));
+        QVERIFY(fileIdentity(dir.filePath(QStringLiteral("missing.pdf"))).isEmpty());
+    }
+
     void sameFileThroughDifferentPaths()
     {
         QTemporaryDir dir;

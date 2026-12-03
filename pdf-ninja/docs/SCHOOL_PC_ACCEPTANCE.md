@@ -39,3 +39,12 @@ computer (model, Windows build), account type and a note.
 The school-computer test is passed when steps 1–17 are PASS (or justified NOT RUN, e.g. no USB port allowed).
 If AppLocker, WDAC or SmartScreen block the EXE, do not try to bypass them – record the message and ask the IT
 department for an approval or an approved test computer.
+
+## Recorded results
+
+| Date | Build | Reported by | Result |
+|---|---|---|---|
+| 2026-12-03 | 0.1.0-alpha.1 (CI run 47097568647) | owner, on a school computer | **PASS** as reported: start, opening files, working on PDF files, deleting pages, clearing documents and saving worked; display scaling 100 % and 120 %. Reported as a summary, not step by step; the steps not named there (e.g. UNC, USB, read-only folder, AppData check, timings) are not recorded individually. |
+
+The interface of later builds differs (English texts, branding, review fixes); a short repeat of steps 2, 6, 9–12
+with the release build is recommended.

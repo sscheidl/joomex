@@ -78,6 +78,32 @@ static bool fileId(const QString& path, DWORD* volume, DWORD* high, DWORD* low)
 }
 #endif
 
+QString fileIdentity(const QString& path)
+{
+    if (!QFileInfo::exists(path))
+    {
+        return QString();
+    }
+#ifdef Q_OS_WIN
+    DWORD volume = 0, high = 0, low = 0;
+    if (!fileId(path, &volume, &high, &low))
+    {
+        return QString();
+    }
+    return QStringLiteral("%1:%2:%3").arg(volume).arg(high).arg(low);
+#else
+    struct stat info
+    {
+    };
+    if (::stat(QFile::encodeName(path).constData(), &info) != 0)
+    {
+        return QString();
+    }
+    return QStringLiteral("%1:%2:%3").arg(qulonglong(info.st_dev)).arg(qulonglong(info.st_ino))
+        .arg(qlonglong(info.st_mtime));
+#endif
+}
+
 bool isSameFile(const QString& a, const QString& b)
 {
     const QFileInfo fa(a);
