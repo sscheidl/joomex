@@ -8,7 +8,6 @@
 #include <QTemporaryFile>
 
 #ifdef Q_OS_WIN
-#include <io.h>
 #include <windows.h>
 #else
 #include <cerrno>
@@ -21,6 +20,9 @@
 namespace pdfninja
 {
 
+/// Flushes the data of the still open temporary file to the disk (POSIX: fsync on its descriptor).
+/// On Windows Qt opens files with CreateFile and QFileDevice::handle() can be -1, so the flush is done after closing,
+/// with flushClosedFileToDisk().
 static bool flushToDisk(QTemporaryFile& file)
 {
     if (!file.flush())
@@ -28,10 +30,30 @@ static bool flushToDisk(QTemporaryFile& file)
         return false;
     }
 #ifdef Q_OS_WIN
-    const HANDLE handle = reinterpret_cast<HANDLE>(_get_osfhandle(file.handle()));
-    return handle != INVALID_HANDLE_VALUE && FlushFileBuffers(handle);
+    return true;
 #else
     return ::fsync(file.handle()) == 0;
+#endif
+}
+
+/// Windows: FlushFileBuffers through a new handle; it writes all cached data of the file, also data written through
+/// the handle that has just been closed.
+static bool flushClosedFileToDisk(const QString& path)
+{
+#ifdef Q_OS_WIN
+    const std::wstring native = QDir::toNativeSeparators(path).toStdWString();
+    const HANDLE handle = CreateFileW(native.c_str(), GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_EXISTING,
+                                      FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (handle == INVALID_HANDLE_VALUE)
+    {
+        return false;
+    }
+    const bool ok = FlushFileBuffers(handle) != 0;
+    CloseHandle(handle);
+    return ok;
+#else
+    Q_UNUSED(path);
+    return true;
 #endif
 }
 
@@ -130,6 +152,11 @@ SafeWriteResult writeFileAtomically(const QString& targetPath, bool allowOverwri
     result.size = temporary.size();
     const QString temporaryPath = temporary.fileName();
     temporary.close();
+    if (!flushClosedFileToDisk(temporaryPath))
+    {
+        result.error = QObject::tr("Die Datei konnte nicht vollständig auf das Laufwerk geschrieben werden.");
+        return result;
+    }
 
     if (verify)
     {
