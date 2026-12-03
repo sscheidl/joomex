@@ -43,8 +43,11 @@ def have(*tools: str) -> bool:
 
 
 def run(args: list, check: bool = True, **kw) -> subprocess.CompletedProcess:
-    env = dict(os.environ, LANG='C.UTF-8', LC_ALL='C.UTF-8', QT_QPA_PLATFORM=os.environ.get('QT_QPA_PLATFORM', 'offscreen'),
-               QT_FORCE_STDERR_LOGGING='1')
+    # Locale-neutral tool output. LANG/LC_ALL do not reach the Windows C runtime; there pdfinfo prints the local time
+    # zone name in the ANSI code page ("Mitteleuropäische Zeit" on a German Windows), which is not UTF-8. TZ=UTC
+    # gives an ASCII name on every system.
+    env = dict(os.environ, LANG='C.UTF-8', LC_ALL='C.UTF-8', TZ='UTC',
+               QT_QPA_PLATFORM=os.environ.get('QT_QPA_PLATFORM', 'offscreen'), QT_FORCE_STDERR_LOGGING='1')
     kw.setdefault('timeout', 300)  # a hanging program fails the test instead of blocking the run
     p = subprocess.run([str(a) for a in args], capture_output=True, env=env, **kw)
     if check and p.returncode != 0:

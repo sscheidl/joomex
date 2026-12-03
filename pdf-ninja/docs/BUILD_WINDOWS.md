@@ -34,8 +34,10 @@ no release, signs nothing and merges nothing. Actions are pinned by commit SHA.
 ## B. On a development PC (Codex, local reproduction)
 
 Requirements: Windows 10/11 x64, Visual Studio 2022 with "Desktop development with C++", CMake ≥ 3.24 and Ninja
-(both come with Visual Studio), Git, Python 3 (for the tests), PowerShell 7 (`pwsh`). About 25 GB of free disk space
-for the first vcpkg build. None of this is needed on school computers.
+(both come with Visual Studio), Git, Python 3, Poppler (`pdftotext`, `pdfimages`, `pdftoppm`, `pdfinfo`) and qpdf on
+`PATH` (for the tests), PowerShell 7 (`pwsh`). About 25 GB of free disk space for the first vcpkg build. None of this
+is needed on school computers. Also checked with Visual Studio Build Tools 2026 (MSVC 14.51); the first run took
+about 35 minutes on a 12-thread PC.
 
 ```powershell
 git clone https://github.com/sscheidl/joomex
@@ -44,7 +46,10 @@ git checkout <commit to check>
 pwsh scripts\build-windows.ps1            # optional: -WorkDir D:\pdf-ninja-deps  -SkipTests
 ```
 
-The script fetches PDF4QT and vcpkg at the pinned commits (shallow), opens the Visual Studio x64 environment,
+The script opens the Visual Studio x64 environment, then fetches PDF4QT and vcpkg at the pinned commits (shallow) and
+points `VCPKG_ROOT` at that vcpkg checkout – the environment of Visual Studio sets `VCPKG_ROOT` to its own bundled
+vcpkg, which builds inside the project's build folder, and a path with spaces there breaks the meson ports. The
+script then
 configures with the preset `windows-release` (vcpkg manifest mode, triplet `x64-windows-static-release` for target and
 host, overlay ports of PDF4QT), builds, runs `ctest` and `tests/run_export_tests.py`, and finally
 `scripts/ci-package.ps1` (imports, isolated start, UNC start, manifest, hashes, licenses). Output: `out\`.

@@ -1,15 +1,23 @@
 # Changelog
 
-## Unreleased – A1 object matrix
+## Unreleased
 
-Tests for the object classes the review of 2026-12-03 listed as not measured (M01–M11, `docs/TEST_REPORT.md`). They
-found two faults, both fixed:
+A1 object matrix: tests for the object classes the review of 2026-12-03 listed as not measured (M01–M11,
+`docs/TEST_REPORT.md`). They found two faults, both fixed:
 
 * Hidden layers (optional content) of kept pages became visible in the saved file – after every redaction and in
   normal exports of pages from several files. The engine drops the layer settings when it assembles several
   documents; PDF Ninja now writes them again for the layers the kept pages use.
 * Redaction: scripts and other actions of links and form fields on kept pages stayed. Now only plain navigation
   (to a page, to a web address) remains.
+
+Local Windows build (no change to the program or the CI build):
+
+* `scripts/build-windows.ps1` opens the Visual Studio environment first and only then sets `VCPKG_ROOT`, so the
+  pinned vcpkg is used and not the one bundled with Visual Studio (that one failed on harfbuzz in a path with
+  spaces); a failing configure, build or test now stops the script.
+* Export tests run the test tools with `TZ=UTC`: on a German Windows `pdfinfo` printed the time zone name in the
+  ANSI code page and five tests failed on decoding it.
 
 ## 1.0.0-rc.1 – 2026-12-03 – release candidate, not released
 
