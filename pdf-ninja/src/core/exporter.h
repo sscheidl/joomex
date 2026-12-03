@@ -1,0 +1,96 @@
+// PDF Ninja - export: selective rasterization of anonymized pages, rebuilding the PDF, validation, safe writing
+// SPDX-License-Identifier: MIT
+#pragma once
+
+#include "documentmodel.h"
+#include "rasterpage.h"
+
+#include <QString>
+#include <QStringList>
+
+#include <atomic>
+#include <functional>
+#include <map>
+#include <memory>
+#include <vector>
+
+namespace pdfninja
+{
+
+/// Immutable snapshot of what is exported. Built in the interface thread, used by a worker thread.
+struct ExportJob
+{
+    struct Page
+    {
+        PageUid uid = 0;
+        SourceId source = -1;
+        int sourcePage = -1;
+        int quarter = 0;                ///< absolute clockwise quarter turns of the exported page
+        std::vector<QRectF> masks;      ///< user space of the source page
+    };
+
+    std::vector<Page> pages;
+    std::map<SourceId, std::shared_ptr<const pdf::PDFDocument>> documents;
+    std::map<SourceId, std::vector<PageGeometry>> geometries;
+    std::map<SourceId, QString> sourcePaths;
+    std::map<SourceId, bool> encrypted;
+    std::map<SourceId, bool> signatures;
+
+    bool anonymizing() const;
+    static ExportJob fromModel(const DocumentModel& model);
+};
+
+/// Findings before the export, shown to the user.
+struct ExportAnalysis
+{
+    QStringList blocking;          ///< the export is not possible until these are resolved
+    QStringList confirmations;     ///< the user must confirm these explicitly (export option acceptSharedResources)
+    QStringList notes;             ///< information only
+};
+
+ExportAnalysis analyzeExport(const ExportJob& job);
+
+struct ExportOptions
+{
+    RasterSettings raster;
+    bool acceptSharedResources = false;
+    bool allowOverwrite = false;   ///< the user confirmed replacing an existing target file
+    /// Replacing a loaded source file is refused unless this is set. The application sets it only for a file that
+    /// it wrote itself in this session (the original that was opened is never replaced).
+    bool allowReplacingSource = false;
+};
+
+struct ExportStatistics
+{
+    int pages = 0;
+    int rasterizedPages = 0;
+    qint64 fileSize = 0;
+    qint64 milliseconds = 0;
+    QList<int> dpis;
+};
+
+struct ExportResult
+{
+    bool ok = false;
+    bool cancelled = false;
+    QString error;
+    QStringList warnings;
+    ExportStatistics statistics;
+};
+
+using ExportProgress = std::function<void(int done, int total, const QString& text)>;
+
+/// Builds the new PDF in memory without writing anything. Used by exportPdf and by tests.
+/// On success, \p output holds the complete document.
+ExportResult buildExportDocument(const ExportJob& job, const ExportOptions& options, const ExportProgress& progress,
+                                 const std::atomic_bool* cancel, std::shared_ptr<pdf::PDFDocument>* output);
+
+/// Writes a complete new PDF to \p targetPath: temporary file in the target folder, flush, re-open and
+/// structure check, then an atomic rename. The original files and an existing target stay unchanged on any error.
+ExportResult exportPdf(const ExportJob& job, const QString& targetPath, const ExportOptions& options,
+                       const ExportProgress& progress, const std::atomic_bool* cancel);
+
+/// Checks the re-opened file against the job (page count, orientation, size, structure of rasterized pages).
+QString verifyWrittenDocument(const ExportJob& job, const pdf::PDFDocument& written);
+
+} // namespace pdfninja
