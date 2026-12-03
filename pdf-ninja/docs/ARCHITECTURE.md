@@ -80,14 +80,19 @@ pdf4qt_core (static)          PDFDocumentReader · PDFRenderer/PDFPrecompiledPag
 1. **Snapshot**: `ExportJob::fromModel` copies pages, masks, absolute orientation and the source documents
    (`shared_ptr`) in the interface thread. The worker thread uses only the snapshot.
 2. **Analysis** (`analyzeExport`): blocking findings (encrypted sources; a masked page whose original appears again
-   unmasked), confirmations (image or form XObjects of a masked page that also appear on an unmasked page – same
+   unmasked; a kept page that shares a *painting* page content stream with a masked page – same object, or the same
+   decoded data – because it shares everything that stream draws, also what the kept page's boxes hide, review
+   finding A1-C1; content streams that only place XObjects, like the `q … cm /Im0 Do Q` of scanners, do not count),
+   confirmations (image or form XObjects of a masked page that also appear on an unmasked page – same
    object or same data ≥ 256 bytes), notes (signatures become invalid).
 3. **Masked pages** (`renderMaskedPage`): resolution = max(300 dpi, effective resolution of the page's images),
    at most 600 dpi; refused with a message above 65 535 px per side or 1.5 · 10⁹ pixels. The visible area is drawn
    unrotated in horizontal bands (16 Mpx per band) with page content and visible annotations; the mask pixels are
    filled with opaque white (no antialiasing) and then verified pixel by pixel. Rows are filtered with the PNG Paeth
    predictor and compressed with Flate while rendering (DeviceGray when all pixels are grey, else DeviceRGB). No
-   alpha channel, no lossy compression, nothing from under a mask reaches the output.
+   alpha channel, no lossy compression, nothing from under a mask reaches the output. When the engine reports a
+   rendering error for a masked page (error, not supported, not implemented), the export stops and writes nothing
+   (review finding A1-H2): content next to the masks could be missing.
 4. **Raster document**: one page per masked page, MediaBox = visible size in the source page's user units, `/UserUnit`
    of the source page, resources = only `/Im0`, content = `q w 0 0 h 0 0 cm /Im0 Do Q`.
 5. **Assembly** with `PDFDocumentManipulator`: unchanged pages come from their source documents (objects copied,
@@ -99,14 +104,21 @@ pdf4qt_core (static)          PDFDocumentReader · PDFRenderer/PDFPrecompiledPag
      destinations, outlines, field trees, …) → all references to it become `null`;
    * catalog: `Outlines DPartRoot Names Dests AcroForm OpenAction AA StructTreeRoot Metadata PieceInfo Perms
      Collection AF SpiderInfo Threads Legal PageLabels URI` removed;
-   * pages of the result: `Thumb PieceInfo Metadata AA B DPart` removed; their annotations lose `Parent` and `IRT`
-     (so the form field tree with values of removed pages is unreachable; widgets keep their appearance);
+   * pages of the result: `Thumb PieceInfo Metadata AA B DPart AF` removed; their annotations lose `Parent`, `IRT`
+     and `AF` (so the form field tree with values of removed pages is unreachable; widgets keep their appearance);
+   * kept pages keep only the XObjects that their content streams draw (`Do`, found with the engine's lexer, inline
+     image data skipped like the renderer does); forms are pruned the same way, recursively; forms without own
+     resources count with the resources they use. Images or forms that are only inherited from the page tree or
+     listed but never drawn could otherwise carry content of a masked page (review findings A1-C1, A1-C2). When a
+     content stream cannot be parsed, nothing of that page is pruned;
    * `PDFDocumentSanitizer`: document information, metadata streams, outline, embedded files, search index,
      thumbnails, page labels;
    * `PDFOptimizer`: remove null entries and unreachable objects, shrink the storage.
-7. **Leak check**: streams (SHA-256 of the raw data, ≥ 32 bytes) and strings (≥ 4 bytes) reachable from a replaced
-   source page – minus those also reachable from kept pages – must not occur in the result; no orphan page object may
-   remain. Otherwise the export stops with "Interner Prüffehler" and writes nothing. The traversal from a page does
+7. **Leak check**: streams (SHA-256 of the raw **and of the decoded** data, ≥ 32 bytes) and strings (≥ 4 bytes)
+   reachable from a replaced source page must not occur in the result, except where a page *of the result* holds
+   them (a kept page after pruning, or a new raster page that shows the same data); no orphan page object may remain.
+   Otherwise the export stops ("Internal check failed") and writes nothing. (Before review finding A1-C1 the kept
+   set came from the kept *source* pages, which can hold more than the result keeps.) The traversal from a page does
    not follow `/Parent` and `/P` and stops at other pages. A mutation test (clean-up step 6a disabled) showed that the
    check catches the link-destination leak (2 streams, 4 strings, 1 page object).
 8. **Writing** (`writeFileAtomically`): a temporary file `.pdf-ninja-XXXXXX.tmp` in the target folder, the complete
@@ -115,8 +127,13 @@ pdf4qt_core (static)          PDFDocumentReader · PDFRenderer/PDFPrecompiledPag
    contain only the new image and content stream) and the leak check again on the re-opened file → one rename
    (`MoveFileExW` with `MOVEFILE_WRITE_THROUGH`, with `MOVEFILE_REPLACE_EXISTING` only after the user confirmed
    overwriting). The temporary file is removed on every error; there is no fallback to direct overwriting.
-   A loaded source file is never replaced, also not when overwriting was confirmed in the dialog, except a file
-   that PDF Ninja itself wrote in this session (Ctrl+S after the first save).
+   Protected files: every file opened or inserted in the session (the main window keeps this list independent of
+   the document and its undo history, review finding A1-C3) and every source of the job, except the one file PDF
+   Ninja wrote itself in this session (`replaceableOutput`, Ctrl+S after a save); a protected file always wins.
+   The check runs before the export and again as the last step before the move (A1-H1). Only a target that existed
+   when the user confirmed it may be replaced; when the `.pdf` suffix is added after the dialog and that name exists,
+   PDF Ninja asks. Cancelling is checked after writing, before and after the verification; the move is the commit
+   point (A1-M1). Exceptions of the engine during analysis or export become error messages.
 9. PDF version of the result: 1.7, or 2.0 when a source is 2.x.
 
 ## Threads
@@ -140,5 +157,11 @@ The interface thread owns the model and the widgets. Rendering runs on the `Rend
 * Masks are rectangles in the orientation of the source page; rotated rectangles do not exist.
 * Shared images (logos, repeated scans) stay on unmasked pages as they are; the export API reports them, the
   interface does not ask (a part of such an image that is hidden on an unmasked page would also stay in the file).
+* Pruning covers XObjects (images, forms). Other resources a kept page lists without using them (fonts, patterns,
+  shadings, color spaces) and hidden parts of a drawn image or form (outside the kept page's boxes, or clipped) are
+  kept; the leak check counts them as held by the kept page. The structural clean-up is the primary protection;
+  the leak check is defense in depth, not a proof.
+* A kept page that shares a painting content stream with a masked page blocks saving, also when the shared part is
+  fully visible on both (e.g. a letterhead stream shared by all pages): redact or delete that page as well.
 * Annotations of masked pages are rendered as pixels (as visible on screen); hidden annotations are not drawn.
 * Very large pages are refused instead of tiled vertically; horizontal bands keep memory bounded for normal sizes.

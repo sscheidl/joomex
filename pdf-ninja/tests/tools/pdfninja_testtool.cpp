@@ -7,13 +7,15 @@
 //
 // job.json: { "sources": ["a.pdf", ...],
 //             "pages": [ { "source": 0, "page": 0, "rotate": 1, "masks": [[x0, y0, x1, y1], ...] }, ... ],
-//             "acceptShared": false, "overwrite": false, "minDpi": 300, "maxDpi": 600 }
+//             "acceptShared": false, "overwrite": false, "minDpi": 300, "maxDpi": 600,
+//             "protected": ["original.pdf", ...], "replaceable": "own-output.pdf" }
 // Mask coordinates are in the default user space of the source page. "rotate" is added to /Rotate (quarters).
 // SPDX-License-Identifier: MIT
 #include "exporter.h"
 #include "pdfengine.h"
 
 #include <QFile>
+#include <QFileInfo>
 #include <QGuiApplication>
 #include <QImage>
 #include <QJsonArray>
@@ -95,6 +97,14 @@ static bool readJob(const QString& path, ExportJob* job, ExportOptions* options,
     }
     options->acceptSharedResources = root.value("acceptShared").toBool(false);
     options->allowOverwrite = root.value("overwrite").toBool(false);
+    for (const QJsonValue& value : root.value("protected").toArray())
+    {
+        options->protectedPaths << QFileInfo(value.toString()).absoluteFilePath();
+    }
+    if (root.contains("replaceable"))
+    {
+        options->replaceableOutput = QFileInfo(root.value("replaceable").toString()).absoluteFilePath();
+    }
     options->raster.minimumDpi = root.value("minDpi").toInt(300);
     options->raster.maximumDpi = root.value("maxDpi").toInt(600);
     return true;

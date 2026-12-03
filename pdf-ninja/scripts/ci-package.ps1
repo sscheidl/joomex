@@ -114,7 +114,33 @@ $hash = (Get-FileHash (Join-Path $runtime 'PDF-Ninja.exe') -Algorithm SHA256).Ha
 $cache = Get-Content (Join-Path $BuildDir 'CMakeCache.txt')
 function CacheValue([string]$name) { ($cache | Where-Object { $_ -like "${name}:*" } | Select-Object -First 1) -replace '^[^=]*=', '' }
 $compiler = (& cl.exe 2>&1 | Select-Object -First 1) -as [string]
-$vcpkgList = if ($VcpkgRoot) { & (Join-Path $VcpkgRoot 'vcpkg.exe') list --x-install-root=(Join-Path $BuildDir 'vcpkg_installed') 2>$null } else { @() }
+# Installed packages of the build (review finding A3-M1: the inventory must be complete, or packaging fails).
+$vcpkgList = @()
+if ($VcpkgRoot) {
+    $installRoot = Join-Path $BuildDir 'vcpkg_installed'
+    $listOutput = & (Join-Path $VcpkgRoot 'vcpkg.exe') list "--x-install-root=$installRoot" --x-json 2>$null
+    if ($LASTEXITCODE -ne 0) {
+        $failures += "vcpkg list failed (exit $LASTEXITCODE)"
+    } else {
+        try {
+            $installed = ($listOutput -join "`n") | ConvertFrom-Json
+            $vcpkgList = @($installed.PSObject.Properties | ForEach-Object {
+                $v = $_.Value
+                [ordered]@{ package = $v.package_name; triplet = $v.triplet; version = $v.version; portVersion = $v.port_version; features = @($v.features) }
+            } | Sort-Object { $_.package })
+        } catch {
+            $failures += "vcpkg list output is not JSON: $($_.Exception.Message)"
+        }
+        $names = @($vcpkgList | ForEach-Object { $_.package })
+        $missing = @('qtbase', 'qtsvg', 'openssl', 'freetype', 'harfbuzz', 'lcms', 'openjpeg', 'libjpeg-turbo', 'libpng', 'zlib', 'blend2d', 'clipper2') |
+            Where-Object { $_ -notin $names }
+        if ($missing) { $failures += "Dependency inventory incomplete, missing: $($missing -join ', ')" }
+        $noLicense = @($names | Where-Object { -not (Test-Path (Join-Path $installRoot "x64-windows-static-release/share/$_/copyright")) })
+        if ($noLicense) { $failures += "No license file for: $($noLicense -join ', ')" }
+    }
+} else {
+    $failures += 'VcpkgRoot not given: no dependency inventory'
+}
 $manifest = [ordered]@{
     product = 'PDF Ninja'; version = $Version; status = 'internal test build - not released'
     commit = (& git -C $source rev-parse HEAD); pdf4qtCommit = (& git -C $Pdf4QtDir rev-parse HEAD)
@@ -148,6 +174,7 @@ if (Test-Path $share) {
 
 Write-Host "PDF-Ninja.exe: $((Get-Item (Join-Path $runtime 'PDF-Ninja.exe')).Length) bytes, sha256 $hash"
 Write-Host "Imports: $($imports -join ', ')"
+Write-Host "Dependencies ($(@($vcpkgList).Count)): $((@($vcpkgList) | ForEach-Object { "$($_.package) $($_.version)" }) -join ', ')"
 foreach ($run in @(@{ name = 'isolated'; r = $smoke }, @{ name = 'UNC'; r = $unc })) {
     $r = $run.r
     if ($r.report) {

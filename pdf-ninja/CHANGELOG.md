@@ -2,10 +2,23 @@
 
 ## 0.1.0-alpha.2 – 2026-12-03 – internal test build, not released
 
-* Branding (owner's decision of 2026-12-03, graphics in `assets/`, listed in `branding-assets.json`): icon of the
-  EXE (Explorer, taskbar), window icon, hero picture in the About dialog, brand block (icon and name with "PDF" in
-  the logo red) at the start of the tool bar, red accent for the active redaction tool and the redaction count.
-  All graphics are embedded; nothing is loaded from files at run time.
+Fixes after the review of 2026-12-03 (`docs/reviews/`):
+
+* Redaction: kept pages keep only the images and forms they draw; a kept page that shares a painting content stream
+  with a redacted page blocks saving; the leak check compares decoded data and uses the pages of the result
+  (review A1-C1, A1-C2 – both reproduced as real leaks before the fix).
+* Originals stay protected for the whole session, also after a save (A1-C3); protection checked again right before
+  the file is moved into place; suffix added after the dialog asks before replacing (A1-H1); cancel works until
+  the move (A1-M1).
+* A redacted page with a rendering error is not saved (A1-H2); damaged streams no longer end the program.
+* Pages lower than 16 pixels; CI dependency inventory fixed and gated (A3-M1).
+* New regression tests R10, R11, R13, R14, R15, S03.
+
+Branding (owner's decision of 2026-12-03, graphics in `assets/`, listed in `branding-assets.json`):
+
+* Icon of the EXE (Explorer, taskbar), window icon, hero picture in the About dialog, brand block (icon and name
+  with "PDF" in the logo red) at the start of the tool bar, red accent for the active redaction tool and the
+  redaction count. All graphics are embedded; nothing is loaded from files at run time.
 
 ## 0.1.0-alpha.1 – 2026-12-03 – internal test build, not released
 
