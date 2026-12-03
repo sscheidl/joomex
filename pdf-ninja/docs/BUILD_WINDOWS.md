@@ -47,6 +47,11 @@ configures with the preset `windows-release` (vcpkg manifest mode, triplet `x64-
 host, overlay ports of PDF4QT), builds, runs `ctest` and `tests/run_export_tests.py`, and finally
 `scripts/ci-package.ps1` (imports, isolated start, UNC start, manifest, hashes, licenses). Output: `out\`.
 
+qtbase is built without its default features; the feature `freetype` must stay in `vcpkg.json`. Without it the static
+Qt contains no offscreen platform plugin, and the tests and the test tool (which run headless) cannot start; configure
+now stops with an error in that case. Tests run with `QT_FORCE_STDERR_LOGGING=1`, so Qt messages reach the CI log
+instead of a message box.
+
 Manual steps (equivalent):
 
 ```powershell

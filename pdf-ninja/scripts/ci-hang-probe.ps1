@@ -46,7 +46,7 @@ function Invoke-Probe([string]$Name, [string]$Exe, [string[]]$Arguments, [hashta
     Write-Host "RESULT $Name : $status"
 }
 
-$verbose = @{ QT_DEBUG_PLUGINS = '1'; QT_LOGGING_RULES = 'qt.qpa.*=true;qt.text.font.*=true' }
+$verbose = @{ QT_FORCE_STDERR_LOGGING = '1'; QT_DEBUG_PLUGINS = '1'; QT_LOGGING_RULES = 'qt.qpa.*=true;qt.text.font.*=true' }
 $core = Join-Path $BuildDir 'tests/pdf-ninja-coretests.exe'
 $tool = Join-Path $BuildDir 'tests/pdf-ninja-testtool.exe'
 $app = Join-Path $BuildDir 'src/app/PDF-Ninja.exe'

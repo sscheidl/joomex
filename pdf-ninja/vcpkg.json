@@ -7,7 +7,7 @@
     {
       "name": "qtbase",
       "default-features": false,
-      "features": [ "concurrent", "doubleconversion", "gui", "harfbuzz", "network", "pcre2", "png", "testlib", "thread", "widgets" ]
+      "features": [ "concurrent", "doubleconversion", "freetype", "gui", "harfbuzz", "network", "pcre2", "png", "testlib", "thread", "widgets" ]
     },
     { "name": "qtsvg", "default-features": false },
     "openssl",
