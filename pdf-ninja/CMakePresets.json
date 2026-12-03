@@ -1,0 +1,48 @@
+{
+  "version": 6,
+  "cmakeMinimumRequired": { "major": 3, "minor": 24, "patch": 0 },
+  "configurePresets": [
+    {
+      "name": "windows-release",
+      "displayName": "Windows x64, static, Release (MSVC + vcpkg)",
+      "description": "Single executable: static Qt, static engine, static C/C++ runtime. Needs VCPKG_ROOT and PDF4QT_SOURCE_DIR (see docs/BUILD_WINDOWS.md).",
+      "generator": "Ninja",
+      "binaryDir": "${sourceDir}/build/windows-release",
+      "toolchainFile": "$env{VCPKG_ROOT}/scripts/buildsystems/vcpkg.cmake",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release",
+        "CMAKE_C_COMPILER": "cl",
+        "CMAKE_CXX_COMPILER": "cl",
+        "VCPKG_TARGET_TRIPLET": "x64-windows-static-release",
+        "VCPKG_HOST_TRIPLET": "x64-windows-static-release",
+        "VCPKG_OVERLAY_TRIPLETS": "${sourceDir}/vcpkg-triplets",
+        "VCPKG_OVERLAY_PORTS": "$env{PDF4QT_SOURCE_DIR}/vcpkg/overlays/general",
+        "VCPKG_INSTALL_OPTIONS": "--clean-after-build",
+        "PDF_NINJA_PDF4QT_SOURCE_DIR": "$env{PDF4QT_SOURCE_DIR}",
+        "PDF_NINJA_BUILD_TESTS": "ON"
+      },
+      "condition": { "type": "equals", "lhs": "${hostSystemName}", "rhs": "Windows" }
+    },
+    {
+      "name": "linux-dev",
+      "displayName": "Linux development build (shared Qt from the system or a prefix)",
+      "description": "For tests of the core and the export on Linux. Not a deliverable. Needs PDF4QT_SOURCE_DIR and CMAKE_PREFIX_PATH with Qt >= 6.9, blend2d, Clipper2.",
+      "generator": "Ninja",
+      "binaryDir": "${sourceDir}/build/linux-dev",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release",
+        "PDF_NINJA_PDF4QT_SOURCE_DIR": "$env{PDF4QT_SOURCE_DIR}",
+        "PDF_NINJA_BUILD_TESTS": "ON"
+      },
+      "condition": { "type": "equals", "lhs": "${hostSystemName}", "rhs": "Linux" }
+    }
+  ],
+  "buildPresets": [
+    { "name": "windows-release", "configurePreset": "windows-release" },
+    { "name": "linux-dev", "configurePreset": "linux-dev" }
+  ],
+  "testPresets": [
+    { "name": "windows-release", "configurePreset": "windows-release", "output": { "outputOnFailure": true } },
+    { "name": "linux-dev", "configurePreset": "linux-dev", "output": { "outputOnFailure": true } }
+  ]
+}

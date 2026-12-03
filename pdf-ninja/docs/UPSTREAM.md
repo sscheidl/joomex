@@ -1,0 +1,80 @@
+# Upstream: PDF4QT
+
+## Pinned version
+
+| | |
+|---|---|
+| Project | PDF4QT, github.com/JakubMelka/PDF4QT |
+| Release | `v1.7.1.0` ("Release of version 1.7.1.0", 2026-11-17) – latest release tag on 2026-12-03 |
+| Commit | `ad154731d1a92c4c0c626ec813b7fa8d69d09e7c` |
+| License | MIT, "Copyright (c) 2018-2026 Jakub Melka and Contributors" (`LICENSE` at that commit) |
+| Used part | `Pdf4QtLibCore` only (198 source entries; the two resource files `aatl.qrc` and `ocr.qrc` are left out) |
+| Not used | Pdf4QtLibWidgets, Pdf4QtLibGui, Editor, Viewer, PageMaster, Diff, LaunchPad, PdfTool, plugins, OCR adapter (Tesseract), installer, text-to-speech |
+| Fetched by | `CMakeLists.txt` (FetchContent, `GIT_TAG` = commit) or an existing checkout given in `PDF_NINJA_PDF4QT_SOURCE_DIR`; configuration fails if the checkout is at another commit |
+
+Tag and commit are set together in `CMakeLists.txt`, `.github/workflows/pdf-ninja-windows.yml` and
+`scripts/build-windows.ps1`. A new upstream release means: change all three, rebuild, rerun all tests.
+
+The vcpkg baseline (`84297877a7c1a155661ea562462f1b72fab080d1`, 2026-11-06) is the one of upstream's own
+`vcpkg.json` at the pinned commit (Qt 6.11.3 there). blend2d, asmjit and Clipper2 come from the overlay ports of the
+pinned commit (`vcpkg/overlays/general`), as in the upstream build.
+
+## How the engine is built here
+
+Upstream declares `add_library(Pdf4QtLibCore SHARED ...)`. PDF Ninja must be one executable, so
+`cmake/Pdf4QtCore.cmake` reads the source list from the upstream `Pdf4QtLibCore/CMakeLists.txt` of the pinned
+commit and compiles the same files into a STATIC library `pdf4qt_core`. Nothing in the upstream tree is modified.
+Two generated headers replace upstream's generated ones: `pdf4qtlibcore_export.h` (empty export macro) and
+`config.h` (relative directories of plugins/translations/OCR data; PDF Ninja loads none of them). The resources of
+the static library (`cmaps.qrc`, `fonts.qrc`) are registered explicitly with `Q_INIT_RESOURCE`
+(`src/core/pdfengine.cpp`). On Linux the static library additionally needs fontconfig (used by `pdffont.cpp`; the
+shared upstream build gets it through Qt), on Windows GDI is used instead.
+
+OCR: the upstream option `PDF4QT_ENABLE_OCR` belongs to the upstream top-level project, which is not used. The OCR
+adapter (`Pdf4QtOcrTesseract`) is not built, Tesseract and Leptonica are not dependencies, no models are shipped.
+The engine-independent OCR classes of the core library (`pdfocr*.cpp`) are compiled because they are part of the core
+source list, but nothing in PDF Ninja calls them. `PDFOCRModelManager` contains download code (Qt Network); it is
+unreachable from the application. Qt Network is linked only because the core library requires it; it is built
+without TLS support (`openssl` feature of qtbase off).
+
+## Analysed classes and functions (at the pinned commit)
+
+| Purpose | Upstream symbol (file) | Use in PDF Ninja |
+|---|---|---|
+| Reading | `pdf::PDFDocumentReader::readFromFile`, password callback, `getReadingResult`, `getWarnings` (`pdfdocumentreader.h`) | `loadPdfFile` (`src/core/pdfengine.cpp`) |
+| Page boxes, rotation | `pdf::PDFPage::getMediaBox/getCropBox/getPageRotation/getUserUnit` (`pdfpage.h`) | `PageGeometry::fromPage`; note: upstream does not intersect CropBox with MediaBox and its millimetre helpers ignore `/UserUnit` – PDF Ninja does both itself |
+| Drawing | `pdf::PDFRenderer::compile`, `pdf::PDFPrecompiledPage::draw(painter, cropBox, matrix, features, opacity)` (`pdfrenderer.h`, `pdfpainter.h`) | `PageDrawContext::draw` with PDF Ninja's own user-space→device matrix |
+| Annotations | `pdf::PDFAnnotationManager::drawPage` (`pdfannotation.h`) | drawn after the page content, target `View` |
+| Rasterizer | `pdf::PDFRasterizer::render` (`pdfrenderer.cpp:265`) | not used: maps the MediaBox (not the visible CropBox) to the image and draws annotations only through its own manager |
+| Assembling | `pdf::PDFDocumentManipulator::assemble`, `AssembledPage` (`pdfdocumentmanipulator.h`) | used for every export: document pages are copied with their objects; rotation via `setPageRotation`; duplicates cloned |
+| Image pages | `PDFDocumentManipulator` image pages (`addImage`, `createImagePage`) | **not used**: they are drawn through `PDFPageContentStreamBuilder`, which uses Qt's `QPdfWriter` (`pdfdocumentbuilder.cpp:2657`); `QPdfWriter` stores colour images lossy (DCT) unless `QPainter::LosslessImageRendering` is set, which the manipulator does not do. PDF Ninja builds its own image pages (Flate, PNG predictor) in a separate small document and passes them as document pages |
+| Low-level building | `pdf::PDFDocumentBuilder` (`createDocument`, `appendPage`, `addObject`, `setObject`, `setPageUserUnit`, `flattenPageTree`, `getPages`, `getCatalogReference`) | raster document, clean-up |
+| Clean-up | `pdf::PDFDocumentSanitizer` flags DocumentInfo, Metadata, Outline, FileAttachments, EmbeddedSearchIndex, PageThumbnails, PageLabels (`pdfdocumentsanitizer.h`) | anonymizing exports; `InvisibleText` and `MarkupAnnotations` are deliberately not used (they would change unchanged pages) |
+| Unused objects | `pdf::PDFOptimizer` RemoveUnusedObjects, RemoveNullObjects, ShrinkObjectStorage (`pdfoptimizer.h`) | anonymizing exports; the manipulator already runs RemoveUnusedObjects/MergeIdenticalObjects/DereferenceSimpleObjects |
+| Writing | `pdf::PDFDocumentWriter::write(QIODevice*, document)` (`pdfdocumentwriter.h`) | always a complete new file. `write(fileName, document, safeWrite)` is not used: with `safeWrite` it enables `QSaveFile::setDirectWriteFallback(true)` (unsafe overwrite fallback) and it cannot verify the file before it is committed |
+| Version | `PDFOptimizer::takeOptimizedDocument` / `PDFDocumentSanitizer::takeSanitizedDocument` always create a 2.0 document | PDF Ninja writes 1.7 unless a source is 2.x |
+
+## Native redaction of PDF4QT (reference only, not used in alpha.1)
+
+`pdf::PDFRedact::perform` (`pdfredact.cpp:51`) was read at the pinned commit:
+
+* It **rebuilds every page** of the document: each page is compiled and drawn again into a new content stream
+  through `PDFPageContentStreamBuilder` (QPdfWriter), also pages without a redaction. Unchanged pages therefore lose
+  their original structure (text objects, fonts, form XObjects, annotations). This contradicts priority 4 of the
+  order (unchanged pages must not be rewritten or rasterized).
+* The redacted region is applied to the precompiled page (`PDFPrecompiledPage::redact`) – vector based. Whether image
+  pixels under the region are removed from the image data or only clipped was not verified here and must not be
+  assumed; upstream issue #409 reports deviations of the native redaction export.
+* Document information, metadata and outline are copied only on request (`CopyTitle`, `CopyMetadata`, `CopyOutline`).
+
+Consequence: alpha.1 uses the selective raster export defined in the order. The native redaction may later be
+evaluated as a separate lossless mode with its own tests.
+
+## Upstream state that matters for updates
+
+* Upstream requires Qt ≥ 6.9 (its `CLAUDE.md`); code paths for Qt ≥ 6.8 exist in `pdfblpainter.cpp` and
+  `pdfpagecontenteditorcontentstreambuilder.cpp`.
+* Upstream's Linux build needs TBB (parallel algorithms with GCC); MSVC needs none.
+* Security updates of the engine: update the pinned commit, rebuild, rerun `tests/run_export_tests.py` and the unit
+  tests, compare the build manifest. The adapter (`src/core/pdfengine.cpp`, `src/core/exporter.cpp`) uses only
+  public classes listed above.
