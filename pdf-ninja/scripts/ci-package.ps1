@@ -51,10 +51,17 @@ if ($dumpbin) {
 function Invoke-Smoke([string]$ExePath, [string]$Pdf, [string]$Out, [string]$WorkDir) {
     New-Item -ItemType Directory -Force -Path $Out | Out-Null
     $watch = [System.Diagnostics.Stopwatch]::StartNew()
-    $p = Start-Process -FilePath $ExePath -ArgumentList @('--smoke-test', "`"$Pdf`"", "`"$Out`"") -WorkingDirectory $WorkDir -PassThru -Wait
+    $result = [ordered]@{ exitCode = $null; wallMs = $null; report = $null; error = $null }
+    try {
+        $p = Start-Process -FilePath $ExePath -ArgumentList @('--smoke-test', "`"$Pdf`"", "`"$Out`"") -WorkingDirectory $WorkDir -PassThru
+        if (-not $p.WaitForExit(300000)) { $p.Kill(); $result.error = 'no exit within 300 s' }
+        $result.exitCode = $p.ExitCode
+    } catch {
+        $result.error = $_.Exception.Message
+    }
     $watch.Stop()
+    $result.wallMs = $watch.ElapsedMilliseconds
     $json = Join-Path $Out 'smoke.json'
-    $result = [ordered]@{ exitCode = $p.ExitCode; wallMs = $watch.ElapsedMilliseconds; report = $null }
     if (Test-Path $json) { $result.report = Get-Content $json -Raw | ConvertFrom-Json }
     return $result
 }
@@ -67,12 +74,14 @@ New-Item -ItemType Directory -Force -Path $dataDir | Out-Null
 & python (Join-Path $source 'tests/fixtures/make_fixtures.py') (Join-Path $dataDir 'fixtures') | Out-Null
 $pdf = Join-Path $dataDir 'Klassenarbeit Muster ä.pdf'
 Copy-Item (Join-Path $dataDir 'fixtures/scan-ocr.pdf') $pdf
-# Read-only program folder: deny write and delete for the current user (also for an administrator account).
-& icacls $isolated /deny "$($env:USERNAME):(OI)(CI)(W,D,DC)" | Out-Null
+# Read-only program folder: deny writing and deleting for the current user (also for an administrator account).
+# Only specific rights: the simple right "W" also contains SYNCHRONIZE and READ_CONTROL, and denying those makes the
+# EXE impossible to start.
+& icacls $isolated /deny "$($env:USERNAME):(OI)(CI)(WD,AD,WEA,WA,DE,DC)" | Out-Null
 $smoke = Invoke-Smoke (Join-Path $isolated 'PDF-Ninja.exe') $pdf (Join-Path $reports 'smoke-isolated') $dataDir
 & icacls $isolated /remove:d "$($env:USERNAME)" | Out-Null
 $extra = Get-ChildItem -Force $isolated | Where-Object { $_.Name -ne 'PDF-Ninja.exe' }
-if ($smoke.exitCode -ne 0 -or -not $smoke.report -or -not $smoke.report.rendered) { $failures += "Isolated smoke test failed (exit $($smoke.exitCode))" }
+if ($smoke.exitCode -ne 0 -or -not $smoke.report -or -not $smoke.report.rendered) { $failures += "Isolated smoke test failed (exit $($smoke.exitCode); $($smoke.error))" }
 if ($extra) { $failures += "Files created next to the EXE: $($extra.Name -join ', ')" }
 $exeFull = (Resolve-Path (Join-Path $isolated 'PDF-Ninja.exe')).Path
 $windir = $env:WINDIR.TrimEnd('\') + '\'

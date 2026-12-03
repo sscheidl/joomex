@@ -89,9 +89,13 @@ jobs:
         working-directory: pdf-ninja
         run: cmake --build --preset windows-release --parallel
 
+      - name: No error dialogs (a crashing test must end, not wait for a click)
+        run: reg add "HKCU\Software\Microsoft\Windows\Windows Error Reporting" /v DontShowUI /t REG_DWORD /d 1 /f
+
       - name: Unit tests (QtTest)
         working-directory: pdf-ninja
-        run: ctest --preset windows-release
+        timeout-minutes: 30
+        run: ctest --preset windows-release --verbose
 
       - name: Test tools (Poppler, qpdf from conda-forge; only for the checks)
         continue-on-error: true
@@ -101,7 +105,9 @@ jobs:
           (Join-Path $tools 'Library\bin') >> $env:GITHUB_PATH
 
       - name: Export and anonymization tests
+        if: ${{ !cancelled() }}
         working-directory: pdf-ninja
+        timeout-minutes: 30
         run: |
           New-Item -ItemType Directory -Force -Path out/reports | Out-Null
           python tests/run_export_tests.py build/windows-release/tests/pdf-ninja-testtool.exe --work "$env:RUNNER_TEMP\export-tests" --report out/reports/export-tests-windows.json
@@ -109,6 +115,7 @@ jobs:
       - name: Package and checks (imports, isolated start, UNC, manifest, licenses)
         if: always()
         working-directory: pdf-ninja
+        timeout-minutes: 30
         run: pwsh scripts/ci-package.ps1 -BuildDir build/windows-release -OutDir out -Pdf4QtDir $env:PDF4QT_SOURCE_DIR -VcpkgRoot $env:VCPKG_ROOT -Version $env:VERSION
 
       - name: Upload executable (internal test build)
