@@ -140,15 +140,15 @@ static QString moveIntoPlace(const QString& from, const QString& to, bool allowO
     }
     if (error == ERROR_ALREADY_EXISTS || error == ERROR_FILE_EXISTS)
     {
-        return QObject::tr("Die Zieldatei existiert bereits und wurde nicht überschrieben.");
+        return QObject::tr("The target file already exists and was not overwritten.");
     }
     if (error == ERROR_SHARING_VIOLATION || error == ERROR_LOCK_VIOLATION || error == ERROR_ACCESS_DENIED)
     {
-        return QObject::tr("Die Zieldatei ist gesperrt oder schreibgeschützt (sie ist vielleicht in einem anderen "
-                           "Programm geöffnet). Sie wurde nicht verändert.");
+        return QObject::tr("The target file is locked or read-only (it may be open in another program). "
+                           "It was not changed.");
     }
-    return QObject::tr("Die Datei konnte nicht an ihren Platz verschoben werden (Windows-Fehler %1). "
-                       "Die Zieldatei wurde nicht verändert.").arg(error);
+    return QObject::tr("The file could not be moved into place (Windows error %1). "
+                       "The target file was not changed.").arg(error);
 #else
     const QByteArray source = QFile::encodeName(from);
     const QByteArray target = QFile::encodeName(to);
@@ -158,7 +158,7 @@ static QString moveIntoPlace(const QString& from, const QString& to, bool allowO
         {
             return QString();
         }
-        return QObject::tr("Die Datei konnte nicht umbenannt werden: %1").arg(QString::fromLocal8Bit(std::strerror(errno)));
+        return QObject::tr("The file could not be renamed: %1").arg(QString::fromLocal8Bit(std::strerror(errno)));
     }
     // No overwrite: a hard link fails atomically when the target exists.
     if (::link(source.constData(), target.constData()) == 0)
@@ -168,9 +168,9 @@ static QString moveIntoPlace(const QString& from, const QString& to, bool allowO
     }
     if (errno == EEXIST)
     {
-        return QObject::tr("Die Zieldatei existiert bereits und wurde nicht überschrieben.");
+        return QObject::tr("The target file already exists and was not overwritten.");
     }
-    return QObject::tr("Die Datei konnte nicht an ihren Platz gebracht werden: %1")
+    return QObject::tr("The file could not be moved into place: %1")
         .arg(QString::fromLocal8Bit(std::strerror(errno)));
 #endif
 }
@@ -184,12 +184,12 @@ SafeWriteResult writeFileAtomically(const QString& targetPath, bool allowOverwri
     const QString folder = target.absolutePath();
     if (!QFileInfo(folder).isDir())
     {
-        result.error = QObject::tr("Der Zielordner existiert nicht.");
+        result.error = QObject::tr("The target folder does not exist.");
         return result;
     }
     if (target.exists() && !allowOverwrite)
     {
-        result.error = QObject::tr("Die Zieldatei existiert bereits und wurde nicht überschrieben.");
+        result.error = QObject::tr("The target file already exists and was not overwritten.");
         return result;
     }
 
@@ -202,7 +202,7 @@ SafeWriteResult writeFileAtomically(const QString& targetPath, bool allowOverwri
         temporary.setAutoRemove(true);
         if (!temporary.open())
         {
-            result.error = QObject::tr("Im Zielordner kann keine Datei angelegt werden (keine Schreibrechte?): %1")
+            result.error = QObject::tr("Cannot create a file in the target folder (no write permission?): %1")
                                .arg(temporary.errorString());
             return result;
         }
@@ -215,7 +215,7 @@ SafeWriteResult writeFileAtomically(const QString& targetPath, bool allowOverwri
         }
         if (temporary.error() != QFileDevice::NoError || !flushToDisk(temporary))
         {
-            result.error = QObject::tr("Die Datei konnte nicht vollständig geschrieben werden (Speicherplatz, Netzwerk?): %1")
+            result.error = QObject::tr("The file could not be written completely (disk space, network?): %1")
                                .arg(temporary.errorString());
             return result;
         }
@@ -239,7 +239,7 @@ SafeWriteResult writeFileAtomically(const QString& targetPath, bool allowOverwri
 
     if (!flushClosedFileToDisk(temporaryPath))
     {
-        result.error = QObject::tr("Die Datei konnte nicht vollständig auf das Laufwerk geschrieben werden.");
+        result.error = QObject::tr("The file could not be written completely to the drive.");
         return result;
     }
 

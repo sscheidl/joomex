@@ -5,10 +5,12 @@
 #include "pdfengine.h"
 
 #include <QApplication>
+#include <QDialog>
 #include <QDir>
 #include <QElapsedTimer>
 #include <QFile>
 #include <QFileInfo>
+#include <QIcon>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -16,6 +18,7 @@
 #include <QTimer>
 
 #include <algorithm>
+#include <memory>
 
 #ifdef Q_OS_WIN
 #include <windows.h>
@@ -111,6 +114,14 @@ static int smokeTest(QApplication& app, const QString& pdf, const QString& outpu
     report.insert("workingDirectory", QDir::currentPath());
     QDir().mkpath(outputFolder);
     shot.save(QDir(outputFolder).filePath(QStringLiteral("smoke-window.png")));
+    {
+        // The About dialog as a picture (version, license note, branding).
+        std::unique_ptr<QDialog> about(window.createAboutDialog());
+        about->show();
+        app.processEvents(QEventLoop::AllEvents, 200);
+        about->grab().save(QDir(outputFolder).filePath(QStringLiteral("smoke-about.png")));
+    }
+    report.insert("windowIcon", !QApplication::windowIcon().isNull());
     QFile file(QDir(outputFolder).filePath(QStringLiteral("smoke.json")));
     const QByteArray json = QJsonDocument(report).toJson();
     const bool reportWritten = file.open(QIODevice::WriteOnly) && file.write(json) == json.size() && file.flush();
@@ -132,6 +143,14 @@ int main(int argc, char* argv[])
     // No organization name: nothing is stored in the registry or in settings files.
     QApplication app(argc, argv);
     initializeEngineResources();
+#ifdef PDF_NINJA_HAS_BRANDING
+    QIcon icon;
+    for (int size : { 16, 24, 32, 48, 64, 128, 256 })
+    {
+        icon.addFile(QStringLiteral(":/pdf-ninja/branding/pdf-ninja-icon-%1.png").arg(size), QSize(size, size));
+    }
+    QApplication::setWindowIcon(icon);
+#endif
 
     const QStringList args = app.arguments();
     if (args.size() == 4 && args[1] == QLatin1String("--smoke-test"))

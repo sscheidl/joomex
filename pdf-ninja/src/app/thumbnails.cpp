@@ -50,15 +50,15 @@ QVariant PageListModel::data(const QModelIndex& index, int role) const
         case Qt::AccessibleTextRole:
         case Qt::ToolTipRole:
         {
-            QString text = tr("Seite %1").arg(index.row() + 1);
+            QString text = tr("Page %1").arg(index.row() + 1);
             if (!page.masks.empty())
             {
-                text += page.masks.size() == 1 ? tr(", 1 Anonymisierung vorgemerkt")
-                                               : tr(", %1 Anonymisierungen vorgemerkt").arg(page.masks.size());
+                text += page.masks.size() == 1 ? tr(", 1 redaction")
+                                               : tr(", %1 redactions").arg(page.masks.size());
             }
             if (const SourceDocument* source = m_document->source(page.source))
             {
-                text += tr(" (aus %1, Seite %2)").arg(source->displayName).arg(page.sourcePage + 1);
+                text += tr(" (from %1, page %2)").arg(source->displayName).arg(page.sourcePage + 1);
             }
             return text;
         }
@@ -265,7 +265,7 @@ ThumbnailView::ThumbnailView(DocumentModel* document, RenderService* renderer, Q
     setDragDropOverwriteMode(false);
     setAutoScroll(true);
     setAutoScrollMargin(32);
-    setAccessibleName(tr("Seiten"));
+    setAccessibleName(tr("Pages"));
     setMinimumWidth(110);
 
     connect(renderer, &RenderService::imageReady, viewport(), [this](const RenderKey&, const QImage&) { viewport()->update(); });

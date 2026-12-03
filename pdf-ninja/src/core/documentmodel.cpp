@@ -148,7 +148,7 @@ bool DocumentModel::movePages(const std::set<PageUid>& uids, int insertBefore)
     rest.insert(rest.begin() + target, moved.begin(), moved.end());
     m_pages = std::move(rest);
     const bool changedOrder = (m_pages != before);
-    commit(tr("Seiten verschieben"), std::move(before));
+    commit(tr("Move pages"), std::move(before));
     return changedOrder;
 }
 
@@ -169,7 +169,7 @@ bool DocumentModel::rotatePages(const std::set<PageUid>& uids, int quarters)
         m_pages = std::move(before);
         return false;
     }
-    commit(quarters > 0 ? tr("Seiten rechts drehen") : tr("Seiten links drehen"), std::move(before));
+    commit(quarters > 0 ? tr("Rotate pages right") : tr("Rotate pages left"), std::move(before));
     return true;
 }
 
@@ -189,7 +189,7 @@ bool DocumentModel::deletePages(const std::set<PageUid>& uids)
         return false;
     }
     m_pages = std::move(remaining);
-    commit(tr("Seiten löschen"), std::move(before));
+    commit(tr("Delete pages"), std::move(before));
     return true;
 }
 
@@ -218,7 +218,7 @@ std::vector<PageUid> DocumentModel::duplicatePages(const std::set<PageUid>& uids
         return created;
     }
     m_pages = std::move(result);
-    commit(tr("Seiten duplizieren"), std::move(before));
+    commit(tr("Duplicate pages"), std::move(before));
     return created;
 }
 
@@ -239,7 +239,7 @@ std::vector<PageUid> DocumentModel::insertSourcePages(SourceId sourceId, int ins
         created.push_back(inserted.back().uid);
     }
     m_pages.insert(m_pages.begin() + insertBefore, inserted.begin(), inserted.end());
-    commit(tr("Seiten einfügen"), std::move(before));
+    commit(tr("Insert pages"), std::move(before));
     return created;
 }
 
@@ -260,7 +260,7 @@ MaskUid DocumentModel::addMask(PageUid uid, const QRectF& userRect)
     p = mutablePage(uid);
     const MaskUid id = newMaskUid();
     p->masks.push_back(Mask{ id, clipped });
-    commit(tr("Anonymisierung hinzufügen"), std::move(before));
+    commit(tr("Add redaction"), std::move(before));
     return id;
 }
 
@@ -285,7 +285,7 @@ bool DocumentModel::setMaskRect(PageUid uid, MaskUid maskId, const QRectF& userR
         return false;
     }
     it->rect = clipped;
-    commit(tr("Anonymisierung ändern"), std::move(before));
+    commit(tr("Change redaction"), std::move(before));
     return true;
 }
 
@@ -304,7 +304,7 @@ bool DocumentModel::removeMask(PageUid uid, MaskUid maskId)
         return false;
     }
     p->masks.erase(it);
-    commit(tr("Anonymisierung entfernen"), std::move(before));
+    commit(tr("Remove redaction"), std::move(before));
     return true;
 }
 

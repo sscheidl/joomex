@@ -28,7 +28,7 @@ PageView::PageView(DocumentModel* document, RenderService* renderer, QWidget* pa
     m_renderer(renderer)
 {
     setFocusPolicy(Qt::StrongFocus);
-    setAccessibleName(tr("Seitenansicht"));
+    setAccessibleName(tr("Page view"));
     viewport()->setMouseTracking(true);
     horizontalScrollBar()->setSingleStep(24);
     verticalScrollBar()->setSingleStep(24);
@@ -337,7 +337,7 @@ void PageView::paintEvent(QPaintEvent*)
     if (!page || !g)
     {
         painter.setPen(palette().color(QPalette::WindowText));
-        painter.drawText(viewport()->rect(), Qt::AlignCenter, tr("Öffnen Sie eine PDF-Datei (Strg+O) oder ziehen Sie sie hierher."));
+        painter.drawText(viewport()->rect(), Qt::AlignCenter, tr("Open a PDF file (Ctrl+O) or drop it here."));
         return;
     }
 
@@ -590,7 +590,7 @@ void PageView::contextMenuEvent(QContextMenuEvent* event)
     }
     setSelectedMask(mask);
     QMenu menu(this);
-    QAction* remove = menu.addAction(tr("Anonymisierung entfernen"));
+    QAction* remove = menu.addAction(tr("Remove redaction"));
     if (menu.exec(event->globalPos()) == remove)
     {
         deleteSelectedMask();

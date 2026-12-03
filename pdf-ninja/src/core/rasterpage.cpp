@@ -181,8 +181,8 @@ RasterResult renderMaskedPage(PageDrawContext& context, const pdf::PDFDocument& 
     if (!(width >= 1.0 && height >= 1.0) || width > 65535.0 || height > 65535.0 ||
         width * height > double(settings.maximumPixels))
     {
-        result.error = QObject::tr("Seite %1 ist zu groß, um sie mit %2 dpi zu rastern (%3 × %4 Pixel). "
-                                   "Der Export wurde abgebrochen; es wurde nichts geschrieben.")
+        result.error = QObject::tr("Page %1 is too large to rasterize at %2 dpi (%3 × %4 pixels). "
+                                   "The export was stopped; nothing was written.")
                            .arg(pageIndex + 1).arg(dpi).arg(qint64(width)).arg(qint64(height));
         return result;
     }
@@ -203,7 +203,7 @@ RasterResult renderMaskedPage(PageDrawContext& context, const pdf::PDFDocument& 
     QImage band(w, bandHeight, QImage::Format_RGB32);
     if (band.isNull() || !rgb.ok() || !gray.ok())
     {
-        result.error = QObject::tr("Nicht genug Arbeitsspeicher, um Seite %1 zu rastern. Es wurde nichts geschrieben.")
+        result.error = QObject::tr("Not enough memory to rasterize page %1. Nothing was written.")
                            .arg(pageIndex + 1);
         return result;
     }
@@ -212,7 +212,7 @@ RasterResult renderMaskedPage(PageDrawContext& context, const pdf::PDFDocument& 
     {
         if (cancel && cancel->load())
         {
-            result.error = QObject::tr("Abgebrochen.");
+            result.error = QObject::tr("Cancelled.");
             return result;
         }
 
@@ -247,8 +247,8 @@ RasterResult renderMaskedPage(PageDrawContext& context, const pdf::PDFDocument& 
                 {
                     if ((line[x] & 0x00FFFFFFu) != 0x00FFFFFFu)
                     {
-                        result.error = QObject::tr("Interner Prüffehler: Eine Anonymisierungsfläche auf Seite %1 "
-                                                   "ist nicht vollständig weiß. Es wurde nichts geschrieben.")
+                        result.error = QObject::tr("Internal check failed: a redaction area on page %1 "
+                                                   "is not completely white. Nothing was written.")
                                            .arg(pageIndex + 1);
                         return result;
                     }
@@ -288,7 +288,7 @@ RasterResult renderMaskedPage(PageDrawContext& context, const pdf::PDFDocument& 
     result.image.flateData = isGray ? gray.finish() : rgb.finish();
     if (result.image.flateData.isEmpty())
     {
-        result.error = QObject::tr("Die Bilddaten von Seite %1 konnten nicht komprimiert werden.").arg(pageIndex + 1);
+        result.error = QObject::tr("The image data of page %1 could not be compressed.").arg(pageIndex + 1);
         return result;
     }
     result.ok = true;

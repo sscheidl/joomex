@@ -20,6 +20,10 @@ First version.
   saved), oversized pages.
 * Tests: unit, offscreen interface (also with scale factor 2) and export tests with independent tools (Poppler, qpdf)
   on synthetic files; Windows CI with import, isolated-start, read-only and UNC checks.
+* Interface in English (owner's decision of 2026-12-03). Saving without an information dialog: only problems that
+  block saving and errors are reported. Compact About dialog (version, license note, "Licenses …" for all texts).
+  Windows version information in the EXE; PDF Ninja icon for the EXE and the windows and a hero picture in the About
+  dialog when the approved branding graphics are in `assets/`.
 * Licenses: PDF Ninja stays MIT; LGPL-3.0 material for the static Qt (license texts, notices in the About dialog,
   Qt third-party attributions, corresponding-source archive built by the CI) – `docs/LICENSES.md`.
 
@@ -27,5 +31,5 @@ First version.
 
 * P1: selecting/copying/searching existing text; adding or editing text with the engine's content editor.
 * Optional lossless mode based on the native redaction of the engine (needs its own tests).
-* German/English translation files (texts are already `tr()`).
+* Translation files (texts are `tr()`; the interface is English).
 * Own icon and logo; name check before any public release.

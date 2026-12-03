@@ -249,8 +249,7 @@ ExportAnalysis analyzeExport(const ExportJob& job)
     {
         if (encrypted)
         {
-            analysis.blocking << QObject::tr("„%1“ ist verschlüsselt. Verschlüsselte PDF-Dateien können in dieser "
-                                             "Version angezeigt, aber nicht gespeichert werden.")
+            analysis.blocking << QObject::tr("\"%1\" is encrypted. Encrypted PDF files can be viewed but not saved in this version.")
                                      .arg(QFileInfo(job.sourcePaths.at(sourceId)).fileName());
         }
     }
@@ -258,8 +257,7 @@ ExportAnalysis analyzeExport(const ExportJob& job)
     {
         if (signatures)
         {
-            analysis.notes << QObject::tr("„%1“ enthält digitale Signaturen. Sie werden durch das Speichern ungültig; "
-                                          "die neue Datei ist nicht signiert.")
+            analysis.notes << QObject::tr("\"%1\" contains digital signatures. Saving invalidates them; the new file is not signed.")
                                   .arg(QFileInfo(job.sourcePaths.at(sourceId)).fileName());
         }
     }
@@ -332,16 +330,14 @@ ExportAnalysis analyzeExport(const ExportJob& job)
 
         if (!duplicates.empty())
         {
-            analysis.blocking << QObject::tr("Seite %1 wird anonymisiert, aber dieselbe Originalseite kommt als "
-                                             "Seite %2 ohne diese Anonymisierungen noch einmal vor. Anonymisieren "
-                                             "oder löschen Sie Seite %2.")
+            analysis.blocking << QObject::tr("Page %1 is redacted, but the same original page appears again as page %2 without these "
+                                             "redactions. Redact or delete page %2.")
                                      .arg(i + 1).arg(pageList(duplicates));
         }
         if (!sharing.empty())
         {
-            analysis.confirmations << QObject::tr("Ein Bild oder eine Grafik der anonymisierten Seite %1 kommt "
-                                                  "unverändert auch auf Seite %2 vor. Was dort sichtbar ist, bleibt "
-                                                  "erhalten und wird nicht automatisch entfernt.")
+            analysis.confirmations << QObject::tr("An image or graphic of redacted page %1 also appears unchanged on page %2. What is visible "
+                                                  "there is kept.")
                                           .arg(i + 1).arg(pageList(sharing));
         }
     }
@@ -734,9 +730,9 @@ static QString checkForLeaks(const ExportJob& job, const pdf::PDFDocument& resul
 
     if (leakedStreams || leakedStrings || orphanPages)
     {
-        return QObject::tr("Interner Prüffehler: Das Ergebnis enthält noch Daten der anonymisierten Originalseiten "
-                           "(%1 Datenströme, %2 Zeichenketten, %3 alte Seitenobjekte). Es wurde nichts gespeichert. "
-                           "Bitte melden Sie diesen Fehler mit einer synthetischen Beispieldatei.")
+        return QObject::tr("Internal check failed: the result still contains data of the redacted original pages "
+                           "(%1 streams, %2 strings, %3 old page objects). Nothing was saved. "
+                           "Please report this error with a synthetic sample file.")
             .arg(leakedStreams).arg(leakedStrings).arg(orphanPages);
     }
     return QString();
@@ -763,7 +759,7 @@ ExportResult buildExportDocument(const ExportJob& job, const ExportOptions& opti
 
     if (job.pages.empty())
     {
-        result.error = QObject::tr("Das Dokument hat keine Seiten.");
+        result.error = QObject::tr("The document has no pages.");
         return result;
     }
 
@@ -799,12 +795,12 @@ ExportResult buildExportDocument(const ExportJob& job, const ExportOptions& opti
         if (cancel && cancel->load())
         {
             result.cancelled = true;
-            result.error = QObject::tr("Abgebrochen.");
+            result.error = QObject::tr("Cancelled.");
             return result;
         }
         if (progress)
         {
-            progress(step, totalSteps, QObject::tr("Seite %1 wird gerastert und anonymisiert …").arg(i + 1));
+            progress(step, totalSteps, QObject::tr("Redacting page %1 …").arg(i + 1));
         }
         auto& context = contexts[page.source];
         if (!context)
@@ -822,7 +818,7 @@ ExportResult buildExportDocument(const ExportJob& job, const ExportOptions& opti
         }
         for (const QString& error : raster.renderErrors)
         {
-            result.warnings << QObject::tr("Seite %1: %2").arg(i + 1).arg(error);
+            result.warnings << QObject::tr("Page %1: %2").arg(i + 1).arg(error);
         }
         result.statistics.dpis << raster.image.dpi;
         rasterIndexOfJobPage[i] = int(rasterPages.size());
@@ -833,7 +829,7 @@ ExportResult buildExportDocument(const ExportJob& job, const ExportOptions& opti
 
     if (progress)
     {
-        progress(step, totalSteps, QObject::tr("Dokument wird zusammengesetzt …"));
+        progress(step, totalSteps, QObject::tr("Assembling the document …"));
     }
 
     // 2. Assemble: unchanged pages are taken over by the engine with their objects, rasterized pages come
@@ -892,7 +888,7 @@ ExportResult buildExportDocument(const ExportJob& job, const ExportOptions& opti
     const pdf::PDFOperationResult assembleResult = manipulator.assemble(assembled);
     if (!assembleResult)
     {
-        result.error = QObject::tr("Das Dokument konnte nicht zusammengesetzt werden: %1").arg(assembleResult.getErrorMessage());
+        result.error = QObject::tr("The document could not be assembled: %1").arg(assembleResult.getErrorMessage());
         return result;
     }
     pdf::PDFDocument document = manipulator.takeAssembledDocument();
@@ -903,7 +899,7 @@ ExportResult buildExportDocument(const ExportJob& job, const ExportOptions& opti
     {
         if (progress)
         {
-            progress(step, totalSteps, QObject::tr("Dokument wird bereinigt und geprüft …"));
+            progress(step, totalSteps, QObject::tr("Cleaning and checking the document …"));
         }
         document = anonymizeAssembledDocument(document);
         const QString leak = checkForLeaks(job, document);
@@ -933,7 +929,7 @@ QString verifyWrittenDocument(const ExportJob& job, const pdf::PDFDocument& writ
     const pdf::PDFCatalog* catalog = written.getCatalog();
     if (catalog->getPageCount() != job.pages.size())
     {
-        return QObject::tr("Prüfung fehlgeschlagen: Die neue Datei hat %1 statt %2 Seiten.")
+        return QObject::tr("Check failed: the new file has %1 instead of %2 pages.")
             .arg(catalog->getPageCount()).arg(job.pages.size());
     }
     const pdf::PDFObjectStorage& storage = written.getStorage();
@@ -946,13 +942,13 @@ QString verifyWrittenDocument(const ExportJob& job, const pdf::PDFDocument& writ
 
         if (actual.baseQuarter != normalizeQuarter(expected.quarter))
         {
-            return QObject::tr("Prüfung fehlgeschlagen: Seite %1 hat eine falsche Drehung.").arg(i + 1);
+            return QObject::tr("Check failed: page %1 has a wrong rotation.").arg(i + 1);
         }
         const QSizeF a = actual.displaySizePoints(actual.baseQuarter);
         const QSizeF b = source.displaySizePoints(expected.quarter);
         if (std::abs(a.width() - b.width()) > 0.01 || std::abs(a.height() - b.height()) > 0.01)
         {
-            return QObject::tr("Prüfung fehlgeschlagen: Seite %1 hat eine falsche Größe.").arg(i + 1);
+            return QObject::tr("Check failed: page %1 has a wrong size.").arg(i + 1);
         }
 
         if (expected.masks.empty())
@@ -984,7 +980,7 @@ QString verifyWrittenDocument(const ExportJob& job, const pdf::PDFDocument& writ
         }
         if (!structureOk)
         {
-            return QObject::tr("Prüfung fehlgeschlagen: Die anonymisierte Seite %1 enthält nicht nur das neue Bild.")
+            return QObject::tr("Check failed: redacted page %1 contains more than the new image.")
                 .arg(i + 1);
         }
     }
@@ -1002,7 +998,7 @@ ExportResult exportPdf(const ExportJob& job, const QString& targetPath, const Ex
         if (isSameFile(path, targetPath) && !options.allowReplacingSource)
         {
             ExportResult refused;
-            refused.error = QObject::tr("Die Originaldatei wird nicht überschrieben. Bitte wählen Sie einen anderen Namen.");
+            refused.error = QObject::tr("The original file is never overwritten. Please choose another name.");
             return refused;
         }
     }
@@ -1017,12 +1013,12 @@ ExportResult exportPdf(const ExportJob& job, const QString& targetPath, const Ex
     {
         result.ok = false;
         result.cancelled = true;
-        result.error = QObject::tr("Abgebrochen.");
+        result.error = QObject::tr("Cancelled.");
         return result;
     }
     if (progress)
     {
-        progress(1, 1, QObject::tr("Datei wird geschrieben und geprüft …"));
+        progress(1, 1, QObject::tr("Writing and checking the file …"));
     }
 
     const SafeWriteResult written = writeFileAtomically(
@@ -1039,7 +1035,7 @@ ExportResult exportPdf(const ExportJob& job, const QString& targetPath, const Ex
             const pdf::PDFDocument reopened = reader.readFromFile(temporaryPath);
             if (reader.getReadingResult() != pdf::PDFDocumentReader::Result::OK)
             {
-                return QObject::tr("Prüfung fehlgeschlagen: Die neue Datei lässt sich nicht wieder öffnen (%1).")
+                return QObject::tr("Check failed: the new file cannot be opened again (%1).")
                     .arg(reader.getErrorMessage());
             }
             const QString structure = verifyWrittenDocument(job, reopened);

@@ -41,7 +41,7 @@
 namespace pdfninja
 {
 
-/// German singular/plural without a loaded translation file; \p many contains %1.
+/// Singular/plural without a loaded translation file; \p many contains %1.
 static QString plural(int n, const QString& one, const QString& many)
 {
     return n == 1 ? one : many.arg(n);
@@ -136,38 +136,38 @@ void MainWindow::createActions()
         return action;
     };
 
-    m_open = make(tr("Ö&ffnen …"), QIcon::ThemeIcon::DocumentOpen, QKeySequence::Open, [this] { openWithDialog(); });
-    m_insert = make(tr("Seiten aus PDF &einfügen …"), QIcon::ThemeIcon::ListAdd, QKeySequence(), [this] { insertWithDialog(); });
-    m_saveAction = make(tr("&Speichern"), QIcon::ThemeIcon::DocumentSave, QKeySequence::Save, [this] { save(false); });
-    m_saveAs = make(tr("Speichern &unter …"), QIcon::ThemeIcon::DocumentSaveAs, QKeySequence(tr("Ctrl+Shift+S")), [this] { save(true); });
-    m_quit = make(tr("&Beenden"), QIcon::ThemeIcon::ApplicationExit, QKeySequence::Quit, [this] { close(); });
-    m_undo = make(tr("&Rückgängig"), QIcon::ThemeIcon::EditUndo, QKeySequence::Undo, [this] { m_document.undo(); });
-    m_redo = make(tr("&Wiederholen"), QIcon::ThemeIcon::EditRedo, QKeySequence(tr("Ctrl+Y")), [this] { m_document.redo(); });
+    m_open = make(tr("&Open …"), QIcon::ThemeIcon::DocumentOpen, QKeySequence::Open, [this] { openWithDialog(); });
+    m_insert = make(tr("&Insert pages from PDF …"), QIcon::ThemeIcon::ListAdd, QKeySequence(), [this] { insertWithDialog(); });
+    m_saveAction = make(tr("&Save"), QIcon::ThemeIcon::DocumentSave, QKeySequence::Save, [this] { save(false); });
+    m_saveAs = make(tr("Save &as …"), QIcon::ThemeIcon::DocumentSaveAs, QKeySequence(tr("Ctrl+Shift+S")), [this] { save(true); });
+    m_quit = make(tr("E&xit"), QIcon::ThemeIcon::ApplicationExit, QKeySequence::Quit, [this] { close(); });
+    m_undo = make(tr("&Undo"), QIcon::ThemeIcon::EditUndo, QKeySequence::Undo, [this] { m_document.undo(); });
+    m_redo = make(tr("&Redo"), QIcon::ThemeIcon::EditRedo, QKeySequence(tr("Ctrl+Y")), [this] { m_document.redo(); });
     m_redo->setShortcuts({ QKeySequence(tr("Ctrl+Y")), QKeySequence::Redo });
 
-    m_anonymize = new QAction(QIcon::fromTheme(QIcon::ThemeIcon::EditSelectAll), tr("&Anonymisieren"), this);
+    m_anonymize = new QAction(QIcon::fromTheme(QIcon::ThemeIcon::EditSelectAll), tr("&Redact"), this);
     m_anonymize->setCheckable(true);
-    m_anonymize->setToolTip(tr("Anonymisieren: weiße Rechtecke aufziehen. Esc beendet das Werkzeug."));
-    m_anonymize->setStatusTip(tr("Ziehen Sie mit der linken Maustaste Rechtecke über die Stellen, die entfernt werden sollen."));
+    m_anonymize->setToolTip(tr("Redact: draw white rectangles. Esc ends the tool."));
+    m_anonymize->setStatusTip(tr("Drag with the left mouse button over the areas to remove."));
     connect(m_anonymize, &QAction::toggled, this, &MainWindow::setToolActive);
 
-    m_removeMask = make(tr("Ausgewählte Anonymisierung entfernen"), QIcon::ThemeIcon::EditDelete, QKeySequence(), [this] { m_view->deleteSelectedMask(); });
-    m_rotateLeft = make(tr("Seiten &links drehen"), QIcon::ThemeIcon::ObjectRotateLeft, QKeySequence(tr("Ctrl+L")), [this] { rotateSelection(-1); });
-    m_rotateRight = make(tr("Seiten &rechts drehen"), QIcon::ThemeIcon::ObjectRotateRight, QKeySequence(tr("Ctrl+R")), [this] { rotateSelection(1); });
-    m_duplicate = make(tr("Seiten &duplizieren"), QIcon::ThemeIcon::EditCopy, QKeySequence(tr("Ctrl+D")), [this] { duplicateSelection(); });
-    m_delete = make(tr("Seiten l&öschen …"), QIcon::ThemeIcon::EditDelete, QKeySequence(), [this] { deleteSelection(); });
+    m_removeMask = make(tr("Remove selected redaction"), QIcon::ThemeIcon::EditDelete, QKeySequence(), [this] { m_view->deleteSelectedMask(); });
+    m_rotateLeft = make(tr("Rotate pages &left"), QIcon::ThemeIcon::ObjectRotateLeft, QKeySequence(tr("Ctrl+L")), [this] { rotateSelection(-1); });
+    m_rotateRight = make(tr("Rotate pages r&ight"), QIcon::ThemeIcon::ObjectRotateRight, QKeySequence(tr("Ctrl+R")), [this] { rotateSelection(1); });
+    m_duplicate = make(tr("&Duplicate pages"), QIcon::ThemeIcon::EditCopy, QKeySequence(tr("Ctrl+D")), [this] { duplicateSelection(); });
+    m_delete = make(tr("De&lete pages …"), QIcon::ThemeIcon::EditDelete, QKeySequence(), [this] { deleteSelection(); });
 
-    m_zoomIn = make(tr("Ver&größern"), QIcon::ThemeIcon::ZoomIn, QKeySequence::ZoomIn, [this] { m_view->zoomIn(); });
-    m_zoomOut = make(tr("Ver&kleinern"), QIcon::ThemeIcon::ZoomOut, QKeySequence::ZoomOut, [this] { m_view->zoomOut(); });
+    m_zoomIn = make(tr("Zoom &in"), QIcon::ThemeIcon::ZoomIn, QKeySequence::ZoomIn, [this] { m_view->zoomIn(); });
+    m_zoomOut = make(tr("Zoom &out"), QIcon::ThemeIcon::ZoomOut, QKeySequence::ZoomOut, [this] { m_view->zoomOut(); });
     m_zoom100 = make(tr("&100 %"), QIcon::ThemeIcon::ZoomFitBest, QKeySequence(tr("Ctrl+0")), [this] { m_view->setZoom(1.0); });
-    m_fitWidth = make(tr("An &Breite anpassen"), QIcon::ThemeIcon::ZoomFitBest, QKeySequence(tr("Ctrl+2")), [this] { m_view->setZoomMode(PageView::ZoomMode::FitWidth); });
-    m_fitPage = make(tr("Ganze &Seite"), QIcon::ThemeIcon::ZoomFitBest, QKeySequence(tr("Ctrl+1")), [this] { m_view->setZoomMode(PageView::ZoomMode::FitPage); });
-    m_about = make(tr("&Über PDF Ninja und Lizenzen …"), QIcon::ThemeIcon::HelpAbout, QKeySequence(), [this] { showAbout(); });
+    m_fitWidth = make(tr("Fit &width"), QIcon::ThemeIcon::ZoomFitBest, QKeySequence(tr("Ctrl+2")), [this] { m_view->setZoomMode(PageView::ZoomMode::FitWidth); });
+    m_fitPage = make(tr("Fit &page"), QIcon::ThemeIcon::ZoomFitBest, QKeySequence(tr("Ctrl+1")), [this] { m_view->setZoomMode(PageView::ZoomMode::FitPage); });
+    m_about = make(tr("&About PDF Ninja"), QIcon::ThemeIcon::HelpAbout, QKeySequence(), [this] { showAbout(); });
 }
 
 void MainWindow::createMenusAndToolBar()
 {
-    QMenu* file = menuBar()->addMenu(tr("&Datei"));
+    QMenu* file = menuBar()->addMenu(tr("&File"));
     file->addAction(m_open);
     file->addAction(m_insert);
     file->addSeparator();
@@ -176,7 +176,7 @@ void MainWindow::createMenusAndToolBar()
     file->addSeparator();
     file->addAction(m_quit);
 
-    QMenu* edit = menuBar()->addMenu(tr("&Bearbeiten"));
+    QMenu* edit = menuBar()->addMenu(tr("&Edit"));
     edit->addAction(m_undo);
     edit->addAction(m_redo);
     edit->addSeparator();
@@ -188,17 +188,17 @@ void MainWindow::createMenusAndToolBar()
     edit->addAction(m_duplicate);
     edit->addAction(m_delete);
 
-    QMenu* view = menuBar()->addMenu(tr("&Ansicht"));
+    QMenu* view = menuBar()->addMenu(tr("&View"));
     view->addAction(m_zoomIn);
     view->addAction(m_zoomOut);
     view->addAction(m_zoom100);
     view->addAction(m_fitWidth);
     view->addAction(m_fitPage);
 
-    QMenu* help = menuBar()->addMenu(tr("&Hilfe"));
+    QMenu* help = menuBar()->addMenu(tr("&Help"));
     help->addAction(m_about);
 
-    QToolBar* bar = addToolBar(tr("Werkzeuge"));
+    QToolBar* bar = addToolBar(tr("Tools"));
     bar->setObjectName(QStringLiteral("toolbar"));
     bar->setMovable(false);
     bar->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
@@ -250,8 +250,8 @@ void MainWindow::updateActions()
     m_undo->setEnabled(m_document.canUndo() && !m_busy);
     m_redo->setEnabled(m_document.canRedo() && !m_busy);
     // Short texts in menu and tool bar; the step that would be undone is shown in the tooltip.
-    m_undo->setToolTip(m_document.canUndo() ? tr("Rückgängig: %1 (Strg+Z)").arg(m_document.undoText()) : tr("Rückgängig (Strg+Z)"));
-    m_redo->setToolTip(m_document.canRedo() ? tr("Wiederholen: %1 (Strg+Y)").arg(m_document.redoText()) : tr("Wiederholen (Strg+Y)"));
+    m_undo->setToolTip(m_document.canUndo() ? tr("Undo: %1 (Ctrl+Z)").arg(m_document.undoText()) : tr("Undo (Ctrl+Z)"));
+    m_redo->setToolTip(m_document.canRedo() ? tr("Redo: %1 (Ctrl+Y)").arg(m_document.redoText()) : tr("Redo (Ctrl+Y)"));
     m_anonymize->setEnabled(hasDocument && !m_busy);
     m_removeMask->setEnabled(m_view->selectedMask() != 0 && !m_busy);
     for (QAction* a : { m_rotateLeft, m_rotateRight, m_duplicate, m_delete })
@@ -268,7 +268,7 @@ void MainWindow::updateStatus()
 {
     const int count = m_document.pageCount();
     const int row = m_document.indexOf(m_view->page());
-    m_statusPage->setText(count ? tr("Seite %1 von %2").arg(row + 1).arg(count) : QString());
+    m_statusPage->setText(count ? tr("Page %1 of %2").arg(row + 1).arg(count) : QString());
     const int masks = m_document.maskCount();
     if (!count)
     {
@@ -276,12 +276,12 @@ void MainWindow::updateStatus()
     }
     else if (masks)
     {
-        m_statusMasks->setText(plural(masks, tr("1 Anonymisierung vorgemerkt – erst nach dem Speichern dauerhaft entfernt"),
-                                        tr("%1 Anonymisierungen vorgemerkt – erst nach dem Speichern dauerhaft entfernt")));
+        m_statusMasks->setText(plural(masks, tr("1 redaction – applied permanently when saved"),
+                                        tr("%1 redactions – applied permanently when saved")));
     }
     else
     {
-        m_statusMasks->setText(tr("Keine Anonymisierungen vorgemerkt"));
+        m_statusMasks->setText(tr("No redactions"));
     }
 }
 
@@ -298,7 +298,7 @@ void MainWindow::setToolActive(bool active)
     if (active)
     {
         m_view->setFocus();
-        statusBar()->showMessage(tr("Rechteck aufziehen: linke Maustaste gedrückt halten. Esc beendet das Werkzeug."), 6000);
+        statusBar()->showMessage(tr("Draw a rectangle with the left mouse button. Esc ends the tool."), 6000);
     }
 }
 
@@ -307,8 +307,8 @@ void MainWindow::setToolActive(bool active)
 static QString askPassword(QWidget* parent, const QString& fileName, QString* password)
 {
     bool ok = false;
-    *password = QInputDialog::getText(parent, QObject::tr("Passwort erforderlich"),
-                                      QObject::tr("„%1“ ist geschützt. Passwort:").arg(fileName), QLineEdit::Password,
+    *password = QInputDialog::getText(parent, QObject::tr("Password required"),
+                                      QObject::tr("\"%1\" is protected. Password:").arg(fileName), QLineEdit::Password,
                                       QString(), &ok);
     return ok ? QStringLiteral("ok") : QString();
 }
@@ -332,8 +332,8 @@ bool MainWindow::loadIntoDocument(const QString& path, bool replace, int insertR
     }
     if (result.status != LoadResult::Status::Ok)
     {
-        QMessageBox::critical(this, tr("Datei kann nicht geöffnet werden"),
-                              tr("„%1“ konnte nicht geöffnet werden.\n\n%2").arg(fileName, result.errorMessage));
+        QMessageBox::critical(this, tr("Cannot open file"),
+                              tr("\"%1\" could not be opened.\n\n%2").arg(fileName, result.errorMessage));
         return false;
     }
     const bool encrypted = result.source.encrypted;
@@ -357,9 +357,9 @@ bool MainWindow::loadIntoDocument(const QString& path, bool replace, int insertR
     }
     if (encrypted)
     {
-        QMessageBox::information(this, tr("Verschlüsselte Datei"),
-                                 tr("„%1“ ist verschlüsselt. Sie können die Seiten ansehen und bearbeiten; das Speichern "
-                                    "verschlüsselter Dateien ist in dieser Version nicht möglich.").arg(fileName));
+        QMessageBox::information(this, tr("Encrypted file"),
+                                 tr("\"%1\" is encrypted. You can view and edit its pages, but encrypted files cannot "
+                                    "be saved in this version.").arg(fileName));
     }
     return true;
 }
@@ -391,7 +391,7 @@ void MainWindow::openWithDialog()
         return;
     }
     const QString start = m_currentPath.isEmpty() ? QString() : QFileInfo(m_currentPath).absolutePath();
-    const QString path = QFileDialog::getOpenFileName(this, tr("PDF öffnen"), start, tr("PDF-Dateien (*.pdf)"));
+    const QString path = QFileDialog::getOpenFileName(this, tr("Open PDF"), start, tr("PDF files (*.pdf)"));
     if (!path.isEmpty())
     {
         openFile(path);
@@ -413,14 +413,14 @@ void MainWindow::insertFiles(const QStringList& paths, int row)
     if (!all.empty())
     {
         m_thumbnails->selectUids(all, all.front());
-        statusBar()->showMessage(plural(int(all.size()), tr("1 Seite eingefügt."), tr("%1 Seiten eingefügt.")), 5000);
+        statusBar()->showMessage(plural(int(all.size()), tr("1 page inserted."), tr("%1 pages inserted.")), 5000);
     }
 }
 
 void MainWindow::insertWithDialog()
 {
     const QString start = m_currentPath.isEmpty() ? QString() : QFileInfo(m_currentPath).absolutePath();
-    const QStringList paths = QFileDialog::getOpenFileNames(this, tr("Seiten aus PDF einfügen"), start, tr("PDF-Dateien (*.pdf)"));
+    const QStringList paths = QFileDialog::getOpenFileNames(this, tr("Insert pages from PDF"), start, tr("PDF files (*.pdf)"));
     if (!paths.isEmpty())
     {
         insertFiles(paths, m_thumbnails->insertionRowAfterSelection());
@@ -431,7 +431,7 @@ QString MainWindow::suggestedName() const
 {
     const QFileInfo info(m_currentPath);
     QString base = info.completeBaseName();
-    const QString suffix = m_document.maskCount() ? QStringLiteral("_anonymisiert") : QStringLiteral("_bearbeitet");
+    const QString suffix = m_document.maskCount() ? QStringLiteral("_redacted") : QStringLiteral("_edited");
     if (!base.endsWith(suffix))
     {
         base += suffix;
@@ -445,8 +445,8 @@ bool MainWindow::maybeSave()
     {
         return true;
     }
-    const auto answer = QMessageBox::warning(this, tr("Ungespeicherte Änderungen"),
-                                             tr("Das Dokument hat ungespeicherte Änderungen. Speichern?"),
+    const auto answer = QMessageBox::warning(this, tr("Unsaved changes"),
+                                             tr("The document has unsaved changes. Save them?"),
                                              QMessageBox::Save | QMessageBox::Discard | QMessageBox::Cancel, QMessageBox::Save);
     if (answer == QMessageBox::Save)
     {
@@ -466,7 +466,7 @@ bool MainWindow::save(bool askForName)
     const ExportAnalysis analysis = analyzeExport(job);
     if (!analysis.blocking.isEmpty())
     {
-        QMessageBox::warning(this, tr("Speichern nicht möglich"), analysis.blocking.join(QStringLiteral("\n\n")));
+        QMessageBox::warning(this, tr("Cannot save"), analysis.blocking.join(QStringLiteral("\n\n")));
         return false;
     }
 
@@ -480,7 +480,7 @@ bool MainWindow::save(bool askForName)
     }
     else
     {
-        target = QFileDialog::getSaveFileName(this, tr("Speichern unter"), suggestedName(), tr("PDF-Dateien (*.pdf)"));
+        target = QFileDialog::getSaveFileName(this, tr("Save as"), suggestedName(), tr("PDF files (*.pdf)"));
         if (target.isEmpty())
         {
             return false;
@@ -495,56 +495,24 @@ bool MainWindow::save(bool askForName)
         {
             if (!replacingOwnOutput && isSameFile(source.filePath, absolute))
             {
-                QMessageBox::warning(this, tr("Original bleibt erhalten"),
-                                     tr("„%1“ ist eine geöffnete Originaldatei und wird nicht überschrieben. "
-                                        "Bitte wählen Sie einen anderen Namen.").arg(QFileInfo(absolute).fileName()));
+                QMessageBox::warning(this, tr("Original is kept"),
+                                     tr("\"%1\" is an opened original file and is never overwritten. "
+                                        "Please choose another name.").arg(QFileInfo(absolute).fileName()));
                 return false;
             }
         }
     }
 
-    // One short information before an anonymizing export (and the explicit confirmation of shared content).
-    QStringList info;
-    if (job.anonymizing())
-    {
-        const int pages = int(std::count_if(job.pages.begin(), job.pages.end(), [](const auto& p) { return !p.masks.empty(); }));
-        info << plural(pages,
-                       tr("1 Seite mit Anonymisierungen wird als Bild neu erzeugt (mindestens 300 dpi). Auf dieser Seite "
-                          "sind die markierten Stellen danach dauerhaft entfernt; Text lässt sich dort nicht mehr markieren "
-                          "oder durchsuchen, Links und Formularfelder gehen dort verloren."),
-                       tr("%1 Seiten mit Anonymisierungen werden als Bild neu erzeugt (mindestens 300 dpi). Auf diesen "
-                          "Seiten sind die markierten Stellen danach dauerhaft entfernt; Text lässt sich dort nicht mehr "
-                          "markieren oder durchsuchen, Links und Formularfelder gehen dort verloren."));
-        info << tr("Alle anderen Seiten behalten ihren Inhalt. Dokumentinformationen, Lesezeichen, Anhänge und "
-                   "Metadaten werden entfernt.");
-        info << tr("Prüfen Sie bitte selbst, ob weitere personenbezogene Angaben enthalten sind – auf anderen Seiten, "
-                   "im Dateinamen oder außerhalb der markierten Bereiche.");
-    }
-    info << analysis.notes;
-    for (const QString& confirmation : analysis.confirmations)
-    {
-        info << QStringLiteral("⚠ ") + confirmation;
-    }
-    if (!info.isEmpty())
-    {
-        QMessageBox box(QMessageBox::Information, tr("Speichern"), info.join(QStringLiteral("\n\n")), QMessageBox::Cancel, this);
-        QPushButton* ok = box.addButton(analysis.confirmations.isEmpty() ? tr("Speichern") : tr("Trotzdem speichern"),
-                                        QMessageBox::AcceptRole);
-        box.setDefaultButton(ok);
-        box.exec();
-        if (box.clickedButton() != ok)
-        {
-            return false;
-        }
-    }
-
+    // No information dialog before saving (owner's decision of 2026-12-03): only problems that block saving are
+    // reported (above) and errors after it. Graphics shared with unmasked pages are accepted: what is visible on those
+    // pages stays as shown in the view.
     ExportOptions options;
-    options.acceptSharedResources = !analysis.confirmations.isEmpty();
+    options.acceptSharedResources = true;
     options.allowOverwrite = QFileInfo::exists(target);   // the save dialog has asked already
     options.allowReplacingSource = replacingOwnOutput;
 
     auto cancel = std::make_shared<std::atomic_bool>(false);
-    QProgressDialog progress(tr("Speichern …"), tr("Abbrechen"), 0, 0, this);
+    QProgressDialog progress(tr("Saving …"), tr("Cancel"), 0, 0, this);
     progress.setWindowModality(Qt::WindowModal);
     progress.setMinimumDuration(300);
     progress.setAutoClose(false);
@@ -581,12 +549,12 @@ bool MainWindow::save(bool askForName)
     {
         if (!result.cancelled)
         {
-            QMessageBox::critical(this, tr("Speichern fehlgeschlagen"),
-                                  tr("Die Datei wurde nicht gespeichert. Original und Arbeitsstand sind unverändert.\n\n%1").arg(result.error));
+            QMessageBox::critical(this, tr("Saving failed"),
+                                  tr("The file was not saved. The original and your work are unchanged.\n\n%1").arg(result.error));
         }
         else
         {
-            statusBar()->showMessage(tr("Speichern abgebrochen – nichts wurde geschrieben."), 6000);
+            statusBar()->showMessage(tr("Saving cancelled – nothing was written."), 6000);
         }
         return false;
     }
@@ -610,17 +578,17 @@ bool MainWindow::save(bool askForName)
     updateActions();
     updateStatus();
 
-    QString message = tr("Gespeichert: %1").arg(QFileInfo(target).fileName());
+    QString message = tr("Saved: %1").arg(QFileInfo(target).fileName());
     if (result.statistics.rasterizedPages)
     {
-        message += plural(result.statistics.rasterizedPages, tr(" – 1 Seite anonymisiert."), tr(" – %1 Seiten anonymisiert."));
+        message += plural(result.statistics.rasterizedPages, tr(" – 1 page redacted."), tr(" – %1 pages redacted."));
     }
     statusBar()->showMessage(message, 10000);
     if (!result.warnings.isEmpty())
     {
-        QMessageBox::warning(this, tr("Gespeichert – bitte prüfen"),
-                             tr("Die Datei wurde gespeichert. Beim Darstellen wurden Probleme gemeldet; prüfen Sie die "
-                                "betroffenen Seiten in der neuen Datei:\n\n%1").arg(result.warnings.mid(0, 12).join(QLatin1Char('\n'))));
+        QMessageBox::warning(this, tr("Saved – please check"),
+                             tr("The file was saved, but problems were reported while rendering. Please check these "
+                                "pages in the new file:\n\n%1").arg(result.warnings.mid(0, 12).join(QLatin1Char('\n'))));
     }
     return true;
 }
@@ -650,12 +618,12 @@ void MainWindow::deleteSelection()
     }
     if (int(uids.size()) >= m_document.pageCount())
     {
-        QMessageBox::information(this, tr("Seiten löschen"), tr("Die letzte Seite eines Dokuments kann nicht gelöscht werden."));
+        QMessageBox::information(this, tr("Delete pages"), tr("The last page of a document cannot be deleted."));
         return;
     }
-    const auto answer = QMessageBox::question(this, tr("Seiten löschen"),
-                                              plural(int(uids.size()), tr("Die ausgewählte Seite löschen? (Rückgängig mit Strg+Z)"),
-                                                     tr("%1 ausgewählte Seiten löschen? (Rückgängig mit Strg+Z)")),
+    const auto answer = QMessageBox::question(this, tr("Delete pages"),
+                                              plural(int(uids.size()), tr("Delete the selected page? (Undo with Ctrl+Z)"),
+                                                     tr("Delete %1 selected pages? (Undo with Ctrl+Z)")),
                                               QMessageBox::Yes | QMessageBox::No, QMessageBox::No);
     if (answer == QMessageBox::Yes)
     {
@@ -723,9 +691,9 @@ void MainWindow::dropEvent(QDropEvent* event)
         openFile(paths.first());
         return;
     }
-    QMessageBox box(QMessageBox::Question, tr("PDF ablegen"), tr("Was soll mit der Datei geschehen?"), QMessageBox::Cancel, this);
-    QPushButton* insert = box.addButton(tr("Seiten am Ende einfügen"), QMessageBox::AcceptRole);
-    QPushButton* open = box.addButton(tr("Stattdessen öffnen"), QMessageBox::ActionRole);
+    QMessageBox box(QMessageBox::Question, tr("Drop PDF"), tr("What should happen with the file?"), QMessageBox::Cancel, this);
+    QPushButton* insert = box.addButton(tr("Insert pages at the end"), QMessageBox::AcceptRole);
+    QPushButton* open = box.addButton(tr("Open instead"), QMessageBox::ActionRole);
     box.setDefaultButton(insert);
     box.exec();
     if (box.clickedButton() == insert)
@@ -738,53 +706,101 @@ void MainWindow::dropEvent(QDropEvent* event)
     }
 }
 
-void MainWindow::showAbout()
+/// All license texts: where the source is, the notices, then every license file (required by the LGPL-3.0 and the
+/// other licenses; shown on request from the About dialog).
+static void showLicenses(QWidget* parent)
 {
-    QString text = tr("# PDF Ninja %1\n\n"
-                      "Seiten von PDF-Dateien ordnen und Stellen dauerhaft weiß überdecken (anonymisieren). "
-                      "Arbeitet vollständig offline.\n\n"
-                      "**Interne Testversion – nicht freigegeben.** Vor dem Einsatz mit echten personenbezogenen Daten "
-                      "sind ein Test auf dem Schulrechner und eine unabhängige Prüfung nötig.\n\n"
-                      "PDF-Engine: PDF4QT %2 (Commit %3), Qt %4.\n\n"
-                      "PDF Ninja steht unter der MIT-Lizenz. Das Programm enthält Qt (© The Qt Company Ltd. und "
-                      "weitere Beitragende), fest eingebunden und genutzt unter der GNU Lesser General Public License "
-                      "Version 3 (Texte LGPL-3.0 und GPL-3.0 unten). Sie dürfen Qt verändern und PDF Ninja damit neu "
-                      "erstellen; der vollständige Quellcode (PDF Ninja, PDF4QT, Qt) liegt jeder weitergegebenen "
-                      "Programmdatei bei, siehe SOURCE.txt unten.\n\n---\n\n")
-                       .arg(QStringLiteral(PDF_NINJA_VERSION), QStringLiteral(PDF_NINJA_PDF4QT_VERSION),
-                            QStringLiteral(PDF_NINJA_PDF4QT_COMMIT).left(12), QString::fromLatin1(qVersion()));
-    QFile notices(QStringLiteral(":/pdf-ninja/THIRD_PARTY_NOTICES.md"));
-    if (notices.open(QIODevice::ReadOnly))
+    QStringList parts;
+    auto read = [](const QString& path)
     {
-        text += QString::fromUtf8(notices.readAll());
-    }
+        QFile file(path);
+        return file.open(QIODevice::ReadOnly) ? QString::fromUtf8(file.readAll()) : QString();
+    };
+    parts << QStringLiteral("```\n%1\n```").arg(read(QStringLiteral(":/pdf-ninja/licenses/SOURCE.txt")));
+    parts << read(QStringLiteral(":/pdf-ninja/THIRD_PARTY_NOTICES.md"));
     QDirIterator licenses(QStringLiteral(":/pdf-ninja/licenses"), QDir::Files, QDirIterator::Subdirectories);
     QStringList texts;
     while (licenses.hasNext())
     {
         const QString path = licenses.next();
-        QFile file(path);
-        if (file.open(QIODevice::ReadOnly))
+        const QString name = path.mid(QStringLiteral(":/pdf-ninja/licenses/").size());
+        if (name != QLatin1String("SOURCE.txt"))
         {
-            texts << QStringLiteral("\n\n---\n\n## %1\n\n```\n%2\n```").arg(path.mid(QStringLiteral(":/pdf-ninja/licenses/").size()),
-                                                                          QString::fromUtf8(file.readAll()));
+            texts << QStringLiteral("## %1\n\n```\n%2\n```").arg(name, read(path));
         }
     }
     texts.sort();
-    text += texts.join(QString());
+    parts << texts;
 
-    QDialog dialog(this);
-    dialog.setWindowTitle(tr("Über PDF Ninja"));
+    QDialog dialog(parent);
+    dialog.setWindowTitle(QObject::tr("Licenses"));
     auto* layout = new QVBoxLayout(&dialog);
     auto* browser = new QTextBrowser(&dialog);
     browser->setOpenLinks(false); // no network access, no external programs
-    browser->setMarkdown(text);
+    browser->setMarkdown(parts.join(QStringLiteral("\n\n---\n\n")));
     layout->addWidget(browser);
     auto* buttons = new QDialogButtonBox(QDialogButtonBox::Close, &dialog);
-    connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+    QObject::connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
     layout->addWidget(buttons);
     dialog.resize(760, 620);
     dialog.exec();
+}
+
+void MainWindow::showAbout()
+{
+    std::unique_ptr<QDialog> dialog(createAboutDialog());
+    dialog->exec();
+}
+
+QDialog* MainWindow::createAboutDialog()
+{
+    auto* dialogPointer = new QDialog(this);
+    QDialog& dialog = *dialogPointer;
+    dialog.setWindowTitle(tr("About PDF Ninja"));
+    auto* layout = new QVBoxLayout(&dialog);
+    layout->setSpacing(10);
+
+#ifdef PDF_NINJA_HAS_BRANDING
+    const QPixmap hero(QStringLiteral(":/pdf-ninja/branding/pdf-ninja-hero.png"));
+    if (!hero.isNull())
+    {
+        // The picture is drawn at half its pixel size, sharp on displays with 200 % scaling.
+        const qreal ratio = std::max<qreal>(1.0, dialog.devicePixelRatioF());
+        const int width = 543;
+        QPixmap scaled = hero.scaledToWidth(int(width * ratio), Qt::SmoothTransformation);
+        scaled.setDevicePixelRatio(ratio);
+        auto* picture = new QLabel(&dialog);
+        picture->setPixmap(scaled);
+        picture->setAlignment(Qt::AlignCenter);
+        layout->addWidget(picture);
+    }
+#endif
+
+    auto* text = new QLabel(&dialog);
+    text->setTextFormat(Qt::RichText);
+    text->setWordWrap(true);
+#ifdef PDF_NINJA_HAS_BRANDING
+    const QString heading; // the picture shows the name
+#else
+    const QString heading = QStringLiteral("<h2>PDF Ninja</h2>");
+#endif
+    text->setText(heading + tr("<p><b>Version %1</b></p>"
+                     "<p>Arrange the pages of PDF files and permanently redact areas. Works offline.</p>"
+                     "<p>© 2026 tAUREON · MIT License<br>"
+                     "Contains Qt %2 (© The Qt Company Ltd. and other contributors, LGPL-3.0) and PDF4QT %3 "
+                     "(MIT). License texts and source code: <i>Licenses …</i></p>")
+                      .arg(QStringLiteral(PDF_NINJA_VERSION), QString::fromLatin1(qVersion()),
+                           QStringLiteral(PDF_NINJA_PDF4QT_VERSION)));
+    text->setTextInteractionFlags(Qt::TextSelectableByMouse);
+    layout->addWidget(text);
+
+    auto* buttons = new QDialogButtonBox(QDialogButtonBox::Close, &dialog);
+    QPushButton* licenses = buttons->addButton(tr("Licenses …"), QDialogButtonBox::ActionRole);
+    connect(licenses, &QPushButton::clicked, dialogPointer, [dialogPointer] { showLicenses(dialogPointer); });
+    connect(buttons, &QDialogButtonBox::rejected, dialogPointer, &QDialog::reject);
+    layout->addWidget(buttons);
+    dialog.setFixedWidth(583);
+    return dialogPointer;
 }
 
 } // namespace pdfninja

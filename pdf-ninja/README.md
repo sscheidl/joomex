@@ -16,7 +16,7 @@ EXE on passes on the corresponding-source archive of the same build with it (`do
 * Left: numbered page thumbnails. Drag-and-drop to reorder (also several pages at once), rotate left/right,
   duplicate, delete (never the last page), insert pages of other PDFs. Undo/redo for everything.
 * Centre: the page. Zoom (Ctrl+wheel, fit width, whole page, 100 %).
-* **Anonymisieren**: drag white rectangles over what must disappear. Rectangles can be selected, moved, resized and
+* **Redact**: drag white rectangles over what must disappear. Rectangles can be selected, moved, resized and
   deleted until the file is saved; they are also shown in the thumbnails.
 * **Saving** always writes a new, complete PDF; the original stays unchanged and is never overwritten:
   * pages **with** rectangles are rendered at ≥ 300 dpi (higher for higher-resolution scans, up to 600 dpi), the
@@ -57,4 +57,4 @@ department; do not try to work around them.
 `docs/SCHOOL_PC_ACCEPTANCE.md` · `docs/CODEX_REVIEW.md` · `docs/LICENSES.md` · `THIRD_PARTY_NOTICES.md` ·
 `CHANGELOG.md`
 
-German summary: `README.de.md`.
+The user interface is in English.

@@ -20,17 +20,17 @@ computer (model, Windows build), account type and a note.
 | 3 | Start it again through the UNC path (Explorer address bar `\\server\share\…\PDF-Ninja.exe`) | starts as in step 2 |
 | 4 | Copy it to a USB stick and start it there | starts |
 | 5 | Make the EXE folder read-only (if the share allows: remove write permission) and start | starts; no file appears next to the EXE |
-| 6 | Open `scan.pdf` from another folder of the network drive (Datei → Öffnen) | three pages, numbered thumbnails, first page large |
+| 6 | Open `scan.pdf` from another folder of the network drive (File → Open) | three pages, numbered thumbnails, first page large |
 | 7 | Drag page 3 above page 1; rotate page 2 right; Ctrl+Z, Ctrl+Y | order and rotation change and return correctly |
-| 8 | Insert `scan-ocr.pdf` (Datei → Seiten aus PDF einfügen), delete one inserted page (Entf, confirm) | pages inserted after the selection; delete asks; the last page cannot be deleted |
-| 9 | "Anonymisieren": drag a rectangle over `TEST_NAME_9A_XYZ` on page 1, a second over `TEST_GRADE_123`; move and resize one; Esc | white rectangles with frame; thumbnail shows them; status bar "2 Anonymisierungen vorgemerkt …" |
-| 10 | Strg+S → name `scan_anonymisiert.pdf` in a folder on the network drive → information dialog → Speichern | progress, then "Gespeichert"; the title shows the new file; the original file is unchanged (date, size) |
+| 8 | Insert `scan-ocr.pdf` (File → Insert pages from PDF), delete one inserted page (Del, confirm) | pages inserted after the selection; delete asks; the last page cannot be deleted |
+| 9 | "Redact": drag a rectangle over `TEST_NAME_9A_XYZ` on page 1, a second over `TEST_GRADE_123`; move and resize one; Esc | white rectangles with frame; thumbnail shows them; status bar "2 redactions …" |
+| 10 | Ctrl+S → name `scan_redacted.pdf` in a folder on the network drive → Save | no information dialog; progress, then "Saved" in the status bar; the title shows the new file; the original file is unchanged (date, size) |
 | 11 | Open the result in the PDF viewer used at school | marked areas white; other pages look as before; text search finds nothing on page 1 |
-| 12 | Try to save over the original `scan.pdf` (Speichern unter → choose `scan.pdf`) | refused: "Original bleibt erhalten" |
+| 12 | Try to save over the original `scan.pdf` (Save as → choose `scan.pdf`) | refused: "Original is kept" |
 | 13 | Save to a folder without write permission (or a full/removed USB stick) | error message; nothing written; work and rectangles still there |
 | 14 | Open `broken.pdf`, `not-a-pdf.pdf`, a password-protected PDF (Cancel at the password prompt) | messages, no crash |
 | 15 | Windows display scaling 100 %, 150 %, 200 % (if allowed for the account) | readable, thumbnails and rectangles at the right place |
-| 16 | Close with unsaved changes | asks Speichern / Verwerfen / Abbrechen |
+| 16 | Close with unsaved changes | asks Save / Discard / Cancel |
 | 17 | Check that nothing was written to the user profile: `%APPDATA%`, `%LOCALAPPDATA%` contain no "PDF Ninja" folder | nothing (Windows' own file-dialog history excepted) |
 | 18 | Measure: start time (double-click to window), opening and saving `scan-60.pdf` with 5 masked pages | write down the times and the computer |
 

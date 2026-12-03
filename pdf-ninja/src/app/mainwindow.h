@@ -11,6 +11,8 @@ class QAction;
 class QLabel;
 class QToolButton;
 
+class QDialog;
+
 namespace pdfninja
 {
 
@@ -30,6 +32,9 @@ public:
 
     DocumentModel* document() { return &m_document; }
     PageView* pageView() const { return m_view; }
+
+    /// The About dialog (name, version, license note, button for the license texts); the caller owns it.
+    QDialog* createAboutDialog();
 
 protected:
     void closeEvent(QCloseEvent* event) override;

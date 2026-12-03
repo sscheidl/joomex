@@ -513,12 +513,12 @@ def t_s01():
     r = tool('export', job, existing, check=False)
     assert not r['ok'] and existing.read_bytes() == b'existing target', 'existing target changed without permission'
     r = tool('export', job, FX / 'scan.pdf', check=False)
-    assert not r['ok'] and 'Original' in r['error'], 'original must not be overwritten'
+    assert not r['ok'] and 'original' in r['error'], 'original must not be overwritten'
     # Also when overwriting existing files was confirmed (as the save dialog does), a source file is never replaced.
     job_overwrite = WORK / 's01-overwrite.json'
     job_overwrite.write_text(json.dumps({'sources': [str(FX / 'scan.pdf')], 'pages': pages, 'overwrite': True}))
     r = tool('export', job_overwrite, FX / 'scan.pdf', check=False)
-    assert not r['ok'] and 'Original' in r['error'], 'original replaced although only overwriting was allowed'
+    assert not r['ok'] and 'original' in r['error'], 'original replaced although only overwriting was allowed'
     r = tool('export', job_overwrite, existing, check=False)
     assert r['ok'] and existing.read_bytes().startswith(b'%PDF'), 'confirmed overwrite of a non-source target failed'
     blocker = WORK / 's01-file-as-folder'
@@ -550,7 +550,7 @@ def t_s02():
         assert r['_exit'] == 2, 'password protected file opened without password'
         out.append('encrypted files: opening needs the password, saving blocked')
     a = analyze(['signed.pdf'], [{'source': 0, 'page': 0}])
-    assert a['notes'] and 'Signatur' in a['notes'][0], a
+    assert a['notes'] and 'signature' in a['notes'][0], a
     out.append('signature warning')
     # A page too large for 300 dpi: clear error, nothing written.
     big = make_fixtures.PDF()
@@ -561,7 +561,7 @@ def t_s02():
     big.set(cat, f'<< /Type /Catalog /Pages {pages_ref} 0 R >>'.encode())
     (FX / 'huge.pdf').write_bytes(big.serialize(cat))
     result, target = export('s02-huge', ['huge.pdf'], [{'source': 0, 'page': 0, 'masks': [[0, 0, 100, 100]]}])
-    assert not result['ok'] and 'groß' in result['error'] and not target.exists(), result
+    assert not result['ok'] and 'too large' in result['error'] and not target.exists(), result
     out.append('oversized page refused with a message')
     return '; '.join(out)
 

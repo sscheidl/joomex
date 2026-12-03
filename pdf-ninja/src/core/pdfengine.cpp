@@ -89,7 +89,7 @@ LoadResult loadPdfFile(const QString& filePath, const PasswordCallback& password
     const pdf::PDFCatalog* catalog = document.getCatalog();
     if (catalog->getPageCount() == 0)
     {
-        result.errorMessage = QObject::tr("Das Dokument enthält keine Seiten.");
+        result.errorMessage = QObject::tr("The document contains no pages.");
         return result;
     }
 
@@ -179,10 +179,10 @@ static QString describeError(const pdf::PDFRenderError& error)
     switch (error.type)
     {
         case pdf::RenderErrorType::Error:
-            return QObject::tr("Fehler: %1").arg(error.message);
+            return QObject::tr("Error: %1").arg(error.message);
         case pdf::RenderErrorType::NotImplemented:
         case pdf::RenderErrorType::NotSupported:
-            return QObject::tr("Nicht unterstützt: %1").arg(error.message);
+            return QObject::tr("Not supported: %1").arg(error.message);
         default:
             return QString();
     }
@@ -197,7 +197,7 @@ void PageDrawContext::draw(QPainter* painter, int pageIndex, const QTransform& u
     {
         if (errors)
         {
-            errors->append(QObject::tr("Seite %1 existiert nicht.").arg(pageIndex + 1));
+            errors->append(QObject::tr("Page %1 does not exist.").arg(pageIndex + 1));
         }
         return;
     }

@@ -66,8 +66,12 @@ pdf4qt_core (static)          PDFDocumentReader · PDFRenderer/PDFPrecompiledPag
 * `PageView`: one page, zoom (fit width, whole page, 50–400 %, Ctrl+wheel), rectangle tool, select/move/resize with
   eight handles, delete, Esc (cancel drag → deselect → end tool), Page Up/Down. Drags smaller than 4 screen pixels
   are ignored.
-* `MainWindow`: menus, tool bar with text labels, status bar ("Seite x von y", "n Anonymisierungen vorgemerkt – erst
-  nach dem Speichern dauerhaft entfernt"), unsaved-changes prompt on open/close, password dialog, save flow.
+* `MainWindow`: menus, tool bar with text labels, status bar ("Page x of y", "n redactions – applied permanently when
+  saved"), unsaved-changes prompt on open/close, password dialog, save flow. Saving shows no information dialog
+  (owner's decision of 2026-12-03): only problems that block saving and errors are reported; graphics shared with
+  unmasked pages are accepted by the interface (what those pages show stays as shown). The About dialog shows the
+  version, a license note and a button for all license texts; with the branding graphics present (`assets/`,
+  `branding-assets.json`) it also shows the hero picture, and the EXE and windows carry the PDF Ninja icon.
 * No settings are stored; `QApplication` has no organization name; file dialogs start in the folder of the current
   file. (The Windows file dialog itself may remember recent folders in the user profile; this is Windows behaviour.)
 
@@ -134,6 +138,7 @@ The interface thread owns the model and the widgets. Rendering runs on the `Rend
 ## Known limits
 
 * Masks are rectangles in the orientation of the source page; rotated rectangles do not exist.
-* Shared images (logos, repeated scans) can only be confirmed, not partially anonymized.
+* Shared images (logos, repeated scans) stay on unmasked pages as they are; the export API reports them, the
+  interface does not ask (a part of such an image that is hidden on an unmasked page would also stay in the file).
 * Annotations of masked pages are rendered as pixels (as visible on screen); hidden annotations are not drawn.
 * Very large pages are refused instead of tiled vertically; horizontal bands keep memory bounded for normal sizes.

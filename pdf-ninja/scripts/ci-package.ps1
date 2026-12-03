@@ -151,7 +151,7 @@ Write-Host "Imports: $($imports -join ', ')"
 foreach ($run in @(@{ name = 'isolated'; r = $smoke }, @{ name = 'UNC'; r = $unc })) {
     $r = $run.r
     if ($r.report) {
-        Write-Host "Smoke $($run.name): exit $($r.exitCode), opened=$($r.report.opened) rendered=$($r.report.rendered) wall=$($r.wallMs) ms firstPage=$($r.report.firstPageMs) ms peak=$($r.report.peakWorkingSetMB) MB, $(@($r.report.modules).Count) modules, application $($r.report.applicationPath), working directory $($r.report.workingDirectory)"
+        Write-Host "Smoke $($run.name): exit $($r.exitCode), opened=$($r.report.opened) rendered=$($r.report.rendered) windowIcon=$($r.report.windowIcon) wall=$($r.wallMs) ms firstPage=$($r.report.firstPageMs) ms peak=$($r.report.peakWorkingSetMB) MB, $(@($r.report.modules).Count) modules, application $($r.report.applicationPath), working directory $($r.report.workingDirectory)"
     } else {
         Write-Host "Smoke $($run.name): exit $($r.exitCode), no report; $($r.error) $($r.note)"
     }
