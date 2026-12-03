@@ -92,12 +92,22 @@ jobs:
       - name: No error dialogs (a crashing test must end, not wait for a click)
         run: reg add "HKCU\Software\Microsoft\Windows\Windows Error Reporting" /v DontShowUI /t REG_DWORD /d 1 /f
 
+      - name: Start probe (diagnosis only; 60 s per program, thread stacks when one does not end)
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        timeout-minutes: 15
+        working-directory: pdf-ninja
+        run: |
+          python tests/fixtures/make_fixtures.py "$env:RUNNER_TEMP\probe-fixtures"
+          pwsh scripts/ci-hang-probe.ps1 -BuildDir build/windows-release -Fixtures "$env:RUNNER_TEMP\probe-fixtures"
+
       - name: Unit tests (QtTest)
         working-directory: pdf-ninja
         timeout-minutes: 30
         run: ctest --preset windows-release --verbose
 
       - name: Test tools (Poppler, qpdf from conda-forge; only for the checks)
+        if: ${{ !cancelled() }}
         continue-on-error: true
         run: |
           $tools = Join-Path $env:RUNNER_TEMP 'testtools'

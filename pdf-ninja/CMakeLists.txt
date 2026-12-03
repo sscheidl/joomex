@@ -19,6 +19,10 @@ if(MSVC)
     # One executable without the Visual C++ redistributable: static C/C++ runtime everywhere.
     set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
     add_compile_options(/utf-8 /permissive- /Zc:__cplusplus)
+    # Debug information in separate PDB files for stack traces in CI (not shipped). /Z7 does not change the generated
+    # code; only the PDB file name is embedded in the executable, no build path.
+    add_compile_options(/Z7)
+    add_link_options(/DEBUG /INCREMENTAL:NO /PDBALTPATH:%_PDB%)
 endif()
 
 if(NOT PDF_NINJA_PDF4QT_SOURCE_DIR)

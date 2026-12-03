@@ -43,6 +43,7 @@ def have(*tools: str) -> bool:
 
 def run(args: list, check: bool = True, **kw) -> subprocess.CompletedProcess:
     env = dict(os.environ, LANG='C.UTF-8', LC_ALL='C.UTF-8', QT_QPA_PLATFORM=os.environ.get('QT_QPA_PLATFORM', 'offscreen'))
+    kw.setdefault('timeout', 300)  # a hanging program fails the test instead of blocking the run
     p = subprocess.run([str(a) for a in args], capture_output=True, env=env, **kw)
     if check and p.returncode != 0:
         raise AssertionError(f'{args[0]} failed ({p.returncode}): {p.stderr.decode(errors="replace")[-500:]}')
