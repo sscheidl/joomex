@@ -15,6 +15,7 @@ import hashlib
 import json
 import os
 import platform
+import random
 import shutil
 import subprocess
 import sys
@@ -592,6 +593,88 @@ def t_p01():
             f"60 thumbnails (160 px, one process per page) {thumbs:.1f} s; peak RSS of a child process {peak} MB; {platform.processor() or platform.machine()}, {os.cpu_count()} CPUs")
 
 
+REVIEW_PIXELS = random.Random(7821).randbytes(64 * 64)   # the same synthetic image data as make_fixtures.py
+
+
+def kept_page_unchanged(source: Path, out: Path, page: int, tag: str) -> None:
+    a, b = render(source, page, 72, tag + 'i'), render(out, page, 72, tag + 'o')
+    assert a == b, f'kept page {page} renders differently'
+
+
+def t_r10():
+    m = markers('review-shared-content.pdf', 0)
+    pages = [{'source': 0, 'page': 0, 'masks': [m['TEST_HIDDEN_SHARED_41']]}, {'source': 0, 'page': 1}]
+    a = analyze(['review-shared-content.pdf'], pages)
+    assert a['blocking'] and 'same page content' in a['blocking'][0], a
+    result, out = export('r10', ['review-shared-content.pdf'], pages, acceptShared=True)
+    assert not result['ok'] and not out.exists(), result
+    return 'a kept page that shares a painting content stream with a redacted page (marker hidden by its CropBox) blocks saving; nothing written'
+
+
+def t_r11_r12():
+    require('pdftoppm', 'qpdf')
+    out_notes = []
+    for fixture, tag in (('review-inherited-image.pdf', 'r11'), ('review-different-encoding.pdf', 'r12')):
+        m = markers(fixture, 0)
+        pages = [{'source': 0, 'page': 0, 'masks': [m['IMAGE']]}, {'source': 0, 'page': 1}]
+        assert REVIEW_PIXELS in decompressed(FX / fixture), 'fixture must contain the pixels'
+        result, out = export(tag, [fixture], pages, acceptShared=True)
+        assert result['ok'], result
+        assert REVIEW_PIXELS not in decompressed(out), f'{fixture}: original pixels still in the output'
+        kept_page_unchanged(FX / fixture, out, 2, tag)
+        out_notes.append(fixture)
+    return ('image only in inherited resources / differently encoded copy listed but not drawn on the kept page: '
+            'decoded pixels absent from the output, kept page renders identically')
+
+
+def t_r13():
+    require('pdftoppm', 'qpdf')
+    m = markers('scan-shared-content.pdf', 0)
+    pages = [{'source': 0, 'page': 0, 'masks': [m['TEST_SCAN_1']]}, {'source': 0, 'page': 1}]
+    assert not analyze(['scan-shared-content.pdf'], pages)['blocking']
+    result, out = export('r13', ['scan-shared-content.pdf'], pages)
+    assert result['ok'], result
+    kept_page_unchanged(FX / 'scan-shared-content.pdf', out, 2, 'r13')
+    return 'scanner layout (one content stream "q cm /Im0 Do Q" for all pages, own image per page) stays allowed; kept page unchanged'
+
+
+def t_r14():
+    m = markers('render-error.pdf', 0)
+    result, out = export('r14', ['render-error.pdf'], [{'source': 0, 'page': 0, 'masks': [m['TEST_RENDER_ERROR_51']]}])
+    assert not result['ok'] and 'could not be drawn completely' in result['error'] and not out.exists(), result
+    return 'a redacted page with a render error of the engine is not saved (clear message, nothing written)'
+
+
+def t_r15():
+    require('pdftoppm')
+    m = markers('tiny.pdf', 0)
+    result, out = export('r15', ['tiny.pdf'], [{'source': 0, 'page': 0, 'masks': [m['BLACK']]}])
+    assert result['ok'], result
+    return 'page lower than 16 pixels at 300 dpi is rasterized (one band)'
+
+
+def t_s03():
+    first, out1 = export('s03-first', ['geometry.pdf'], [{'source': 0, 'page': 0, 'masks': [[20, 100, 100, 150]]}])
+    assert first['ok'], first
+    original = FX / 'geometry.pdf'
+    before = sha(original)
+    # Second save of the saved file (now the only source), the original is protected by the session.
+    job = {'sources': [str(out1)], 'pages': [{'source': 0, 'page': 0, 'masks': [[20, 100, 100, 150]]}],
+           'overwrite': True, 'protected': [str(original)], 'replaceable': str(out1)}
+    job_path = WORK / 's03.json'
+    job_path.write_text(json.dumps(job))
+    r = tool('export', job_path, original, check=False)
+    assert not r['ok'] and 'original' in r['error'] and sha(original) == before, 'original replaced after a save'
+    r = tool('export', job_path, out1, check=False)
+    assert r['ok'], f'own output could not be saved again: {r}'
+    job['replaceable'] = str(original)   # a protected file never becomes replaceable
+    job_path.write_text(json.dumps(job))
+    r = tool('export', job_path, original, check=False)
+    assert not r['ok'] and sha(original) == before, 'protected original replaced through "replaceable"'
+    return ('originals stay protected after a save (also with overwrite allowed and when named "replaceable"); '
+            'the session output can be saved again')
+
+
 def main() -> int:
     global TOOL, WORK, FX, MANIFEST
     parser = argparse.ArgumentParser()
@@ -619,7 +702,13 @@ def main() -> int:
     record('R08', 'shared image resources', t_r08)
     record('R09', 're-open, sizes, orientation, content outside masks', t_r09)
     record('U02', 'reorder, rotate, import, delete (export path)', t_u02)
+    record('R10', 'review A1-C1: shared content stream with hidden marker', t_r10)
+    record('R11', 'review A1-C1/A1-C2: inherited and differently encoded image copies', t_r11_r12)
+    record('R13', 'scanner layout with one shared content stream', t_r13)
+    record('R14', 'review A1-H2: render error on a redacted page', t_r14)
+    record('R15', 'page lower than one band', t_r15)
     record('S01', 'write errors, original protection', t_s01)
+    record('S03', 'review A1-C3: originals protected after a save', t_s03)
     record('S02', 'damaged, encrypted, signed, oversized', t_s02)
     record('P01', '60-page scan', t_p01)
 

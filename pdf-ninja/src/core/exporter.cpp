@@ -13,6 +13,7 @@
 #include "pdfdocumentwriter.h"
 #include "pdfoptimizer.h"
 #include "pdfpage.h"
+#include "pdfparser.h"
 #include "pdfsecurityhandler.h"
 
 #include <QCryptographicHash>
@@ -90,10 +91,12 @@ static pdf::PageRotation toPageRotation(int quarter)
 struct PageContent
 {
     std::set<std::pair<qint64, qint64>> streamIds;      ///< object number, generation
-    std::set<QByteArray> streamHashes;                  ///< SHA-256 of the raw stream data (streams >= 32 bytes)
+    std::set<QByteArray> streamHashes;                  ///< SHA-256 of the raw and of the decoded data (>= 32 bytes)
     std::set<std::pair<qint64, qint64>> graphicIds;     ///< image and form XObjects
-    std::set<QByteArray> graphicHashes;                 ///< image and form XObjects >= 256 bytes
+    std::set<QByteArray> graphicHashes;                 ///< image and form XObjects >= 256 bytes (raw and decoded)
     std::set<QByteArray> strings;                       ///< PDF strings of at least 4 bytes
+    std::set<std::pair<qint64, qint64>> paintingContentIds; ///< page content streams that paint by themselves
+    std::set<QByteArray> paintingContentHashes;          ///< their decoded data (SHA-256)
 };
 
 static constexpr qsizetype MIN_HASHED_STREAM = 32;
@@ -103,6 +106,126 @@ static constexpr qsizetype MIN_STRING = 4;
 static QByteArray sha256(const QByteArray& data)
 {
     return QCryptographicHash::hash(data, QCryptographicHash::Sha256);
+}
+
+/// What a content stream does: the names it draws with "Do", and whether it paints by itself (text, paths, inline
+/// images, shadings). Uses the engine's lexer, skips inline image data like the renderer. Returns false when the
+/// stream cannot be parsed; callers then treat it as painting and keep every resource.
+struct ContentUse
+{
+    std::set<QByteArray> drawnNames;
+    bool paints = false;
+};
+
+/// Decoded stream data. The engine throws on damaged data (seen with the synthetic render-error case); then \p ok
+/// is false and the result is empty.
+template <typename Source>
+static QByteArray decodeStream(const Source& source, const pdf::PDFStream* stream, bool* ok = nullptr)
+{
+    try
+    {
+        QByteArray data = source.getDecodedStream(stream);
+        if (ok)
+        {
+            *ok = true;
+        }
+        return data;
+    }
+    catch (const std::exception&)
+    {
+        if (ok)
+        {
+            *ok = false;
+        }
+        return QByteArray();
+    }
+}
+
+static bool analyzeContent(const QByteArray& content, ContentUse& use)
+{
+    static const std::set<QByteArray> painting = { "Tj", "TJ", "'", "\"", "S", "s", "f", "F", "f*", "B", "B*",
+                                                   "b", "b*", "sh", "BI" };
+    try
+    {
+        pdf::PDFLexicalAnalyzer lexer(content.constBegin(), content.constEnd());
+        bool previousIsName = false;
+        QByteArray previousName;
+        while (true)
+        {
+            const pdf::PDFLexicalAnalyzer::Token token = lexer.fetch();
+            if (token.type == pdf::PDFLexicalAnalyzer::TokenType::EndOfFile)
+            {
+                break;
+            }
+            if (token.type == pdf::PDFLexicalAnalyzer::TokenType::Command)
+            {
+                const QByteArray command = token.data.toByteArray();
+                if (painting.count(command))
+                {
+                    use.paints = true;
+                }
+                if (command == "Do" && previousIsName)
+                {
+                    use.drawnNames.insert(previousName);
+                }
+                else if (command == "BI")
+                {
+                    const pdf::PDFInteger id = lexer.findSubstring("ID", lexer.pos());
+                    const pdf::PDFInteger ei = id < 0 ? -1 : lexer.findSubstring("EI", id + 2);
+                    if (ei < 0)
+                    {
+                        return false;
+                    }
+                    lexer.seek(ei + 2);
+                }
+            }
+            previousIsName = token.type == pdf::PDFLexicalAnalyzer::TokenType::Name;
+            if (previousIsName)
+            {
+                previousName = token.data.toByteArray();
+            }
+        }
+    }
+    catch (const std::exception&)
+    {
+        return false;
+    }
+    return true;
+}
+
+/// The content streams of a page (/Contents is a stream or an array of streams).
+static std::vector<pdf::PDFObjectReference> contentReferences(const pdf::PDFObjectStorage& storage, const pdf::PDFObject& contents)
+{
+    std::vector<pdf::PDFObjectReference> references;
+    if (contents.isReference())
+    {
+        const pdf::PDFObject& target = storage.getObject(contents);
+        if (target.isArray())
+        {
+            for (size_t i = 0; i < target.getArray()->getCount(); ++i)
+            {
+                if (target.getArray()->getItem(i).isReference())
+                {
+                    references.push_back(target.getArray()->getItem(i).getReference());
+                }
+            }
+        }
+        else
+        {
+            references.push_back(contents.getReference());
+        }
+    }
+    else if (contents.isArray())
+    {
+        for (size_t i = 0; i < contents.getArray()->getCount(); ++i)
+        {
+            if (contents.getArray()->getItem(i).isReference())
+            {
+                references.push_back(contents.getArray()->getItem(i).getReference());
+            }
+        }
+    }
+    return references;
 }
 
 static bool isPageNode(const pdf::PDFObjectStorage& storage, const pdf::PDFObject& object)
@@ -145,6 +268,31 @@ static PageContent collectPageContent(const pdf::PDFDocument& document, int page
     // Inherited resources are part of the page even when they are stored in a page tree node.
     stack.push_back(page->getResources());
 
+    // Page content streams that paint by themselves (text, paths, ...): sharing one with another page shares
+    // everything it draws, also what the other page's boxes hide (review finding A1-C1).
+    // (PDFPage::getContents() is already resolved; the references are read from the page dictionary.)
+    const pdf::PDFDictionary* pageDictionary = storage.getDictionaryFromObject(storage.getObject(start));
+    const pdf::PDFObject contentsEntry = pageDictionary ? pageDictionary->get("Contents") : pdf::PDFObject();
+    for (const pdf::PDFObjectReference& reference : contentReferences(storage, contentsEntry))
+    {
+        const pdf::PDFObject& object = storage.getObject(reference);
+        if (!object.isStream())
+        {
+            continue;
+        }
+        bool decodedOk = false;
+        const QByteArray decoded = decodeStream(document, object.getStream(), &decodedOk);
+        ContentUse use;
+        if (!decodedOk || !analyzeContent(decoded, use) || use.paints)
+        {
+            content.paintingContentIds.insert({ reference.objectNumber, reference.generation });
+            if (decodedOk)
+            {
+                content.paintingContentHashes.insert(sha256(decoded));
+            }
+        }
+    }
+
     auto pushValue = [&](const pdf::PDFObject& value)
     {
         if (value.isReference())
@@ -164,18 +312,26 @@ static PageContent collectPageContent(const pdf::PDFDocument& document, int page
             {
                 const pdf::PDFStream* stream = target.getStream();
                 const QByteArray& raw = *stream->getContent();
+                // Decoded data as well: the same data can be stored with another encoding (review finding A1-C2).
+                const QByteArray decoded = decodeStream(document, stream);
                 content.streamIds.insert({ reference.objectNumber, reference.generation });
-                if (raw.size() >= MIN_HASHED_STREAM)
+                for (const QByteArray* data : { &raw, &decoded })
                 {
-                    content.streamHashes.insert(sha256(raw));
+                    if (data->size() >= MIN_HASHED_STREAM)
+                    {
+                        content.streamHashes.insert(sha256(*data));
+                    }
                 }
                 const pdf::PDFObject& subtype = storage.getObject(stream->getDictionary()->get("Subtype"));
                 if (subtype.isName() && (subtype.getString() == "Image" || subtype.getString() == "Form"))
                 {
                     content.graphicIds.insert({ reference.objectNumber, reference.generation });
-                    if (raw.size() >= MIN_HASHED_GRAPHIC)
+                    for (const QByteArray* data : { &raw, &decoded })
                     {
-                        content.graphicHashes.insert(sha256(raw));
+                        if (data->size() >= MIN_HASHED_GRAPHIC)
+                        {
+                            content.graphicHashes.insert(sha256(*data));
+                        }
                     }
                 }
             }
@@ -241,7 +397,7 @@ static QString pageList(const std::vector<int>& numbers)
     return parts.join(QStringLiteral(", "));
 }
 
-ExportAnalysis analyzeExport(const ExportJob& job)
+static ExportAnalysis analyzeExportUnguarded(const ExportJob& job)
 {
     ExportAnalysis analysis;
 
@@ -289,6 +445,7 @@ ExportAnalysis analyzeExport(const ExportJob& job)
 
         std::vector<int> duplicates;
         std::vector<int> sharing;
+        std::vector<int> sharedContent;
         for (int j = 0; j < int(job.pages.size()); ++j)
         {
             const ExportJob::Page& kept = job.pages[j];
@@ -302,6 +459,23 @@ ExportAnalysis analyzeExport(const ExportJob& job)
                 continue;
             }
             const PageContent& keptContent = contents.at({ kept.source, kept.sourcePage });
+            bool contentShared = false;
+            if (kept.source == masked.source)
+            {
+                for (const auto& id : maskedContent.paintingContentIds)
+                {
+                    contentShared = contentShared || keptContent.paintingContentIds.count(id) > 0;
+                }
+            }
+            for (const QByteArray& hash : maskedContent.paintingContentHashes)
+            {
+                contentShared = contentShared || keptContent.paintingContentHashes.count(hash) > 0;
+            }
+            if (contentShared)
+            {
+                sharedContent.push_back(j + 1);
+                continue;
+            }
             bool shared = false;
             if (kept.source == masked.source)
             {
@@ -333,6 +507,12 @@ ExportAnalysis analyzeExport(const ExportJob& job)
             analysis.blocking << QObject::tr("Page %1 is redacted, but the same original page appears again as page %2 without these "
                                              "redactions. Redact or delete page %2.")
                                      .arg(i + 1).arg(pageList(duplicates));
+        }
+        if (!sharedContent.empty())
+        {
+            analysis.blocking << QObject::tr("Page %2 uses the same page content as redacted page %1, including parts "
+                                             "that may be hidden on page %2. Redact page %2 as well or delete it.")
+                                     .arg(i + 1).arg(pageList(sharedContent));
         }
         if (!sharing.empty())
         {
@@ -529,8 +709,152 @@ static void removeKeys(pdf::PDFDocumentBuilder& builder, pdf::PDFObjectReference
     builder.setObject(reference, pdf::PDFObject::createDictionary(std::move(dictionaryBuilder)));
 }
 
-/// Document wide clean-up of an anonymizing export (see docs/ARCHITECTURE.md, "Clean-up").
-static pdf::PDFDocument anonymizeAssembledDocument(const pdf::PDFDocument& assembled)
+static bool isForm(const pdf::PDFObjectStorage& storage, const pdf::PDFObject& object)
+{
+    if (!object.isStream())
+    {
+        return false;
+    }
+    const pdf::PDFObject& subtype = storage.getObject(object.getStream()->getDictionary()->get("Subtype"));
+    return subtype.isName() && subtype.getString() == "Form";
+}
+
+/// Keeps in \p resourcesObject only the XObjects that are drawn (\p drawn, plus what forms without own resources
+/// draw with them); forms with own resources are pruned the same way. Returns the new resources (a direct
+/// dictionary) or the unchanged object. Whenever a content stream cannot be parsed, everything is kept.
+static pdf::PDFObject pruneXObjects(pdf::PDFDocumentBuilder& builder, const pdf::PDFObject& resourcesObject,
+                                    std::set<QByteArray> drawn, std::set<pdf::PDFObjectReference>& visitedForms, int depth)
+{
+    const pdf::PDFObjectStorage* storage = builder.getStorage();
+    const pdf::PDFObject resolvedResources = storage->getObject(resourcesObject);   // copies keep the data alive
+    if (!resolvedResources.isDictionary() || depth > 16)
+    {
+        return resourcesObject;
+    }
+    const pdf::PDFDictionary* resources = resolvedResources.getDictionary();
+    const pdf::PDFObject resolvedXObjects = storage->getObject(resources->get("XObject"));
+    if (!resolvedXObjects.isDictionary())
+    {
+        return resourcesObject;
+    }
+    const pdf::PDFDictionary* xobjects = resolvedXObjects.getDictionary();
+
+    // Forms without own resources draw with these resources.
+    std::vector<QByteArray> queue(drawn.begin(), drawn.end());
+    while (!queue.empty())
+    {
+        const QByteArray name = queue.back();
+        queue.pop_back();
+        const pdf::PDFObject form = storage->getObject(xobjects->get(name));
+        if (!isForm(*storage, form) || form.getStream()->getDictionary()->hasKey("Resources"))
+        {
+            continue;
+        }
+        ContentUse use;
+        bool decodedOk = false;
+        const QByteArray formContent = decodeStream(builder, form.getStream(), &decodedOk);
+        if (!decodedOk || !analyzeContent(formContent, use))
+        {
+            return resourcesObject;
+        }
+        for (const QByteArray& inner : use.drawnNames)
+        {
+            if (drawn.insert(inner).second)
+            {
+                queue.push_back(inner);
+            }
+        }
+    }
+
+    // Forms with own resources: the same for their resources (every form object once).
+    for (const QByteArray& name : drawn)
+    {
+        const pdf::PDFObject& value = xobjects->get(name);
+        if (!value.isReference() || visitedForms.count(value.getReference()))
+        {
+            continue;
+        }
+        visitedForms.insert(value.getReference());
+        const pdf::PDFObject form = storage->getObject(value);
+        if (!isForm(*storage, form) || !form.getStream()->getDictionary()->hasKey("Resources"))
+        {
+            continue;
+        }
+        ContentUse use;
+        bool decodedOk = false;
+        const QByteArray formContent = decodeStream(builder, form.getStream(), &decodedOk);
+        if (!decodedOk || !analyzeContent(formContent, use))
+        {
+            continue;
+        }
+        const pdf::PDFObject& formResources = form.getStream()->getDictionary()->get("Resources");
+        pdf::PDFObject pruned = pruneXObjects(builder, formResources, use.drawnNames, visitedForms, depth + 1);
+        if (!(pruned == formResources))
+        {
+            pdf::PDFDictionaryBuilder formDictionary(*form.getStream()->getDictionary());
+            formDictionary.setEntry(pdf::PDFInplaceOrMemoryString("Resources"), std::move(pruned));
+            QByteArray data = *form.getStream()->getContent();
+            builder.setObject(value.getReference(), pdf::PDFObject::createStream(pdf::PDFStream(std::move(formDictionary), std::move(data))));
+        }
+    }
+
+    pdf::PDFDictionaryBuilder kept;
+    for (size_t i = 0; i < xobjects->getCount(); ++i)
+    {
+        if (drawn.count(xobjects->getKey(i).getString()))
+        {
+            kept.addEntry(pdf::PDFInplaceOrMemoryString(xobjects->getKey(i).getString()), xobjects->getValue(i));
+        }
+    }
+    if (kept.getCount() == xobjects->getCount())
+    {
+        return resourcesObject;
+    }
+    pdf::PDFDictionaryBuilder newResources(*resources);
+    newResources.setEntry(pdf::PDFInplaceOrMemoryString("XObject"), pdf::PDFObject::createDictionary(std::move(kept)));
+    return pdf::PDFObject::createDictionary(std::move(newResources));
+}
+
+/// A retained page keeps only the XObjects it draws (review findings A1-C1, A1-C2): images or forms that are
+/// inherited from the page tree or listed but never drawn could hold content of a redacted page.
+static void pruneUndrawnXObjects(pdf::PDFDocumentBuilder& builder, pdf::PDFObjectReference pageReference,
+                                 std::set<pdf::PDFObjectReference>& visitedForms)
+{
+    const pdf::PDFObjectStorage* storage = builder.getStorage();
+    const pdf::PDFObject pageObject = builder.getObjectByReference(pageReference);
+    if (!pageObject.isDictionary())
+    {
+        return;
+    }
+    const pdf::PDFDictionary* page = pageObject.getDictionary();
+    ContentUse use;
+    for (const pdf::PDFObjectReference& reference : contentReferences(*storage, page->get("Contents")))
+    {
+        const pdf::PDFObject content = storage->getObject(reference);
+        if (!content.isStream())
+        {
+            continue;
+        }
+        bool decodedOk = false;
+        const QByteArray data = decodeStream(builder, content.getStream(), &decodedOk);
+        if (!decodedOk || !analyzeContent(data, use))
+        {
+            return;
+        }
+    }
+    const pdf::PDFObject& resources = page->get("Resources");
+    pdf::PDFObject pruned = pruneXObjects(builder, resources, use.drawnNames, visitedForms, 0);
+    if (!(pruned == resources))
+    {
+        pdf::PDFDictionaryBuilder pageDictionary(*page);
+        pageDictionary.setEntry(pdf::PDFInplaceOrMemoryString("Resources"), std::move(pruned));
+        builder.setObject(pageReference, pdf::PDFObject::createDictionary(std::move(pageDictionary)));
+    }
+}
+
+/// Document wide clean-up of an anonymizing export (see docs/ARCHITECTURE.md, "Clean-up"). \p rasterized tells for
+/// every page of the result whether it is a new raster page.
+static pdf::PDFDocument anonymizeAssembledDocument(const pdf::PDFDocument& assembled, const std::vector<bool>& rasterized)
 {
     pdf::PDFDocumentBuilder builder(&assembled);
     builder.flattenPageTree();
@@ -609,6 +933,16 @@ static pdf::PDFDocument anonymizeAssembledDocument(const pdf::PDFDocument& assem
         }
     }
 
+    // 3b. Retained pages keep only the XObjects they draw.
+    std::set<pdf::PDFObjectReference> visitedForms;
+    for (size_t index = 0; index < pages.size(); ++index)
+    {
+        if (index >= rasterized.size() || !rasterized[index])
+        {
+            pruneUndrawnXObjects(builder, pages[index], visitedForms);
+        }
+    }
+
     pdf::PDFDocument cleaned = builder.build();
 
     // 4. Engine sanitizer: document information, metadata streams, outline, embedded files, search index,
@@ -643,9 +977,16 @@ static void collectDocumentContent(const pdf::PDFDocument& document, std::set<QB
     {
         const pdf::PDFObject& object = storage.getObjects()[i].object;
         const pdf::PDFObjectReference reference(pdf::PDFInteger(i), storage.getObjects()[i].generation);
-        if (object.isStream() && object.getStream()->getContent()->size() >= MIN_HASHED_STREAM)
+        if (object.isStream())
         {
-            streamHashes.insert(sha256(*object.getStream()->getContent()));
+            const QByteArray decoded = decodeStream(document, object.getStream());
+            for (const QByteArray* data : { object.getStream()->getContent(), &decoded })
+            {
+                if (data->size() >= MIN_HASHED_STREAM)
+                {
+                    streamHashes.insert(sha256(*data));
+                }
+            }
         }
         if (orphanPages && object.isDictionary() && !finalPages.count(reference))
         {
@@ -686,19 +1027,31 @@ static void collectDocumentContent(const pdf::PDFDocument& document, std::set<QB
 /// Leak check of an anonymizing export: nothing that belongs only to a rasterized source page may be in the result.
 static QString checkForLeaks(const ExportJob& job, const pdf::PDFDocument& result)
 {
+    // Everything of the redacted source pages ...
     std::set<QByteArray> maskedStreams, maskedStrings, keptStreams, keptStrings;
     std::set<std::pair<SourceId, int>> done;
     for (const ExportJob::Page& page : job.pages)
     {
-        if (!done.insert({ page.source, page.sourcePage * 2 + (page.masks.empty() ? 0 : 1) }).second)
+        if (page.masks.empty() || !done.insert({ page.source, page.sourcePage }).second)
         {
             continue;
         }
         const PageContent content = collectPageContent(*job.documents.at(page.source), page.sourcePage);
-        auto& streams = page.masks.empty() ? keptStreams : maskedStreams;
-        auto& strings = page.masks.empty() ? keptStrings : maskedStrings;
-        streams.insert(content.streamHashes.begin(), content.streamHashes.end());
-        strings.insert(content.strings.begin(), content.strings.end());
+        maskedStreams.insert(content.streamHashes.begin(), content.streamHashes.end());
+        maskedStrings.insert(content.strings.begin(), content.strings.end());
+    }
+    // ... may only be in the result where a retained page of the result really holds it (review finding A1-C1: the
+    // retained pages of the sources could hold more than the result keeps after pruning).
+    // The new raster pages are generated and checked by PDF Ninja: data equal to them is what they show (for
+    // example the same image when an already redacted file is redacted again), not a leftover.
+    for (size_t i = 0; i < job.pages.size() && i < result.getCatalog()->getPageCount(); ++i)
+    {
+        const PageContent content = collectPageContent(result, int(i));
+        keptStreams.insert(content.streamHashes.begin(), content.streamHashes.end());
+        if (job.pages[i].masks.empty())
+        {
+            keptStrings.insert(content.strings.begin(), content.strings.end());
+        }
     }
 
     std::set<QByteArray> resultStreams, resultStrings;
@@ -816,9 +1169,15 @@ ExportResult buildExportDocument(const ExportJob& job, const ExportOptions& opti
             result.error = raster.error;
             return result;
         }
-        for (const QString& error : raster.renderErrors)
+        // A page that the engine could not draw completely is not saved (review finding A1-H2): content next to
+        // the redacted areas could be missing in the new image.
+        if (!raster.renderErrors.isEmpty())
         {
-            result.warnings << QObject::tr("Page %1: %2").arg(i + 1).arg(error);
+            QStringList errors = raster.renderErrors.mid(0, 5);
+            result.error = QObject::tr("Page %1 could not be drawn completely, so content next to the redacted areas "
+                                       "could be missing. Nothing was saved.\n\n%2")
+                               .arg(i + 1).arg(errors.join(QLatin1Char('\n')));
+            return result;
         }
         result.statistics.dpis << raster.image.dpi;
         rasterIndexOfJobPage[i] = int(rasterPages.size());
@@ -901,7 +1260,12 @@ ExportResult buildExportDocument(const ExportJob& job, const ExportOptions& opti
         {
             progress(step, totalSteps, QObject::tr("Cleaning and checking the document …"));
         }
-        document = anonymizeAssembledDocument(document);
+        std::vector<bool> rasterized;
+        for (const ExportJob::Page& page : job.pages)
+        {
+            rasterized.push_back(!page.masks.empty());
+        }
+        document = anonymizeAssembledDocument(document, rasterized);
         const QString leak = checkForLeaks(job, document);
         if (!leak.isEmpty())
         {
@@ -975,7 +1339,7 @@ QString verifyWrittenDocument(const ExportJob& job, const pdf::PDFDocument& writ
                                                       ? storage.getObject(contents.getArray()->getItem(0))
                                                       : contents;
             structureOk = contentObject.isStream() &&
-                          written.getDecodedStream(contentObject.getStream()).trimmed() ==
+                          decodeStream(written, contentObject.getStream()).trimmed() ==
                               rasterContentStream(source.displaySize(0)).trimmed();
         }
         if (!structureOk)
@@ -987,20 +1351,85 @@ QString verifyWrittenDocument(const ExportJob& job, const pdf::PDFDocument& writ
     return QString();
 }
 
+static ExportResult exportPdfUnguarded(const ExportJob& job, const QString& targetPath, const ExportOptions& options,
+                                       const ExportProgress& progress, const std::atomic_bool* cancel);
+
+// The engine reports some damaged input with exceptions; analysis and export turn them into messages instead of
+// ending the program.
+ExportAnalysis analyzeExport(const ExportJob& job)
+{
+    QString message;
+    try
+    {
+        return analyzeExportUnguarded(job);
+    }
+    catch (const pdf::PDFException& error)
+    {
+        message = error.getMessage();
+    }
+    catch (const std::exception& error)
+    {
+        message = QString::fromLocal8Bit(error.what());
+    }
+    ExportAnalysis analysis;
+    analysis.blocking << QObject::tr("The document could not be analysed (%1). It cannot be saved.").arg(message);
+    return analysis;
+}
+
 ExportResult exportPdf(const ExportJob& job, const QString& targetPath, const ExportOptions& options,
                        const ExportProgress& progress, const std::atomic_bool* cancel)
+{
+    QString message;
+    try
+    {
+        return exportPdfUnguarded(job, targetPath, options, progress, cancel);
+    }
+    catch (const pdf::PDFException& error)
+    {
+        message = error.getMessage();
+    }
+    catch (const std::exception& error)
+    {
+        message = QString::fromLocal8Bit(error.what());
+    }
+    ExportResult result;
+    result.error = QObject::tr("The document could not be processed (%1). Nothing was saved.").arg(message);
+    return result;
+}
+
+static ExportResult exportPdfUnguarded(const ExportJob& job, const QString& targetPath, const ExportOptions& options,
+                                       const ExportProgress& progress, const std::atomic_bool* cancel)
 {
     QElapsedTimer timer;
     timer.start();
 
-    for (const auto& [id, path] : job.sourcePaths)
+    // Protected files: the originals of the session and the sources of the job (except the session's own output).
+    // Checked here and again immediately before the file is moved into place (review findings A1-C3, A1-H1).
+    auto targetIsProtected = [&]() -> bool
     {
-        if (isSameFile(path, targetPath) && !options.allowReplacingSource)
+        for (const QString& path : options.protectedPaths)
         {
-            ExportResult refused;
-            refused.error = QObject::tr("The original file is never overwritten. Please choose another name.");
-            return refused;
+            if (isSameFile(path, targetPath))
+            {
+                return true;
+            }
         }
+        const bool ownOutput = !options.replaceableOutput.isEmpty() && isSameFile(options.replaceableOutput, targetPath);
+        for (const auto& [id, path] : job.sourcePaths)
+        {
+            if (!ownOutput && isSameFile(path, targetPath))
+            {
+                return true;
+            }
+        }
+        return false;
+    };
+    const QString protectedMessage = QObject::tr("The original file is never overwritten. Please choose another name.");
+    if (targetIsProtected())
+    {
+        ExportResult refused;
+        refused.error = protectedMessage;
+        return refused;
     }
 
     std::shared_ptr<pdf::PDFDocument> document;
@@ -1021,16 +1450,31 @@ ExportResult exportPdf(const ExportJob& job, const QString& targetPath, const Ex
         progress(1, 1, QObject::tr("Writing and checking the file …"));
     }
 
+    // Cancelling is possible until the file is moved into place (review finding A1-M1).
+    bool cancelledWhileWriting = false;
+    auto cancelled = [&]() -> bool
+    {
+        cancelledWhileWriting = cancelledWhileWriting || (cancel && cancel->load());
+        return cancelledWhileWriting;
+    };
     const SafeWriteResult written = writeFileAtomically(
         targetPath, options.allowOverwrite,
         [&](QIODevice* device) -> QString
         {
             pdf::PDFDocumentWriter writer(nullptr);
             const pdf::PDFOperationResult writeResult = writer.write(device, document.get());
+            if (cancelled())
+            {
+                return QObject::tr("Cancelled.");
+            }
             return writeResult ? QString() : writeResult.getErrorMessage();
         },
         [&](const QString& temporaryPath) -> QString
         {
+            if (cancelled())
+            {
+                return QObject::tr("Cancelled.");
+            }
             pdf::PDFDocumentReader reader(nullptr, [](bool* ok) { *ok = false; return QString(); }, false, false);
             const pdf::PDFDocument reopened = reader.readFromFile(temporaryPath);
             if (reader.getReadingResult() != pdf::PDFDocumentReader::Result::OK)
@@ -1043,12 +1487,23 @@ ExportResult exportPdf(const ExportJob& job, const QString& targetPath, const Ex
             {
                 return structure;
             }
-            return job.anonymizing() ? checkForLeaks(job, reopened) : QString();
+            const QString leak = job.anonymizing() ? checkForLeaks(job, reopened) : QString();
+            if (!leak.isEmpty())
+            {
+                return leak;
+            }
+            // Last point before the move: cancelled? Has the target become a protected file meanwhile?
+            if (cancelled())
+            {
+                return QObject::tr("Cancelled.");
+            }
+            return targetIsProtected() ? protectedMessage : QString();
         });
 
     if (!written.ok)
     {
         result.ok = false;
+        result.cancelled = cancelledWhileWriting;
         result.error = written.error;
         return result;
     }
