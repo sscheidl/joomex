@@ -387,6 +387,13 @@ void PageView::paintEvent(QPaintEvent*)
         painter.setPen(QPen(accent, 1, Qt::DashLine));
         painter.drawRect(r.adjusted(0, 0, -1, -1));
     }
+    if (hasFocus())
+    {
+        // Visible keyboard focus.
+        painter.setBrush(Qt::NoBrush);
+        painter.setPen(QPen(palette().color(QPalette::Highlight), 2));
+        painter.drawRect(QRectF(viewport()->rect()).adjusted(1, 1, -1, -1));
+    }
     const QRectF selected = (m_drag == Drag::Move || m_drag == Drag::Resize) ? dragViewRect() : selectedMaskViewRect();
     if (!selected.isNull())
     {
@@ -594,6 +601,13 @@ void PageView::focusOutEvent(QFocusEvent* event)
 {
     cancelDrag();
     QAbstractScrollArea::focusOutEvent(event);
+    viewport()->update();
+}
+
+void PageView::focusInEvent(QFocusEvent* event)
+{
+    QAbstractScrollArea::focusInEvent(event);
+    viewport()->update();
 }
 
 } // namespace pdfninja

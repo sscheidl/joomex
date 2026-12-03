@@ -63,6 +63,11 @@ QImage RenderService::image(const RenderKey& key, bool highPriority)
     {
         return *cached;
     }
+    if (highPriority)
+    {
+        std::lock_guard<std::mutex> lock(m_wantedView->mutex);
+        m_wantedView->key = key;
+    }
     if (m_pending.contains(key) || !m_contexts.count(key.source) || key.size.isEmpty())
     {
         return QImage();
@@ -77,18 +82,29 @@ QImage RenderService::image(const RenderKey& key, bool highPriority)
     std::shared_ptr<PageDrawContext> context = m_contexts[key.source];
     const PageGeometry geometry = geometries[size_t(key.page)];
     const quint64 generation = m_generation;
+    std::shared_ptr<WantedView> wanted = m_wantedView;
     QPointer<RenderService> self(this);
-    m_pool.start([self, context, geometry, key, generation]()
+    m_pool.start([self, context, geometry, key, generation, highPriority, wanted]()
                  {
+                     bool render = true;
+                     if (highPriority)
+                     {
+                         std::lock_guard<std::mutex> lock(wanted->mutex);
+                         render = (wanted->key == key);
+                     }
                      QStringList errors;
-                     QImage image = context->render(key.page, geometry, key.quarter, key.size, &errors);
+                     QImage image;
+                     if (render)
+                     {
+                         image = context->render(key.page, geometry, key.quarter, key.size, &errors);
+                     }
                      if (self)
                      {
-                         QMetaObject::invokeMethod(self, [self, generation, key, image]()
+                         QMetaObject::invokeMethod(self, [self, generation, key, image, render]()
                                                    {
                                                        if (self)
                                                        {
-                                                           self->finished(generation, key, image);
+                                                           self->finished(generation, key, image, !render);
                                                        }
                                                    }, Qt::QueuedConnection);
                      }
@@ -115,18 +131,32 @@ QImage RenderService::anyCachedImage(SourceId source, int page, int quarter) con
     return best;
 }
 
-void RenderService::finished(quint64 generation, RenderKey key, QImage image)
+void RenderService::finished(quint64 generation, RenderKey key, QImage rendered, bool skipped)
 {
     if (generation != m_generation)
     {
         return;
     }
     m_pending.remove(key);
-    if (!image.isNull())
+    if (skipped)
     {
-        m_cache.insert(key, new QImage(image), int(std::min<qsizetype>(image.sizeInBytes(), INT_MAX)));
+        // The view asked for this key again while the skipped job was waiting: schedule it now.
+        bool wantedAgain = false;
+        {
+            std::lock_guard<std::mutex> lock(m_wantedView->mutex);
+            wantedAgain = (m_wantedView->key == key);
+        }
+        if (wantedAgain)
+        {
+            this->image(key, true);
+        }
+        return;
     }
-    Q_EMIT imageReady(key, image);
+    if (!rendered.isNull())
+    {
+        m_cache.insert(key, new QImage(rendered), int(std::min<qsizetype>(rendered.sizeInBytes(), INT_MAX)));
+    }
+    Q_EMIT imageReady(key, rendered);
 }
 
 } // namespace pdfninja

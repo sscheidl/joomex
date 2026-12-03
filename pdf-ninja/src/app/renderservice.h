@@ -12,6 +12,7 @@
 #include <QThreadPool>
 
 #include <memory>
+#include <mutex>
 
 namespace pdfninja
 {
@@ -62,7 +63,7 @@ Q_SIGNALS:
     void imageReady(const pdfninja::RenderKey& key, const QImage& image);
 
 private:
-    void finished(quint64 generation, RenderKey key, QImage image);
+    void finished(quint64 generation, RenderKey key, QImage image, bool skipped);
 
     QThreadPool m_pool;
     std::map<SourceId, std::shared_ptr<PageDrawContext>> m_contexts;
@@ -70,6 +71,14 @@ private:
     QCache<RenderKey, QImage> m_cache;
     QSet<RenderKey> m_pending;
     quint64 m_generation = 1;
+    /// The image the page view wants now. View requests for other keys that have not started yet are skipped, so
+    /// fast zooming does not queue many large renderings; asking again for a pending key makes it wanted again.
+    struct WantedView
+    {
+        std::mutex mutex;
+        RenderKey key;
+    };
+    std::shared_ptr<WantedView> m_wantedView = std::make_shared<WantedView>();
 };
 
 } // namespace pdfninja
