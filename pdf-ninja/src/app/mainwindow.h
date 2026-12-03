@@ -61,6 +61,7 @@ private:
     void showAbout();
     void setToolActive(bool active);
     QString suggestedName() const;
+    void rememberOriginal(const QString& path);
 
     DocumentModel m_document;
     RenderService m_renderer;
@@ -72,6 +73,7 @@ private:
 
     QString m_currentPath;      ///< file shown (opened or last saved)
     QString m_sessionOutput;    ///< file written by PDF Ninja in this session (may be saved over)
+    QStringList m_originals;    ///< every file opened or inserted in this session; never overwritten
     bool m_busy = false;
 
     QAction* m_open = nullptr;

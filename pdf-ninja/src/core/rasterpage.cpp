@@ -192,7 +192,8 @@ RasterResult renderMaskedPage(PageDrawContext& context, const pdf::PDFDocument& 
     const QRectF full(0, 0, w, h);
     const QTransform toImage = geometry.userToDevice(full, 0);
     const std::vector<QRect> masks = maskPixelRects(geometry, userMasks, w, h);
-    const int bandHeight = int(std::clamp<qint64>(settings.bandPixels / std::max(1, w), 16, h));
+    // Lower bound min(16, h): a page less than 16 pixels high is one band (std::clamp needs low <= high).
+    const int bandHeight = int(std::clamp<qint64>(settings.bandPixels / std::max(1, w), std::min(16, h), h));
 
     PaethFlateEncoder rgb(w, 3);
     PaethFlateEncoder gray(w, 1);

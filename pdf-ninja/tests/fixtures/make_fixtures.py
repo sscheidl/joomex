@@ -10,6 +10,7 @@ the page, so the tests can place masks exactly over them.
 from __future__ import annotations
 
 import json
+import random
 import sys
 import zlib
 from pathlib import Path
@@ -350,6 +351,92 @@ def make_shared(out: Path, manifest: dict) -> None:
                                         {'markers': {'TEST_SHARED_LOGO_31': [72, 720, 372, 795], 'TEST_NAME_SHARED_2': [66, 592, 260, 618]}}]}
 
 
+REVIEW_PIXELS = random.Random(7821).randbytes(64 * 64)   # synthetic gray image data, 64 x 64
+
+
+def review_image(compress: bool) -> bytes:
+    return PDF.stream(b'/Type /XObject /Subtype /Image /Width 64 /Height 64 /ColorSpace /DeviceGray /BitsPerComponent 8',
+                      REVIEW_PIXELS, compress)
+
+
+def make_review(out: Path, manifest: dict) -> None:
+    """Cases of the independent review of 2026-12-03 (findings A1-C1, A1-C2, A1-H2) and related cases."""
+    # A1-C1: one content stream on two pages; the marker is visible on page 1 and cropped away on page 2.
+    pdf = PDF()
+    catalog, pages_ref = pdf.reserve(), pdf.reserve()
+    font = helvetica(pdf)
+    common = pdf.add(PDF.stream(b'', b'BT /F1 14 Tf 30 300 Td (TEST_HIDDEN_SHARED_41) Tj ET\n0.4 g 30 40 60 20 re f\n'))
+    kids = [pdf.add(f'<< /Type /Page /Parent {pages_ref} 0 R /Contents {common} 0 R >>'.encode()),
+            pdf.add(f'<< /Type /Page /Parent {pages_ref} 0 R /CropBox [0 0 300 150] /Contents {common} 0 R >>'.encode())]
+    pdf.set(pages_ref, f'<< /Type /Pages /Kids [{kids[0]} 0 R {kids[1]} 0 R] /Count 2 /MediaBox [0 0 300 400] /Resources << /Font << /F1 {font} 0 R >> >> >>'.encode())
+    pdf.set(catalog, f'<< /Type /Catalog /Pages {pages_ref} 0 R >>'.encode())
+    (out / 'review-shared-content.pdf').write_bytes(pdf.serialize(catalog))
+    manifest['review-shared-content.pdf'] = {'pages': [{'markers': {'TEST_HIDDEN_SHARED_41': [15, 280, 290, 330]}}, {}]}
+
+    # A1-C1: an image in the inherited resources of the page tree; only page 1 draws it.
+    pdf = PDF()
+    catalog, pages_ref = pdf.reserve(), pdf.reserve()
+    image = pdf.add(review_image(False))
+    draw = pdf.add(PDF.stream(b'', b'q 128 0 0 128 40 200 cm /Im Do Q\n'))
+    gray = pdf.add(PDF.stream(b'', b'0.4 g 30 40 60 20 re f\n'))
+    kids = [pdf.add(f'<< /Type /Page /Parent {pages_ref} 0 R /Contents {draw} 0 R >>'.encode()),
+            pdf.add(f'<< /Type /Page /Parent {pages_ref} 0 R /Contents {gray} 0 R >>'.encode())]
+    pdf.set(pages_ref, f'<< /Type /Pages /Kids [{kids[0]} 0 R {kids[1]} 0 R] /Count 2 /MediaBox [0 0 300 400] /Resources << /XObject << /Im {image} 0 R >> >> >>'.encode())
+    pdf.set(catalog, f'<< /Type /Catalog /Pages {pages_ref} 0 R >>'.encode())
+    (out / 'review-inherited-image.pdf').write_bytes(pdf.serialize(catalog))
+    manifest['review-inherited-image.pdf'] = {'pages': [{'markers': {'IMAGE': [35, 195, 173, 333]}}, {}]}
+
+    # A1-C2: the same image data in two objects with different encodings; page 2 lists its copy but never draws it.
+    pdf = PDF()
+    catalog, pages_ref = pdf.reserve(), pdf.reserve()
+    plain, packed = pdf.add(review_image(False)), pdf.add(review_image(True))
+    draw = pdf.add(PDF.stream(b'', b'q 128 0 0 128 40 200 cm /Im Do Q\n'))
+    gray = pdf.add(PDF.stream(b'', b'0.4 g 30 40 60 20 re f\n'))
+    kids = [pdf.add(f'<< /Type /Page /Parent {pages_ref} 0 R /MediaBox [0 0 300 400] /Resources << /XObject << /Im {plain} 0 R >> >> /Contents {draw} 0 R >>'.encode()),
+            pdf.add(f'<< /Type /Page /Parent {pages_ref} 0 R /MediaBox [0 0 300 400] /Resources << /XObject << /Unused {packed} 0 R >> >> /Contents {gray} 0 R >>'.encode())]
+    page_tree(pdf, kids, pages_ref)
+    pdf.set(catalog, f'<< /Type /Catalog /Pages {pages_ref} 0 R >>'.encode())
+    (out / 'review-different-encoding.pdf').write_bytes(pdf.serialize(catalog))
+    manifest['review-different-encoding.pdf'] = {'pages': [{'markers': {'IMAGE': [35, 195, 173, 333]}}, {}]}
+
+    # Scanner layout: one content stream object for all pages, each page with its own image. Must stay allowed.
+    pdf = PDF()
+    catalog, pages_ref = pdf.reserve(), pdf.reserve()
+    draw = pdf.add(PDF.stream(b'', b'q 200 0 0 200 50 100 cm /Im0 Do Q\n'))
+    kids = []
+    for i in range(2):
+        img = Gray(200, 200, 255)
+        img.text(10, 90, f'TEST_SCAN_{i + 1}', 2)
+        image = pdf.add(PDF.stream(b'/Type /XObject /Subtype /Image /Width 200 /Height 200 /ColorSpace /DeviceGray /BitsPerComponent 8', img.data()))
+        kids.append(pdf.add(f'<< /Type /Page /Parent {pages_ref} 0 R /MediaBox [0 0 300 400] /Resources << /XObject << /Im0 {image} 0 R >> >> /Contents {draw} 0 R >>'.encode()))
+    page_tree(pdf, kids, pages_ref)
+    pdf.set(catalog, f'<< /Type /Catalog /Pages {pages_ref} 0 R >>'.encode())
+    (out / 'scan-shared-content.pdf').write_bytes(pdf.serialize(catalog))
+    manifest['scan-shared-content.pdf'] = {'pages': [{'markers': {'TEST_SCAN_1': [45, 95, 255, 305]}}, {}]}
+
+    # A1-H2: a page the engine cannot draw completely (image with damaged compressed data).
+    pdf = PDF()
+    catalog, pages_ref = pdf.reserve(), pdf.reserve()
+    font = helvetica(pdf)
+    damaged = pdf.add(b'<< /Type /XObject /Subtype /Image /Width 64 /Height 64 /ColorSpace /DeviceGray /BitsPerComponent 8 /Filter /FlateDecode /Length 16 >>\nstream\nTHIS IS NO FLATE\nendstream')
+    body = pdf.add(PDF.stream(b'', b'BT /F1 14 Tf 30 300 Td (TEST_RENDER_ERROR_51) Tj ET\nq 100 0 0 100 30 100 cm /Bad Do Q\n'))
+    kid = pdf.add(f'<< /Type /Page /Parent {pages_ref} 0 R /MediaBox [0 0 300 400] /Resources << /Font << /F1 {font} 0 R >> /XObject << /Bad {damaged} 0 R >> >> /Contents {body} 0 R >>'.encode())
+    page_tree(pdf, [kid], pages_ref)
+    pdf.set(catalog, f'<< /Type /Catalog /Pages {pages_ref} 0 R >>'.encode())
+    (out / 'render-error.pdf').write_bytes(pdf.serialize(catalog))
+    manifest['render-error.pdf'] = {'pages': [{'markers': {'TEST_RENDER_ERROR_51': [25, 290, 260, 320]}}]}
+
+    # A page less than 16 pixels high at 300 dpi (band height edge case).
+    pdf = PDF()
+    catalog, pages_ref = pdf.reserve(), pdf.reserve()
+    body = pdf.add(PDF.stream(b'', b'0 g 10 0.5 100 2 re f 0.5 g 200 0.5 50 2 re f\n'))
+    kid = pdf.add(f'<< /Type /Page /Parent {pages_ref} 0 R /MediaBox [0 0 300 3] /Contents {body} 0 R >>'.encode())
+    page_tree(pdf, [kid], pages_ref)
+    pdf.set(catalog, f'<< /Type /Catalog /Pages {pages_ref} 0 R >>'.encode())
+    (out / 'tiny.pdf').write_bytes(pdf.serialize(catalog))
+    manifest['tiny.pdf'] = {'pages': [{'markers': {'BLACK': [5, 0, 115, 3]}}]}
+
+
 def make_signed(out: Path, manifest: dict) -> None:
     """A document with a signature dictionary (/ByteRange); the signature itself is not valid - only for detection."""
     pdf = PDF()
@@ -384,6 +471,7 @@ def main() -> int:
     make_native(out, manifest)
     make_geometry(out, manifest)
     make_shared(out, manifest)
+    make_review(out, manifest)
     make_signed(out, manifest)
     make_broken(out, manifest)
     make_scans(out, 'scan-60.pdf', 60, ocr=True, manifest=manifest)

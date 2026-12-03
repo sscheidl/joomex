@@ -55,9 +55,12 @@ struct ExportOptions
     RasterSettings raster;
     bool acceptSharedResources = false;
     bool allowOverwrite = false;   ///< the user confirmed replacing an existing target file
-    /// Replacing a loaded source file is refused unless this is set. The application sets it only for a file that
-    /// it wrote itself in this session (the original that was opened is never replaced).
-    bool allowReplacingSource = false;
+    /// Files that are never replaced, whatever else is set: every original opened or inserted in this session, also
+    /// after its pages left the document (review finding A1-C3). The sources of the job are always protected too.
+    QStringList protectedPaths;
+    /// The one file this session wrote itself and may write again although it is now a source of the job (Ctrl+S
+    /// after a save). Never wins over \p protectedPaths.
+    QString replaceableOutput;
 };
 
 struct ExportStatistics

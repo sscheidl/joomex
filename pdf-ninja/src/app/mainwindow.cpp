@@ -376,6 +376,7 @@ bool MainWindow::openFile(const QString& path)
     }
     m_currentPath = QFileInfo(path).absoluteFilePath();
     m_sessionOutput.clear();
+    rememberOriginal(m_currentPath);
     m_anonymize->setChecked(false);
     m_view->setZoomMode(PageView::ZoomMode::FitWidth);
     updateTitle();
@@ -406,6 +407,7 @@ void MainWindow::insertFiles(const QStringList& paths, int row)
         std::vector<PageUid> inserted;
         if (loadIntoDocument(path, false, row, &inserted))
         {
+            rememberOriginal(QFileInfo(path).absoluteFilePath());
             row += int(inserted.size());
             all.insert(all.end(), inserted.begin(), inserted.end());
         }
@@ -424,6 +426,16 @@ void MainWindow::insertWithDialog()
     if (!paths.isEmpty())
     {
         insertFiles(paths, m_thumbnails->insertionRowAfterSelection());
+    }
+}
+
+void MainWindow::rememberOriginal(const QString& path)
+{
+    // Every file the user opened or inserted stays protected for the whole session, also after a save replaced
+    // the document by the saved file and after its pages were deleted (review finding A1-C3).
+    if (!m_originals.contains(path))
+    {
+        m_originals << path;
     }
 }
 
@@ -487,13 +499,29 @@ bool MainWindow::save(bool askForName)
         }
         if (QFileInfo(target).suffix().compare(QLatin1String("pdf"), Qt::CaseInsensitive) != 0)
         {
+            // The dialog only confirmed the name without the suffix (review finding A1-H1).
             target += QStringLiteral(".pdf");
+            if (QFileInfo::exists(target) &&
+                QMessageBox::question(this, tr("Replace file?"),
+                                      tr("\"%1\" already exists. Replace it?").arg(QFileInfo(target).fileName()),
+                                      QMessageBox::Yes | QMessageBox::No, QMessageBox::No) != QMessageBox::Yes)
+            {
+                return false;
+            }
         }
         const QString absolute = QFileInfo(target).absoluteFilePath();
         replacingOwnOutput = !m_sessionOutput.isEmpty() && isSameFile(m_sessionOutput, absolute);
+        QStringList protectedFiles = m_originals;
         for (const auto& [id, source] : m_document.sources())
         {
-            if (!replacingOwnOutput && isSameFile(source.filePath, absolute))
+            if (!replacingOwnOutput)
+            {
+                protectedFiles << source.filePath;
+            }
+        }
+        for (const QString& original : protectedFiles)
+        {
+            if (isSameFile(original, absolute))
             {
                 QMessageBox::warning(this, tr("Original is kept"),
                                      tr("\"%1\" is an opened original file and is never overwritten. "
@@ -508,8 +536,14 @@ bool MainWindow::save(bool askForName)
     // pages stays as shown in the view.
     ExportOptions options;
     options.acceptSharedResources = true;
-    options.allowOverwrite = QFileInfo::exists(target);   // the save dialog has asked already
-    options.allowReplacingSource = replacingOwnOutput;
+    // Only a target that existed when the user confirmed it may be replaced; a file that appears later is not
+    // overwritten (the move refuses it).
+    options.allowOverwrite = QFileInfo::exists(target);
+    options.protectedPaths = m_originals;
+    if (replacingOwnOutput)
+    {
+        options.replaceableOutput = m_sessionOutput;
+    }
 
     auto cancel = std::make_shared<std::atomic_bool>(false);
     QProgressDialog progress(tr("Saving …"), tr("Cancel"), 0, 0, this);
