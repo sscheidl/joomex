@@ -79,6 +79,16 @@ streams, text and links; document metadata removed; file size +5.7 %. These valu
 measured by this project's tests. Still open: school-computer acceptance test (owner), error cases in live operation
 (owner), independent code review (`docs/CODEX_REVIEW.md`).
 
+## Review on a Windows PC, 0.1.0-alpha.2 (2026-12-03)
+
+Independent review with the CI executable of run 47112969500 (`1c3fb67`) on Windows 26H2 x64:
+`docs/reviews/CODEX_REVIEW_2026-12-03_ALPHA2.md`. Measured there: start from a folder holding only the EXE, branding
+(Explorer icon, window icon, tool bar, About), the review cases through the interface with an independent PyMuPDF
+check (shared content refused, other cases without leak, geometry correct), render error refused, second Save As onto
+the original refused (hash unchanged), cancel and window close during a 60-page export, target locked by another
+process (refused, unchanged), mouse editing of masks and pages, undo/redo. Not measured there: display scaling,
+taskbar icon, races between confirmation and move.
+
 ## Unit and interface tests (ctest)
 
 * `core` (19): quarter normalization, user→device mapping for all four orientations (corners, round trip),

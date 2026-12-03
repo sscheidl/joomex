@@ -32,6 +32,8 @@
 #include <QTextBrowser>
 #include <QToolBar>
 #include <QToolButton>
+#include <QHBoxLayout>
+#include <QStyleHints>
 #include <QVBoxLayout>
 #include <QtConcurrent/QtConcurrentRun>
 
@@ -45,6 +47,46 @@ namespace pdfninja
 static QString plural(int n, const QString& one, const QString& many)
 {
     return n == 1 ? one : many.arg(n);
+}
+
+/// Accent color of the PDF Ninja branding (the red of the logo); lighter in dark mode so it stays readable.
+static QColor accentColor()
+{
+    const bool dark = QGuiApplication::styleHints()->colorScheme() == Qt::ColorScheme::Dark;
+    return dark ? QColor(0xF0, 0x63, 0x6B) : QColor(0xB8, 0x1D, 0x2A);
+}
+
+/// Icon and name at the start of the tool bar, like the brand block of Markup Ninja (icon, two-colored name).
+static QWidget* createBrand(QWidget* parent)
+{
+    auto* brand = new QWidget(parent);
+    brand->setObjectName(QStringLiteral("brand"));
+    auto* layout = new QHBoxLayout(brand);
+    layout->setContentsMargins(6, 0, 10, 0);
+    layout->setSpacing(6);
+#ifdef PDF_NINJA_HAS_BRANDING
+    QIcon icon;
+    for (int size : { 16, 24, 32, 48, 64 })
+    {
+        icon.addFile(QStringLiteral(":/pdf-ninja/branding/pdf-ninja-icon-%1.png").arg(size), QSize(size, size));
+    }
+    if (!icon.isNull() && !icon.availableSizes().isEmpty())
+    {
+        auto* picture = new QLabel(brand);
+        picture->setPixmap(icon.pixmap(QSize(24, 24), brand->devicePixelRatioF()));
+        layout->addWidget(picture);
+    }
+#endif
+    auto* name = new QLabel(brand);
+    name->setTextFormat(Qt::RichText);
+    name->setText(QStringLiteral("<span style=\"font-weight:700\"><span style=\"color:%1\">PDF</span> Ninja</span>")
+                      .arg(accentColor().name()));
+    QFont font = name->font();
+    font.setPointSizeF(font.pointSizeF() * 1.2);
+    name->setFont(font);
+    name->setAccessibleName(QStringLiteral("PDF Ninja"));
+    layout->addWidget(name);
+    return brand;
 }
 
 MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent)
@@ -202,6 +244,8 @@ void MainWindow::createMenusAndToolBar()
     bar->setObjectName(QStringLiteral("toolbar"));
     bar->setMovable(false);
     bar->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+    bar->addWidget(createBrand(bar));
+    bar->addSeparator();
     bar->addAction(m_open);
     bar->addAction(m_saveAs);
     bar->addSeparator();
@@ -209,6 +253,14 @@ void MainWindow::createMenusAndToolBar()
     bar->addAction(m_redo);
     bar->addSeparator();
     bar->addAction(m_anonymize);
+    if (QWidget* w = bar->widgetForAction(m_anonymize))
+    {
+        // The active redaction tool is marked with the accent color.
+        const QColor accent = accentColor();
+        w->setStyleSheet(QStringLiteral("QToolButton:checked { border: 1px solid %1; border-radius: 4px; "
+                                        "background: rgba(%2, %3, %4, 40); }")
+                             .arg(accent.name()).arg(accent.red()).arg(accent.green()).arg(accent.blue()));
+    }
     bar->addSeparator();
     bar->addAction(m_zoomOut);
     if (QWidget* w = bar->widgetForAction(m_zoomOut))
@@ -273,14 +325,17 @@ void MainWindow::updateStatus()
     if (!count)
     {
         m_statusMasks->clear();
+        m_statusMasks->setStyleSheet(QString());
     }
     else if (masks)
     {
+        m_statusMasks->setStyleSheet(QStringLiteral("color: %1;").arg(accentColor().name()));
         m_statusMasks->setText(plural(masks, tr("1 redaction – applied permanently when saved"),
                                         tr("%1 redactions – applied permanently when saved")));
     }
     else
     {
+        m_statusMasks->setStyleSheet(QString());
         m_statusMasks->setText(tr("No redactions"));
     }
 }

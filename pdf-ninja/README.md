@@ -3,7 +3,7 @@
 A small offline Windows program for scanned school documents: put pages in order and permanently remove
 selected areas (white rectangles) before the document is passed on, for example to an external OCR service.
 
-**Status: 0.1.0-alpha.1 – internal test build, not released.** Do not use it with real personal data before the
+**Status: 0.1.0-alpha.2 – internal test build, not released.** Do not use it with real personal data before the
 school-computer acceptance test (`docs/SCHOOL_PC_ACCEPTANCE.md`) and the independent review (`docs/CODEX_REVIEW.md`)
 are done.
 

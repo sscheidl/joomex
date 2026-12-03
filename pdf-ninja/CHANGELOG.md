@@ -1,6 +1,8 @@
 # Changelog
 
-## Unreleased – fixes after the review of 2026-12-03 (`docs/reviews/`)
+## 0.1.0-alpha.2 – 2026-12-03 – internal test build, not released
+
+Fixes after the review of 2026-12-03 (`docs/reviews/`):
 
 * Redaction: kept pages keep only the images and forms they draw; a kept page that shares a painting content stream
   with a redacted page blocks saving; the leak check compares decoded data and uses the pages of the result
@@ -11,6 +13,12 @@
 * A redacted page with a rendering error is not saved (A1-H2); damaged streams no longer end the program.
 * Pages lower than 16 pixels; CI dependency inventory fixed and gated (A3-M1).
 * New regression tests R10, R11, R13, R14, R15, S03.
+
+Branding (owner's decision of 2026-12-03, graphics in `assets/`, listed in `branding-assets.json`):
+
+* Icon of the EXE (Explorer, taskbar), window icon, hero picture in the About dialog, brand block (icon and name
+  with "PDF" in the logo red) at the start of the tool bar, red accent for the active redaction tool and the
+  redaction count. All graphics are embedded; nothing is loaded from files at run time.
 
 ## 0.1.0-alpha.1 – 2026-12-03 – internal test build, not released
 

@@ -19,6 +19,8 @@ JPEG = b'\xff\xd8\xff\xe0' + bytes(40)
 ICO = b'\x00\x00\x01\x00\x01\x00' + bytes(40)
 EXE = b'MZ\x90\x00' + bytes(60)
 sha = lambda data: hashlib.sha256(data).hexdigest()
+MARKUP_MANIFEST = 'markup-ninja/branding-assets.json'
+PDF_MANIFEST = 'pdf-ninja/branding-assets.json'
 
 
 class Units(unittest.TestCase):
@@ -31,9 +33,9 @@ class Units(unittest.TestCase):
                'html-school-editor/assets/x.png', 'pdf-book/ui/assets/x.png', 'markup-ninja/ui/assets/.png',
                'markup-ninja/ui/assets/x.png.exe', '/markup-ninja/ui/assets/x.png']
         for name in ok:
-            self.assertTrue(cp.branding_path_ok(name), name)
+            self.assertTrue(cp.branding_path_ok(name, MARKUP_MANIFEST), name)
         for name in bad:
-            self.assertFalse(cp.branding_path_ok(name), name)
+            self.assertFalse(cp.branding_path_ok(name, MARKUP_MANIFEST), name)
 
     def test_signatures(self):
         self.assertEqual(cp.signature_type(PNG), 'png')
@@ -45,7 +47,7 @@ class Units(unittest.TestCase):
         self.assertIsNone(cp.signature_type(b'RIFF\x00\x00\x00\x00WAVE'))
 
     def test_problems(self):
-        entry = {'sha256': sha(PNG), 'max_bytes': 1000}
+        entry = {'sha256': sha(PNG), 'max_bytes': 1000, 'manifest': MARKUP_MANIFEST}
         self.assertEqual(cp.branding_problem('markup-ninja/ui/assets/a.png', PNG, entry), '')
         self.assertIn('not a png', cp.branding_problem('markup-ninja/ui/assets/a.png', EXE, {'sha256': sha(EXE), 'max_bytes': 1000}))
         self.assertIn('not a png', cp.branding_problem('markup-ninja/ui/assets/a.png', WEBP, {'sha256': sha(WEBP), 'max_bytes': 1000}))
@@ -56,7 +58,7 @@ class Units(unittest.TestCase):
 class EndToEnd(unittest.TestCase):
     """The real script in a disposable repository."""
 
-    def run_check(self, files: dict[str, bytes], manifest: dict | None) -> tuple[int, str]:
+    def run_check(self, files: dict[str, bytes], manifest: dict | None, manifest_path: str = MARKUP_MANIFEST) -> tuple[int, str]:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             subprocess.run(['git', 'init', '-q'], cwd=root, check=True)
@@ -64,7 +66,7 @@ class EndToEnd(unittest.TestCase):
                 (root / name).parent.mkdir(parents=True, exist_ok=True)
                 (root / name).write_bytes(data)
             if manifest is not None:
-                path = root / cp.BRANDING_MANIFEST
+                path = root / manifest_path
                 path.parent.mkdir(parents=True, exist_ok=True)
                 path.write_text(json.dumps({'files': manifest}), encoding='utf-8')
             r = subprocess.run([sys.executable, str(SCRIPT)], cwd=root, capture_output=True, text=True)
@@ -100,6 +102,31 @@ class EndToEnd(unittest.TestCase):
         for label, (files, manifest, expected) in cases.items():
             with self.subTest(label):
                 code, out = self.run_check(files, manifest)
+                self.assertEqual(code, 1, out)
+                self.assertIn(expected, out)
+
+    def test_pdf_assets_pass(self):
+        files = {'pdf-ninja/assets/logo.png': PNG, 'pdf-ninja/assets/pdf-ninja.ico': ICO}
+        manifest = {n: {'sha256': sha(d), 'max_bytes': 1000} for n, d in files.items()}
+        code, out = self.run_check(files, manifest, PDF_MANIFEST)
+        self.assertEqual(code, 0, out)
+
+    def test_pdf_scope_rejects_bad_paths_and_cross_scope(self):
+        for path, scope in [('pdf-ninja/assets/sub/a.png', PDF_MANIFEST),
+                            ('pdf-ninja/assets/a.exe', PDF_MANIFEST),
+                            ('pdf-ninja/assets/a.png', MARKUP_MANIFEST),
+                            ('markup-ninja/ui/assets/a.png', PDF_MANIFEST)]:
+            with self.subTest(path=path, scope=scope):
+                code, out = self.run_check({path: PNG}, {path: {'sha256': sha(PNG), 'max_bytes': 1000}}, scope)
+                self.assertEqual(code, 1, out)
+                self.assertIn('outside the approved branding scope', out)
+
+    def test_pdf_tampered_and_unlisted_assets_fail(self):
+        path = 'pdf-ninja/assets/a.png'
+        for manifest, expected in [({path: {'sha256': sha(PNG), 'max_bytes': 1000}}, 'SHA-256'),
+                                   ({}, 'binary file outside verified vendor files')]:
+            with self.subTest(expected=expected):
+                code, out = self.run_check({path: PNG + b'x'}, manifest, PDF_MANIFEST)
                 self.assertEqual(code, 1, out)
                 self.assertIn(expected, out)
 

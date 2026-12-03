@@ -8,10 +8,11 @@ sources that differ from HEAD are findings. Entry count and declared sizes are b
 not depend on the archive's compression. The check imports each project's build.py: run it only on a trusted checkout.
 
 * binary files only under */media/vendor/ and only when the file's SHA-256 matches that project's dependencies.json
-* one exception (owner's decision of 2026-11-27, issue #34): the first-party branding graphics of markup-ninja/
-  listed in markup-ninja/branding-assets.json, only at the approved paths (ui/assets/<name>.png|webp|jpg|ico
-  and src/win/markup-ninja.ico), each with its SHA-256, a size cap of at most 1 MiB and a content signature that
-  matches its suffix; the private deny-list still scans them
+* one exception (owner's decisions of 2026-11-27, issue #34, and of 2026-12-03): the first-party branding graphics
+  of markup-ninja/ (markup-ninja/branding-assets.json; only ui/assets/<name>.png|webp|jpg|ico and
+  src/win/markup-ninja.ico) and of pdf-ninja/ (pdf-ninja/branding-assets.json; only assets/<name>.png|webp|jpg|ico),
+  each with its SHA-256, a size cap of at most 1 MiB and a content signature that matches its suffix; the private
+  deny-list still scans them
 * no file above 1 MiB unless it is such a verified vendor file
 * no local absolute paths (user profiles, home directories), no e-mail addresses except example/noreply domains
 * no credential-like strings (tokens, private keys)
@@ -88,18 +89,22 @@ def load_denylist(path: str | None, root: Path) -> list[tuple[str, re.Pattern]]:
 # ---------------------------------------------------------------- first-party branding graphics (issue #34)
 # The one exception to "no binaries outside verified vendor files": the Markup Ninja graphics of the Windows editor.
 # Scope, path pattern and file types are fixed here; the manifest only pins the files (path, SHA-256, size cap).
-BRANDING_MANIFEST = 'markup-ninja/branding-assets.json'
-BRANDING_DIR = 'markup-ninja/ui/assets/'
-BRANDING_ICON = 'markup-ninja/src/win/markup-ninja.ico'
+# Manifest -> (folder for plain file names, single approved paths).
+BRANDING_SCOPES = {
+    'markup-ninja/branding-assets.json': ('markup-ninja/ui/assets/', {'markup-ninja/src/win/markup-ninja.ico'}),
+    'pdf-ninja/branding-assets.json': ('pdf-ninja/assets/', set()),   # owner's decision of 2026-12-03
+}
 BRANDING_TYPES = {'.png': 'png', '.webp': 'webp', '.jpg': 'jpeg', '.jpeg': 'jpeg', '.ico': 'ico'}
 BRANDING_NAME = re.compile(r'[a-z0-9][a-z0-9-]{0,63}\.(?:png|webp|jpe?g|ico)')
 
 
-def branding_path_ok(name: str) -> bool:
-    """True only for the approved places: the native icon, or a plain file name directly in ui/assets/."""
-    if name == BRANDING_ICON:
+def branding_path_ok(name: str, manifest: str) -> bool:
+    """True only for the approved places of the manifest's scope: a listed single path, or a plain file name directly
+    in the scope's folder."""
+    folder, singles = BRANDING_SCOPES[manifest]
+    if name in singles:
         return True
-    return name.startswith(BRANDING_DIR) and BRANDING_NAME.fullmatch(name[len(BRANDING_DIR):]) is not None
+    return name.startswith(folder) and BRANDING_NAME.fullmatch(name[len(folder):]) is not None
 
 
 def signature_type(data: bytes) -> str | None:
@@ -116,7 +121,15 @@ def signature_type(data: bytes) -> str | None:
 
 
 def load_branding(root: Path, findings: list[str]) -> dict[str, dict]:
-    """The approved branding files: path -> {sha256, max_bytes}. Entries outside the scope are findings and are not approved."""
+    """The approved branding files of all scopes: path -> {sha256, max_bytes, manifest}. Entries outside their scope
+    are findings and are not approved."""
+    approved = {}
+    for manifest_name in BRANDING_SCOPES:
+        approved.update(load_branding_scope(root, manifest_name, findings))
+    return approved
+
+
+def load_branding_scope(root: Path, BRANDING_MANIFEST: str, findings: list[str]) -> dict[str, dict]:
     manifest = root / BRANDING_MANIFEST
     if not manifest.is_file():
         return {}
@@ -130,14 +143,14 @@ def load_branding(root: Path, findings: list[str]) -> dict[str, dict]:
     approved = {}
     for name, entry in entries.items():
         cap = entry.get('max_bytes') if isinstance(entry, dict) else None
-        if not branding_path_ok(name):
+        if not branding_path_ok(name, BRANDING_MANIFEST):
             problem = 'path outside the approved branding scope'
         elif not isinstance(entry, dict) or not isinstance(entry.get('sha256'), str) or not re.fullmatch(r'[0-9a-f]{64}', entry['sha256']):
             problem = 'no valid sha256'
         elif not isinstance(cap, int) or isinstance(cap, bool) or not 0 < cap <= MAX_BYTES:
             problem = f'max_bytes must be a whole number from 1 to {MAX_BYTES}'
         else:
-            approved[name] = entry
+            approved[name] = dict(entry, manifest=BRANDING_MANIFEST)
             continue
         findings.append(f'{BRANDING_MANIFEST}: {name}: {problem}')
     return approved
@@ -151,7 +164,7 @@ def branding_problem(name: str, data: bytes, entry: dict) -> str:
     if len(data) > entry['max_bytes']:
         return f'larger than its cap of {entry["max_bytes"]} bytes'
     if hashlib.sha256(data).hexdigest() != entry['sha256']:
-        return f'does not match its SHA-256 in {BRANDING_MANIFEST}'
+        return f'does not match its SHA-256 in {entry["manifest"]}'
     return ''
 
 
@@ -292,7 +305,7 @@ def main() -> int:
         elif not (verified and is_binary(data)):   # hash-pinned third-party binaries are not text-scanned
             scan_bytes(name, data, rules if not verified else rules[len(GENERIC):], findings)
     for name in sorted(set(branding) - set(files)):
-        findings.append(f'{name}: listed in {BRANDING_MANIFEST} but missing')
+        findings.append(f'{name}: listed in {branding[name]["manifest"]} but missing')
     if args.zip:
         # Archive membership comes from committed files only, and a package source that differs from HEAD cannot
         # vouch for an archive's identity (N18-3).
