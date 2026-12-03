@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased – A1 object matrix
+
+Tests for the object classes the review of 2026-12-03 listed as not measured (M01–M11, `docs/TEST_REPORT.md`). They
+found two faults, both fixed:
+
+* Hidden layers (optional content) of kept pages became visible in the saved file – after every redaction and in
+  normal exports of pages from several files. The engine drops the layer settings when it assembles several
+  documents; PDF Ninja now writes them again for the layers the kept pages use.
+* Redaction: scripts and other actions of links and form fields on kept pages stayed. Now only plain navigation
+  (to a page, to a web address) remains.
+
 ## 1.0.0-rc.1 – 2026-12-03 – release candidate, not released
 
 End of the alpha stage (owner's decision of 2026-12-03): school-computer test passed with 0.1.0-alpha.1, second

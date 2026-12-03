@@ -105,7 +105,9 @@ pdf4qt_core (static)          PDFDocumentReader · PDFRenderer/PDFPrecompiledPag
    * catalog: `Outlines DPartRoot Names Dests AcroForm OpenAction AA StructTreeRoot Metadata PieceInfo Perms
      Collection AF SpiderInfo Threads Legal PageLabels URI` removed;
    * pages of the result: `Thumb PieceInfo Metadata AA B DPart AF` removed; their annotations lose `Parent`, `IRT`
-     and `AF` (so the form field tree with values of removed pages is unreachable; widgets keep their appearance);
+     and `AF` (so the form field tree with values of removed pages is unreachable; widgets keep their appearance),
+     their additional actions `AA`, and every action `A` except plain navigation (`GoTo`, `URI`, `Named`, without
+     a `/Next` chain) – no scripts, launches or form submissions remain;
    * kept pages keep only the XObjects that their content streams draw (`Do`, found with the engine's lexer, inline
      image data skipped like the renderer does); forms are pruned the same way, recursively; forms without own
      resources count with the resources they use. Images or forms that are only inherited from the page tree or
@@ -113,7 +115,13 @@ pdf4qt_core (static)          PDFDocumentReader · PDFRenderer/PDFPrecompiledPag
      content stream cannot be parsed, nothing of that page is pruned;
    * `PDFDocumentSanitizer`: document information, metadata streams, outline, embedded files, search index,
      thumbnails, page labels;
-   * `PDFOptimizer`: remove null entries and unreachable objects, shrink the storage.
+   * `PDFOptimizer`: remove null entries and unreachable objects, shrink the storage;
+   * optional content (also in normal exports from several files): the engine never writes the merged
+     `/OCProperties` of an assembly of several documents, so hidden layers of kept pages would become visible.
+     `restoreOptionalContent` finds the copies of the layers the kept pages use (source and result page walked in
+     parallel) and writes `/OCProperties` with their default states (`/OFF`), order, radio-button groups and locks;
+     names of configurations, usage settings and alternative configurations are left out, and in anonymizing
+     exports also the labels of the order. Layers used only by redacted pages are not listed.
 7. **Leak check**: streams (SHA-256 of the raw **and of the decoded** data, ≥ 32 bytes) and strings (≥ 4 bytes)
    reachable from a replaced source page must not occur in the result, except where a page *of the result* holds
    them (a kept page after pruning, or a new raster page that shows the same data); no orphan page object may remain.

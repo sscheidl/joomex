@@ -90,6 +90,39 @@ process (refused, unchanged), mouse editing of masks and pages, undo/redo. Not m
 taskbar icon, races between confirmation and move. The interface session that "disappeared" during that review was
 closed by the owner (no scaling tests wanted) – not a crash.
 
+## A1 object matrix (2026-12-04)
+
+The object classes the review of 2026-12-03 listed as not measured ("A1 detailed source assessment"), each as a
+two-page fixture of its own (`tests/fixtures/make_fixtures.py`, `a1-*.pdf`). Page 1 is redacted completely, page 2 is
+kept. Checked per fixture: every `TEST_A1_` string (page 1 or document level) is absent from the result – decoded
+objects (qpdf QDF) and raw bytes –, every `KEEP_A1_` string of the kept page is still there, page 1 has no text, and
+page 2 renders identically (Poppler, 72 dpi).
+
+MEASURED 2026-12-04 on a Windows 11 PC (Build Tools 2026, MSVC 14.51, local build of this branch; Poppler 26.09.0,
+qpdf 12.4.2): ctest 4/4, export tests 33 of 33.
+
+| ID | Object class | Result |
+|---|---|---|
+| M01 | links: URI with `/Next` chain, GoTo and `/Dest` between the pages | PASS – links of the kept page keep their web address; destinations into the redacted page point nowhere |
+| M02 | named destinations: `/Dests`, `/Names /Dests` | PASS |
+| M03 | form fields: parent field over both pages, tooltip, keystroke script | PASS – the kept widget keeps its appearance |
+| M04 | comments: popups, `/IRT` replies, also from the kept page to the redacted one | PASS |
+| M05 | structure tree: `/Pg`, `/Alt`, `/ActualText`, IDs, role map; marked content | PASS – marked content of the kept page stays |
+| M06 | article threads and beads | PASS |
+| M07, M07b | optional content: shared layer, hidden layer of page 1 only, hidden layer of page 2 only; `/OCProperties` direct and as an object | PASS after the fix – before it, the hidden layer of the kept page became **visible** (FAIL, MEASURED) |
+| M07c | optional content in a normal export from two files | PASS after the fix (same cause; before: hidden layer visible) |
+| M08 | object streams, cross-reference streams, an older revision of the kept page | PASS |
+| M09 | XMP of the document, both pages, an image on each page and a form | PASS |
+| M10 | JavaScript: `/OpenAction`, document and page actions, `/Names /JavaScript`, link scripts on both pages | PASS after the fix – before it, the script of a link on the kept page stayed (FAIL, MEASURED) |
+| M11 | private data (`/PieceInfo`), thumbnails, associated files, base URI | PASS |
+
+Cause of M07: the engine's assembly of several documents (PDF4QT 1.7.1.0, `PDFDocumentManipulator`) merges the
+`/OCProperties` of the sources but never writes them into the result, and a redaction always assembles at least two
+documents (the source and the new raster pages). PDF Ninja now writes a default configuration for the layers that
+the kept pages use, with their default states (`restoreOptionalContent`). The same engine step also drops the form
+field tree and the name tree in normal exports from several files (not changed; anonymizing exports remove both
+anyway). The rasterized page itself was not affected: it is drawn with the default layer states.
+
 ## School computer
 
 2026-12-03, owner, build 0.1.0-alpha.1: passed as reported (start, open, edit, delete pages, clear documents, save;
