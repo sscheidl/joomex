@@ -20,6 +20,10 @@ $source = Split-Path -Parent $PSScriptRoot
 $exe = Join-Path $BuildDir 'src/app/PDF-Ninja.exe'
 if (-not (Test-Path $exe)) { throw "Missing $exe" }
 New-Item -ItemType Directory -Force -Path $OutDir | Out-Null
+# Absolute paths: the smoke tests start the EXE with another working directory.
+$OutDir = (Resolve-Path $OutDir).Path
+$BuildDir = (Resolve-Path $BuildDir).Path
+$exe = (Resolve-Path $exe).Path
 $runtime = Join-Path $OutDir 'runtime'
 $reports = Join-Path $OutDir 'reports'
 New-Item -ItemType Directory -Force -Path $runtime, $reports | Out-Null
@@ -40,7 +44,9 @@ if ($dumpbin) {
                  'd3d12.dll','dxgi.dll','dwrite.dll','d2d1.dll','wtsapi32.dll','authz.dll','ncrypt.dll','bcrypt.dll',
                  'iphlpapi.dll','dnsapi.dll','psapi.dll','mpr.dll','shcore.dll','cfgmgr32.dll','dcomp.dll','winhttp.dll',
                  'wininet.dll','rpcrt4.dll','normaliz.dll','usp10.dll','msimg32.dll','opengl32.dll','propsys.dll',
-                 'powrprof.dll','userenv.dll','ntdll.dll','combase.dll','sspicli.dll','wldap32.dll')
+                 'powrprof.dll','userenv.dll','ntdll.dll','combase.dll','sspicli.dll','wldap32.dll',
+                 # Windows system DLLs as well: UI Automation (accessibility) and the ICU of Windows 10 1703+ (Qt winsdkicu)
+                 'uiautomationcore.dll','icuuc.dll','icuin.dll','icu.dll')
     $foreign = $imports | Where-Object { $_ -notin $allowed -and $_ -notlike 'api-ms-win-*' -and $_ -notlike 'ext-ms-win-*' }
     if ($foreign) { $failures += "Non-system DLL imports: $($foreign -join ', ')" }
 } else {
@@ -140,7 +146,18 @@ if (Test-Path $share) {
 
 Write-Host "PDF-Ninja.exe: $((Get-Item (Join-Path $runtime 'PDF-Ninja.exe')).Length) bytes, sha256 $hash"
 Write-Host "Imports: $($imports -join ', ')"
-if ($smoke.report) { Write-Host "Smoke: rendered=$($smoke.report.rendered) wall=$($smoke.wallMs) ms firstPage=$($smoke.report.firstPageMs) ms peak=$($smoke.report.peakWorkingSetMB) MB" }
+foreach ($run in @(@{ name = 'isolated'; r = $smoke }, @{ name = 'UNC'; r = $unc })) {
+    $r = $run.r
+    if ($r.report) {
+        Write-Host "Smoke $($run.name): exit $($r.exitCode), opened=$($r.report.opened) rendered=$($r.report.rendered) wall=$($r.wallMs) ms firstPage=$($r.report.firstPageMs) ms peak=$($r.report.peakWorkingSetMB) MB, $(@($r.report.modules).Count) modules, application $($r.report.applicationPath), working directory $($r.report.workingDirectory)"
+    } else {
+        Write-Host "Smoke $($run.name): exit $($r.exitCode), no report; $($r.error) $($r.note)"
+    }
+}
+if ($smoke.report) {
+    Write-Host 'Modules loaded by the isolated start:'
+    $smoke.report.modules | ForEach-Object { Write-Host "  $_" }
+}
 if ($failures) {
     $failures | ForEach-Object { Write-Host "FAIL: $_" }
     exit 1

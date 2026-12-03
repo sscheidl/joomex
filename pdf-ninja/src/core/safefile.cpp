@@ -122,11 +122,22 @@ static QString moveIntoPlace(const QString& from, const QString& to, bool allowO
     {
         flags |= MOVEFILE_REPLACE_EXISTING;
     }
-    if (MoveFileExW(source.c_str(), target.c_str(), flags))
+    // A virus scanner can hold a file that has just been written for a moment; a few short retries cover that.
+    // Every attempt is the same single atomic move, so a retry never changes the target partially.
+    DWORD error = ERROR_SUCCESS;
+    for (int attempt = 0; attempt < 6; ++attempt)
     {
-        return QString();
+        if (MoveFileExW(source.c_str(), target.c_str(), flags))
+        {
+            return QString();
+        }
+        error = GetLastError();
+        if (error != ERROR_SHARING_VIOLATION && error != ERROR_LOCK_VIOLATION && error != ERROR_ACCESS_DENIED)
+        {
+            break;
+        }
+        Sleep(DWORD(50) << attempt); // 50 ms ... 1.6 s, about 3 s in total
     }
-    const DWORD error = GetLastError();
     if (error == ERROR_ALREADY_EXISTS || error == ERROR_FILE_EXISTS)
     {
         return QObject::tr("Die Zieldatei existiert bereits und wurde nicht überschrieben.");
@@ -182,30 +193,50 @@ SafeWriteResult writeFileAtomically(const QString& targetPath, bool allowOverwri
         return result;
     }
 
-    QTemporaryFile temporary(QDir(folder).filePath(QStringLiteral(".pdf-ninja-XXXXXX.tmp")));
-    temporary.setAutoRemove(true);
-    if (!temporary.open())
+    // QTemporaryFile keeps its handle open after close() (it only seeks to the start) until the object is
+    // destroyed. Windows cannot move a file with an open handle, so the object lives only while writing; afterwards
+    // the temporary file is removed explicitly on every error path.
+    QString temporaryPath;
     {
-        result.error = QObject::tr("Im Zielordner kann keine Datei angelegt werden (keine Schreibrechte?): %1")
-                           .arg(temporary.errorString());
-        return result;
-    }
+        QTemporaryFile temporary(QDir(folder).filePath(QStringLiteral(".pdf-ninja-XXXXXX.tmp")));
+        temporary.setAutoRemove(true);
+        if (!temporary.open())
+        {
+            result.error = QObject::tr("Im Zielordner kann keine Datei angelegt werden (keine Schreibrechte?): %1")
+                               .arg(temporary.errorString());
+            return result;
+        }
 
-    const QString writeError = write(&temporary);
-    if (!writeError.isEmpty())
+        const QString writeError = write(&temporary);
+        if (!writeError.isEmpty())
+        {
+            result.error = writeError;
+            return result;
+        }
+        if (temporary.error() != QFileDevice::NoError || !flushToDisk(temporary))
+        {
+            result.error = QObject::tr("Die Datei konnte nicht vollständig geschrieben werden (Speicherplatz, Netzwerk?): %1")
+                               .arg(temporary.errorString());
+            return result;
+        }
+        result.size = temporary.size();
+        temporaryPath = temporary.fileName();
+        temporary.setAutoRemove(false);
+    } // the handle is closed here
+
+    struct RemoveUnlessKept
     {
-        result.error = writeError;
-        return result;
-    }
-    if (temporary.error() != QFileDevice::NoError || !flushToDisk(temporary))
-    {
-        result.error = QObject::tr("Die Datei konnte nicht vollständig geschrieben werden (Speicherplatz, Netzwerk?): %1")
-                           .arg(temporary.errorString());
-        return result;
-    }
-    result.size = temporary.size();
-    const QString temporaryPath = temporary.fileName();
-    temporary.close();
+        QString path;
+        bool keep = false;
+        ~RemoveUnlessKept()
+        {
+            if (!keep)
+            {
+                QFile::remove(path);
+            }
+        }
+    } cleanup{ temporaryPath };
+
     if (!flushClosedFileToDisk(temporaryPath))
     {
         result.error = QObject::tr("Die Datei konnte nicht vollständig auf das Laufwerk geschrieben werden.");
@@ -235,7 +266,7 @@ SafeWriteResult writeFileAtomically(const QString& targetPath, bool allowOverwri
         result.error = moveError;
         return result;
     }
-    temporary.setAutoRemove(false);
+    cleanup.keep = true;
     result.ok = true;
     return result;
 }

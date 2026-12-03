@@ -112,11 +112,13 @@ static int smokeTest(QApplication& app, const QString& pdf, const QString& outpu
     QDir().mkpath(outputFolder);
     shot.save(QDir(outputFolder).filePath(QStringLiteral("smoke-window.png")));
     QFile file(QDir(outputFolder).filePath(QStringLiteral("smoke.json")));
-    if (file.open(QIODevice::WriteOnly))
-    {
-        file.write(QJsonDocument(report).toJson());
-    }
+    const QByteArray json = QJsonDocument(report).toJson();
+    const bool reportWritten = file.open(QIODevice::WriteOnly) && file.write(json) == json.size() && file.flush();
     window.document()->markSaved();
+    if (!reportWritten)
+    {
+        return 3;
+    }
     return (opened && rendered) ? 0 : 1;
 }
 
