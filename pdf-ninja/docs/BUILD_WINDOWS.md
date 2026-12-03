@@ -17,10 +17,10 @@ default branch – until then a push to the feature branch starts it).
 1. Open the repository on GitHub → **Actions** → **PDF Ninja (Windows)**.
 2. Open the newest run of the branch (or **Run workflow** → choose the branch).
 3. When it is green, scroll to **Artifacts**:
-   * `PDF-Ninja-0.1.0-alpha.1-win-x64-internal` – a ZIP that contains only `PDF-Ninja.exe`;
-   * `PDF-Ninja-0.1.0-alpha.1-win-x64-reports` – `build-manifest.json`, `SHA256SUMS.txt`, test reports, smoke-test
+   * `PDF-Ninja-<version>-win-x64-internal` – a ZIP that contains only `PDF-Ninja.exe`;
+   * `PDF-Ninja-<version>-win-x64-reports` – `build-manifest.json`, `SHA256SUMS.txt`, test reports, smoke-test
      screenshot, PE import list, license texts;
-   * `PDF-Ninja-0.1.0-alpha.1-corresponding-source` – PDF Ninja and PDF4QT source, the Qt source archives and the
+   * `PDF-Ninja-<version>-corresponding-source` – PDF Ninja and PDF4QT source, the Qt source archives and the
      vcpkg patches applied to Qt. It has to accompany the EXE whenever the EXE is passed on (`docs/LICENSES.md`).
 4. Download both. Compare the SHA-256 of the EXE with `SHA256SUMS.txt` and the commit in `build-manifest.json` with
    the commit of the run. Only then start the EXE on an approved Windows computer.

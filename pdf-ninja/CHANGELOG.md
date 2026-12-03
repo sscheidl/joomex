@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.1.0-alpha.2 – 2026-12-03 – internal test build, not released
+
+* Branding (owner's decision of 2026-12-03, graphics in `assets/`, listed in `branding-assets.json`): icon of the
+  EXE (Explorer, taskbar), window icon, hero picture in the About dialog, brand block (icon and name with "PDF" in
+  the logo red) at the start of the tool bar, red accent for the active redaction tool and the redaction count.
+  All graphics are embedded; nothing is loaded from files at run time.
+
 ## 0.1.0-alpha.1 – 2026-12-03 – internal test build, not released
 
 First version.
