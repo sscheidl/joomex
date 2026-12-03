@@ -1,0 +1,139 @@
+# PDF Ninja - checks and packaging of a Windows build (used by the CI workflow and by scripts/build-windows.ps1).
+#
+#   pwsh scripts/ci-package.ps1 -BuildDir build/windows-release -OutDir out -Pdf4QtDir <checkout> [-VcpkgRoot <vcpkg>]
+#
+# 1. PE imports of PDF-Ninja.exe (normal and delay-load) against an allow-list of Windows system DLLs.
+# 2. Smoke test from a folder that contains only the EXE, made read-only, started with another working directory and
+#    a PDF in a folder with umlauts and spaces; the process reports every loaded module (must all be system DLLs).
+# 3. The same start through a UNC path (\\localhost\C$\...), when the administrative share is reachable.
+# 4. SHA-256, build manifest, license folder.
+# Exit code 0 only when the import check and the isolated smoke test pass.
+param(
+    [Parameter(Mandatory = $true)][string]$BuildDir,
+    [Parameter(Mandatory = $true)][string]$OutDir,
+    [Parameter(Mandatory = $true)][string]$Pdf4QtDir,
+    [string]$VcpkgRoot = $env:VCPKG_ROOT,
+    [string]$Version = '0.1.0-alpha.1'
+)
+$ErrorActionPreference = 'Stop'
+$source = Split-Path -Parent $PSScriptRoot
+$exe = Join-Path $BuildDir 'src/app/PDF-Ninja.exe'
+if (-not (Test-Path $exe)) { throw "Missing $exe" }
+New-Item -ItemType Directory -Force -Path $OutDir | Out-Null
+$runtime = Join-Path $OutDir 'runtime'
+$reports = Join-Path $OutDir 'reports'
+New-Item -ItemType Directory -Force -Path $runtime, $reports | Out-Null
+Copy-Item $exe $runtime
+$failures = @()
+
+# ---- 1. PE imports ----
+$dumpbin = (Get-Command dumpbin.exe -ErrorAction SilentlyContinue).Source
+$imports = @()
+if ($dumpbin) {
+    $text = & $dumpbin /nologo /dependents $exe
+    $text | Set-Content (Join-Path $reports 'pe-dependents.txt')
+    $imports = $text | Where-Object { $_ -match '^\s+(\S+\.dll)\s*$' } | ForEach-Object { $Matches[1].ToLowerInvariant() } | Sort-Object -Unique
+    # Windows system DLLs (present on every Windows 10/11 installation). Anything else would have to ship next to the EXE.
+    $allowed = @('kernel32.dll','user32.dll','gdi32.dll','advapi32.dll','shell32.dll','ole32.dll','oleaut32.dll','comdlg32.dll',
+                 'comctl32.dll','uxtheme.dll','dwmapi.dll','imm32.dll','winmm.dll','ws2_32.dll','crypt32.dll','secur32.dll',
+                 'mscms.dll','version.dll','netapi32.dll','userenv.dll','shlwapi.dll','setupapi.dll','d3d9.dll','d3d11.dll',
+                 'd3d12.dll','dxgi.dll','dwrite.dll','d2d1.dll','wtsapi32.dll','authz.dll','ncrypt.dll','bcrypt.dll',
+                 'iphlpapi.dll','dnsapi.dll','psapi.dll','mpr.dll','shcore.dll','cfgmgr32.dll','dcomp.dll','winhttp.dll',
+                 'wininet.dll','rpcrt4.dll','normaliz.dll','usp10.dll','msimg32.dll','opengl32.dll','propsys.dll',
+                 'powrprof.dll','userenv.dll','ntdll.dll','combase.dll','sspicli.dll','wldap32.dll')
+    $foreign = $imports | Where-Object { $_ -notin $allowed -and $_ -notlike 'api-ms-win-*' -and $_ -notlike 'ext-ms-win-*' }
+    if ($foreign) { $failures += "Non-system DLL imports: $($foreign -join ', ')" }
+} else {
+    $failures += 'dumpbin.exe not found (run in a Visual Studio developer shell)'
+}
+
+# ---- 2. Isolated smoke test ----
+function Invoke-Smoke([string]$ExePath, [string]$Pdf, [string]$Out, [string]$WorkDir) {
+    New-Item -ItemType Directory -Force -Path $Out | Out-Null
+    $watch = [System.Diagnostics.Stopwatch]::StartNew()
+    $p = Start-Process -FilePath $ExePath -ArgumentList @('--smoke-test', "`"$Pdf`"", "`"$Out`"") -WorkingDirectory $WorkDir -PassThru -Wait
+    $watch.Stop()
+    $json = Join-Path $Out 'smoke.json'
+    $result = [ordered]@{ exitCode = $p.ExitCode; wallMs = $watch.ElapsedMilliseconds; report = $null }
+    if (Test-Path $json) { $result.report = Get-Content $json -Raw | ConvertFrom-Json }
+    return $result
+}
+
+$isolated = Join-Path ([System.IO.Path]::GetTempPath()) "pdf-ninja-isolated-$([guid]::NewGuid().ToString('N').Substring(0, 8))"
+New-Item -ItemType Directory -Force -Path $isolated | Out-Null
+Copy-Item $exe $isolated
+$dataDir = Join-Path ([System.IO.Path]::GetTempPath()) 'PDF Ninja Prüfung äöü ß'
+New-Item -ItemType Directory -Force -Path $dataDir | Out-Null
+& python (Join-Path $source 'tests/fixtures/make_fixtures.py') (Join-Path $dataDir 'fixtures') | Out-Null
+$pdf = Join-Path $dataDir 'Klassenarbeit Muster ä.pdf'
+Copy-Item (Join-Path $dataDir 'fixtures/scan-ocr.pdf') $pdf
+# Read-only program folder: deny write and delete for the current user (also for an administrator account).
+& icacls $isolated /deny "$($env:USERNAME):(OI)(CI)(W,D,DC)" | Out-Null
+$smoke = Invoke-Smoke (Join-Path $isolated 'PDF-Ninja.exe') $pdf (Join-Path $reports 'smoke-isolated') $dataDir
+& icacls $isolated /remove:d "$($env:USERNAME)" | Out-Null
+$extra = Get-ChildItem -Force $isolated | Where-Object { $_.Name -ne 'PDF-Ninja.exe' }
+if ($smoke.exitCode -ne 0 -or -not $smoke.report -or -not $smoke.report.rendered) { $failures += "Isolated smoke test failed (exit $($smoke.exitCode))" }
+if ($extra) { $failures += "Files created next to the EXE: $($extra.Name -join ', ')" }
+$exeFull = (Resolve-Path (Join-Path $isolated 'PDF-Ninja.exe')).Path
+$windir = $env:WINDIR.TrimEnd('\') + '\'
+$nonSystem = @()
+if ($smoke.report) {
+    $nonSystem = $smoke.report.modules | Where-Object { $_ -ne $exeFull -and -not $_.StartsWith($windir, [System.StringComparison]::OrdinalIgnoreCase) }
+    if ($nonSystem) { $failures += "Loaded non-system modules: $($nonSystem -join ', ')" }
+}
+
+# ---- 3. UNC path ----
+$unc = $null
+$drive = $isolated.Substring(0, 1)
+$uncExe = "\\localhost\$drive`$" + $isolated.Substring(2) + '\PDF-Ninja.exe'
+if (Test-Path $uncExe) {
+    $unc = Invoke-Smoke $uncExe $pdf (Join-Path $reports 'smoke-unc') $dataDir
+} else {
+    $unc = @{ exitCode = $null; note = "UNC path $uncExe not reachable on this machine - NOT RUN" }
+}
+
+# ---- 4. Hashes, manifest, licenses ----
+$hash = (Get-FileHash (Join-Path $runtime 'PDF-Ninja.exe') -Algorithm SHA256).Hash.ToLowerInvariant()
+"$hash  PDF-Ninja.exe" | Set-Content -Encoding ascii (Join-Path $OutDir 'SHA256SUMS.txt')
+
+$cache = Get-Content (Join-Path $BuildDir 'CMakeCache.txt')
+function CacheValue([string]$name) { ($cache | Where-Object { $_ -like "${name}:*" } | Select-Object -First 1) -replace '^[^=]*=', '' }
+$compiler = (& cl.exe 2>&1 | Select-Object -First 1) -as [string]
+$vcpkgList = if ($VcpkgRoot) { & (Join-Path $VcpkgRoot 'vcpkg.exe') list --x-install-root=(Join-Path $BuildDir 'vcpkg_installed') 2>$null } else { @() }
+$manifest = [ordered]@{
+    product = 'PDF Ninja'; version = $Version; status = 'internal test build - not released'
+    commit = (& git -C $source rev-parse HEAD); pdf4qtCommit = (& git -C $Pdf4QtDir rev-parse HEAD)
+    vcpkgCommit = if ($VcpkgRoot) { & git -C $VcpkgRoot rev-parse HEAD } else { $null }
+    compiler = $compiler; cmake = (& cmake --version | Select-Object -First 1)
+    cxxFlagsRelease = CacheValue 'CMAKE_CXX_FLAGS_RELEASE'; exeLinkerFlags = CacheValue 'CMAKE_EXE_LINKER_FLAGS'
+    msvcRuntime = 'MultiThreaded (static, /MT)'; triplet = CacheValue 'VCPKG_TARGET_TRIPLET'
+    exe = [ordered]@{ name = 'PDF-Ninja.exe'; bytes = (Get-Item (Join-Path $runtime 'PDF-Ninja.exe')).Length; sha256 = $hash }
+    peImports = $imports; dependencies = $vcpkgList
+    smokeIsolated = $smoke; smokeUnc = $unc
+    runner = [ordered]@{ os = $env:ImageOS; image = $env:ImageVersion; processor = $env:PROCESSOR_IDENTIFIER; cpus = $env:NUMBER_OF_PROCESSORS }
+    checks = [ordered]@{ failures = $failures }
+}
+$manifest | ConvertTo-Json -Depth 8 | Set-Content -Encoding utf8 (Join-Path $OutDir 'build-manifest.json')
+
+$licenses = Join-Path $OutDir 'licenses'
+New-Item -ItemType Directory -Force -Path $licenses | Out-Null
+Copy-Item (Join-Path $source 'THIRD_PARTY_NOTICES.md'), (Join-Path $source 'LICENSE') $licenses
+Copy-Item (Join-Path $Pdf4QtDir 'LICENSE') (Join-Path $licenses 'PDF4QT-LICENSE.txt')
+Copy-Item (Join-Path $Pdf4QtDir 'Pdf4QtLibCore/cmaps/LICENSE.txt') (Join-Path $licenses 'Adobe-CMap-resources-LICENSE.txt')
+Copy-Item (Join-Path $Pdf4QtDir 'Pdf4QtLibCore/liberation-fonts-ttf/LICENSE') (Join-Path $licenses 'Liberation-fonts-LICENSE.txt')
+$share = Join-Path $BuildDir 'vcpkg_installed/x64-windows-static-release/share'
+if (Test-Path $share) {
+    Get-ChildItem $share -Directory | ForEach-Object {
+        $c = Join-Path $_.FullName 'copyright'
+        if (Test-Path $c) { Copy-Item $c (Join-Path $licenses "vcpkg-$($_.Name).txt") }
+    }
+}
+
+Write-Host "PDF-Ninja.exe: $((Get-Item (Join-Path $runtime 'PDF-Ninja.exe')).Length) bytes, sha256 $hash"
+Write-Host "Imports: $($imports -join ', ')"
+if ($smoke.report) { Write-Host "Smoke: rendered=$($smoke.report.rendered) wall=$($smoke.wallMs) ms firstPage=$($smoke.report.firstPageMs) ms peak=$($smoke.report.peakWorkingSetMB) MB" }
+if ($failures) {
+    $failures | ForEach-Object { Write-Host "FAIL: $_" }
+    exit 1
+}
+Write-Host 'All packaging checks passed.'

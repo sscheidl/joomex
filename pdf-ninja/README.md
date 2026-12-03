@@ -1,0 +1,57 @@
+# PDF Ninja
+
+A small offline Windows program for scanned school documents: put pages in order and permanently remove
+selected areas (white rectangles) before the document is passed on, for example to an external OCR service.
+
+**Status: 0.1.0-alpha.1 – internal test build, not released.** Do not use it with real personal data before the
+school-computer acceptance test (`docs/SCHOOL_PC_ACCEPTANCE.md`), the independent review (`docs/CODEX_REVIEW.md`)
+and the license decision (`THIRD_PARTY_NOTICES.md`, `docs/LICENSES.md`) are done.
+
+## What it does
+
+* Opens PDF files (dialog, drag-and-drop, command line). Encrypted files can be viewed, not saved.
+* Left: numbered page thumbnails. Drag-and-drop to reorder (also several pages at once), rotate left/right,
+  duplicate, delete (never the last page), insert pages of other PDFs. Undo/redo for everything.
+* Centre: the page. Zoom (Ctrl+wheel, fit width, whole page, 100 %).
+* **Anonymisieren**: drag white rectangles over what must disappear. Rectangles can be selected, moved, resized and
+  deleted until the file is saved; they are also shown in the thumbnails.
+* **Saving** always writes a new, complete PDF; the original stays unchanged and is never overwritten:
+  * pages **with** rectangles are rendered at ≥ 300 dpi (higher for higher-resolution scans, up to 600 dpi), the
+    rectangle pixels are overwritten with opaque white, and the page is replaced by a new page that contains only this
+    lossless image. Text, OCR layers, annotations, links and form fields of that page are gone;
+  * pages **without** rectangles are taken over unchanged (not rasterized, not recompressed); their text stays
+    searchable;
+  * for such an anonymizing export, document information, XMP metadata, bookmarks, named destinations, attachments,
+    page labels, thumbnails, form field data and older revisions are removed, and a leak check makes sure that
+    nothing that belongs only to a replaced page is left in the file;
+  * the file is written next to the target as a temporary file, re-opened and checked, and only then moved into
+    place in one step.
+* No installation, no administrator rights, no network access, no telemetry, no settings file, no document history.
+
+## Limits of alpha.1
+
+* Only rectangles in the marked areas are removed. Information elsewhere on the page or on other pages (also the
+  same image on another page – PDF Ninja warns) stays. PDF Ninja does not claim that a document is anonymous.
+* Replaced pages are images: no text selection, larger files.
+* Encrypted PDFs cannot be saved; digital signatures become invalid (warning before saving).
+* No OCR, no text editing (P1 features are in the backlog, see `CHANGELOG.md`).
+
+## Start
+
+Copy `PDF-Ninja.exe` anywhere (local folder, USB stick, network drive, UNC path) and start it. Nothing else is
+needed. The program folder may be read-only. If school policies (AppLocker, WDAC, SmartScreen) block it, ask the IT
+department; do not try to work around them.
+
+## Build
+
+* Windows (deliverable): `docs/BUILD_WINDOWS.md` – GitHub Actions workflow `PDF Ninja (Windows)` or
+  `scripts/build-windows.ps1` on a development PC.
+* Linux (development and tests only): preset `linux-dev` with Qt ≥ 6.9, see `docs/BUILD_WINDOWS.md`, section "Linux".
+
+## Documents
+
+`docs/ARCHITECTURE.md` · `docs/UPSTREAM.md` · `docs/BUILD_WINDOWS.md` · `docs/TEST_REPORT.md` ·
+`docs/SCHOOL_PC_ACCEPTANCE.md` · `docs/CODEX_REVIEW.md` · `docs/LICENSES.md` · `THIRD_PARTY_NOTICES.md` ·
+`CHANGELOG.md`
+
+German summary: `README.de.md`.
