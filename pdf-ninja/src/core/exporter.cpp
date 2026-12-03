@@ -1492,12 +1492,28 @@ static ExportResult exportPdfUnguarded(const ExportJob& job, const QString& targ
             {
                 return leak;
             }
-            // Last point before the move: cancelled? Has the target become a protected file meanwhile?
+            // Last point before the move: cancelled? Has the target become a protected file meanwhile? Is it still
+            // the file the user confirmed (or still absent)?
             if (cancelled())
             {
                 return QObject::tr("Cancelled.");
             }
-            return targetIsProtected() ? protectedMessage : QString();
+            if (targetIsProtected())
+            {
+                return protectedMessage;
+            }
+            const QString identity = fileIdentity(targetPath);
+            const bool unchanged = options.allowOverwrite ? identity == options.confirmedTargetIdentity : identity.isEmpty();
+            if (!unchanged)
+            {
+                return QObject::tr("The target file was created, changed or replaced by another program while saving. "
+                                   "It was not overwritten; please save again.");
+            }
+            if (options.commitStarted)
+            {
+                options.commitStarted();
+            }
+            return QString();
         });
 
     if (!written.ok)

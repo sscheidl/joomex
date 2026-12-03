@@ -87,7 +87,13 @@ Independent review with the CI executable of run 47112969500 (`1c3fb67`) on Wind
 check (shared content refused, other cases without leak, geometry correct), render error refused, second Save As onto
 the original refused (hash unchanged), cancel and window close during a 60-page export, target locked by another
 process (refused, unchanged), mouse editing of masks and pages, undo/redo. Not measured there: display scaling,
-taskbar icon, races between confirmation and move.
+taskbar icon, races between confirmation and move. The interface session that "disappeared" during that review was
+closed by the owner (no scaling tests wanted) – not a crash.
+
+## School computer
+
+2026-12-03, owner, build 0.1.0-alpha.1: passed as reported (start, open, edit, delete pages, clear documents, save;
+display scaling 100 % and 120 %); details in `docs/SCHOOL_PC_ACCEPTANCE.md`.
 
 ## Unit and interface tests (ctest)
 

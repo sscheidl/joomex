@@ -130,10 +130,13 @@ pdf4qt_core (static)          PDFDocumentReader · PDFRenderer/PDFPrecompiledPag
    Protected files: every file opened or inserted in the session (the main window keeps this list independent of
    the document and its undo history, review finding A1-C3) and every source of the job, except the one file PDF
    Ninja wrote itself in this session (`replaceableOutput`, Ctrl+S after a save); a protected file always wins.
-   The check runs before the export and again as the last step before the move (A1-H1). Only a target that existed
-   when the user confirmed it may be replaced; when the `.pdf` suffix is added after the dialog and that name exists,
-   PDF Ninja asks. Cancelling is checked after writing, before and after the verification; the move is the commit
-   point (A1-M1). Exceptions of the engine during analysis or export become error messages.
+   The check runs before the export and again as the last step before the move (A1-H1). Only the target the user
+   confirmed may be replaced: its identity (volume serial and file index on Windows, device and inode on POSIX) is
+   recorded at the confirmation and compared again right before the move; a target created, changed or replaced
+   meanwhile is not overwritten. When the `.pdf` suffix is added after the dialog and that name exists, PDF Ninja
+   asks. Cancelling is checked after writing, before and after the verification; the move is the commit point
+   (A1-M1), where the interface removes its cancel button. Residual: between the last check and the rename (and its
+   short retries while a scanner holds the file) a path-based race remains possible. Exceptions of the engine during analysis or export become error messages.
 9. PDF version of the result: 1.7, or 2.0 when a source is 2.x.
 
 ## Threads

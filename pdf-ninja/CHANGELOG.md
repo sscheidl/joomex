@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.0.0-rc.1 – 2026-12-03 – release candidate, not released
+
+End of the alpha stage (owner's decision of 2026-12-03): school-computer test passed with 0.1.0-alpha.1, second
+independent review of 0.1.0-alpha.2 on a Windows PC (`docs/reviews/CODEX_REVIEW_2026-12-03_ALPHA2.md`).
+
+* Saving (from that review, A1-H1/A1-M1): the identity of the target the user confirmed is recorded and checked
+  again right before the move – a target created, changed or replaced by another program meanwhile is not
+  overwritten; the cancel button disappears at the commit point ("Moving the file into place …").
+* Third-party notices without a version number (they named 0.1.0-alpha.1 in the alpha.2 build).
+
 ## 0.1.0-alpha.2 – 2026-12-03 – internal test build, not released
 
 Fixes after the review of 2026-12-03 (`docs/reviews/`):

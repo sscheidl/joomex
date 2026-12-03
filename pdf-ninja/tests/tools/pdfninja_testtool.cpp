@@ -12,6 +12,7 @@
 // Mask coordinates are in the default user space of the source page. "rotate" is added to /Rotate (quarters).
 // SPDX-License-Identifier: MIT
 #include "exporter.h"
+#include "safefile.h"
 #include "pdfengine.h"
 
 #include <QFile>
@@ -169,6 +170,14 @@ int main(int argc, char* argv[])
 
     ExportJob job;
     ExportOptions options;
+    bool staleTarget = false;
+    {
+        QFile jobFile(args[2]);
+        if (jobFile.open(QIODevice::ReadOnly))
+        {
+            staleTarget = QJsonDocument::fromJson(jobFile.readAll()).object().value("staleTarget").toBool(false);
+        }
+    }
     if (!readJob(args[2], &job, &options, &error))
     {
         return fail(error);
@@ -185,6 +194,12 @@ int main(int argc, char* argv[])
 
     if (command == QLatin1String("export") && args.size() == 4)
     {
+        // Like the interface: the target as "confirmed" now. "staleTarget": true simulates a target that was
+        // replaced after the confirmation.
+        if (options.allowOverwrite)
+        {
+            options.confirmedTargetIdentity = staleTarget ? QStringLiteral("stale") : fileIdentity(args[3]);
+        }
         const ExportResult result = exportPdf(job, args[3], options, nullptr, nullptr);
         QJsonArray dpis;
         for (int dpi : result.statistics.dpis)

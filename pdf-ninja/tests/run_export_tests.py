@@ -671,8 +671,18 @@ def t_s03():
     job_path.write_text(json.dumps(job))
     r = tool('export', job_path, original, check=False)
     assert not r['ok'] and sha(original) == before, 'protected original replaced through "replaceable"'
+    # A1-H1: a confirmed target that was replaced before the move is not overwritten.
+    victim = WORK / 's03-victim.pdf'
+    victim.write_bytes(b'%PDF-1.4 synthetic placeholder\n')
+    victim_hash = sha(victim)
+    job = {'sources': [str(FX / 'geometry.pdf')], 'pages': [{'source': 0, 'page': 0}], 'overwrite': True,
+           'staleTarget': True}
+    job_path.write_text(json.dumps(job))
+    r = tool('export', job_path, victim, check=False)
+    assert not r['ok'] and 'changed or replaced' in r['error'] and sha(victim) == victim_hash, r
+    assert not list(WORK.glob('.pdf-ninja-*.tmp')), 'temporary file left behind'
     return ('originals stay protected after a save (also with overwrite allowed and when named "replaceable"); '
-            'the session output can be saved again')
+            'the session output can be saved again; a confirmed target replaced before the move is not overwritten')
 
 
 def main() -> int:
