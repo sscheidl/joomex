@@ -1,0 +1,54 @@
+# The application: one executable, PDF-Ninja.exe on Windows.
+set(PDF_NINJA_RESOURCE_ROOT "${CMAKE_CURRENT_BINARY_DIR}/resources")
+file(MAKE_DIRECTORY "${PDF_NINJA_RESOURCE_ROOT}/licenses")
+configure_file("${PROJECT_SOURCE_DIR}/THIRD_PARTY_NOTICES.md" "${PDF_NINJA_RESOURCE_ROOT}/THIRD_PARTY_NOTICES.md" COPYONLY)
+configure_file("${PROJECT_SOURCE_DIR}/LICENSE" "${PDF_NINJA_RESOURCE_ROOT}/licenses/PDF-Ninja-LICENSE.txt" COPYONLY)
+configure_file("${PDF_NINJA_PDF4QT_SOURCE_DIR}/LICENSE" "${PDF_NINJA_RESOURCE_ROOT}/licenses/PDF4QT-LICENSE.txt" COPYONLY)
+configure_file("${PDF_NINJA_PDF4QT_SOURCE_DIR}/Pdf4QtLibCore/cmaps/LICENSE.txt" "${PDF_NINJA_RESOURCE_ROOT}/licenses/Adobe-CMap-resources-LICENSE.txt" COPYONLY)
+configure_file("${PDF_NINJA_PDF4QT_SOURCE_DIR}/Pdf4QtLibCore/liberation-fonts-ttf/LICENSE" "${PDF_NINJA_RESOURCE_ROOT}/licenses/Liberation-fonts-LICENSE.txt" COPYONLY)
+set(_pdf_ninja_resources THIRD_PARTY_NOTICES.md licenses/PDF-Ninja-LICENSE.txt licenses/PDF4QT-LICENSE.txt
+    licenses/Adobe-CMap-resources-LICENSE.txt licenses/Liberation-fonts-LICENSE.txt)
+
+# License texts of the linked third-party components (collected by the build script from vcpkg, one file each).
+set(PDF_NINJA_LICENSE_DIR "" CACHE PATH "Folder with license texts of the linked dependencies, embedded into the executable")
+if(PDF_NINJA_LICENSE_DIR)
+    file(GLOB _licenses RELATIVE "${PDF_NINJA_LICENSE_DIR}" "${PDF_NINJA_LICENSE_DIR}/*.txt")
+    foreach(_license IN LISTS _licenses)
+        configure_file("${PDF_NINJA_LICENSE_DIR}/${_license}" "${PDF_NINJA_RESOURCE_ROOT}/licenses/${_license}" COPYONLY)
+        list(APPEND _pdf_ninja_resources "licenses/${_license}")
+    endforeach()
+endif()
+
+# Without an explicit folder: the copyright files of the vcpkg packages that the build installed.
+if(NOT PDF_NINJA_LICENSE_DIR AND DEFINED VCPKG_INSTALLED_DIR AND DEFINED VCPKG_TARGET_TRIPLET)
+    file(GLOB _copyrights "${VCPKG_INSTALLED_DIR}/${VCPKG_TARGET_TRIPLET}/share/*/copyright")
+    foreach(_copyright IN LISTS _copyrights)
+        get_filename_component(_port_dir "${_copyright}" DIRECTORY)
+        get_filename_component(_port "${_port_dir}" NAME)
+        configure_file("${_copyright}" "${PDF_NINJA_RESOURCE_ROOT}/licenses/vcpkg-${_port}.txt" COPYONLY)
+        list(APPEND _pdf_ninja_resources "licenses/vcpkg-${_port}.txt")
+    endforeach()
+endif()
+
+qt_add_executable(PDF-Ninja WIN32
+    main.cpp
+    mainwindow.h mainwindow.cpp
+    pageview.h pageview.cpp
+    thumbnails.h thumbnails.cpp
+    renderservice.h renderservice.cpp
+)
+list(TRANSFORM _pdf_ninja_resources PREPEND "${PDF_NINJA_RESOURCE_ROOT}/")
+qt_add_resources(PDF-Ninja pdf_ninja_resources
+    PREFIX "/pdf-ninja"
+    BASE "${PDF_NINJA_RESOURCE_ROOT}"
+    FILES ${_pdf_ninja_resources})
+target_link_libraries(PDF-Ninja PRIVATE pdf_ninja_core Qt6::Widgets Qt6::Concurrent)
+if(WIN32)
+    target_link_libraries(PDF-Ninja PRIVATE Psapi)
+    set_target_properties(PDF-Ninja PROPERTIES OUTPUT_NAME "PDF-Ninja")
+endif()
+if(MSVC)
+    target_compile_options(PDF-Ninja PRIVATE /W4)
+    # Smaller executable: remove unreferenced functions and data, fold identical code.
+    target_link_options(PDF-Ninja PRIVATE /OPT:REF /OPT:ICF)
+endif()

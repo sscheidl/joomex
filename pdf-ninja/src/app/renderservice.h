@@ -1,0 +1,75 @@
+// PDF Ninja - asynchronous page images for the interface (thumbnails and the page view)
+// SPDX-License-Identifier: MIT
+#pragma once
+
+#include "documentmodel.h"
+
+#include <QCache>
+#include <QHash>
+#include <QImage>
+#include <QObject>
+#include <QSet>
+#include <QThreadPool>
+
+#include <memory>
+
+namespace pdfninja
+{
+
+class PageDrawContext;
+
+struct RenderKey
+{
+    SourceId source = -1;
+    int page = -1;
+    int quarter = 0;
+    QSize size;
+
+    bool operator==(const RenderKey& o) const
+    {
+        return source == o.source && page == o.page && quarter == o.quarter && size == o.size;
+    }
+};
+
+inline size_t qHash(const RenderKey& k, size_t seed = 0)
+{
+    return ::qHash(k.source, seed) ^ ::qHash(k.page, seed << 1) ^ ::qHash(k.quarter, seed << 2) ^
+           ::qHash(k.size.width(), seed << 3) ^ ::qHash(k.size.height(), seed << 4);
+}
+
+/// Renders page images on worker threads. Visible pages are requested first; at most two pages are rendered at
+/// the same time; finished images stay in a size limited cache. Nothing is written to disk.
+class RenderService : public QObject
+{
+    Q_OBJECT
+
+public:
+    explicit RenderService(QObject* parent = nullptr);
+    ~RenderService() override;
+
+    /// Makes the sources of the model known. Contexts of sources that are no longer used are released.
+    void setSources(const std::map<SourceId, SourceDocument>& sources);
+    /// Removes everything (document closed). Running jobs finish, their results are dropped.
+    void clear();
+
+    /// Returns the image if it is cached; otherwise schedules it (once) and returns a null image.
+    QImage image(const RenderKey& key, bool highPriority);
+    /// The best cached image of a page in any size (used as a placeholder while a sharp one is rendered).
+    QImage anyCachedImage(SourceId source, int page, int quarter) const;
+
+Q_SIGNALS:
+    /// The image is delivered also when it is too large for the cache.
+    void imageReady(const pdfninja::RenderKey& key, const QImage& image);
+
+private:
+    void finished(quint64 generation, RenderKey key, QImage image);
+
+    QThreadPool m_pool;
+    std::map<SourceId, std::shared_ptr<PageDrawContext>> m_contexts;
+    std::map<SourceId, std::vector<PageGeometry>> m_geometries;
+    QCache<RenderKey, QImage> m_cache;
+    QSet<RenderKey> m_pending;
+    quint64 m_generation = 1;
+};
+
+} // namespace pdfninja
