@@ -997,10 +997,9 @@ ExportResult exportPdf(const ExportJob& job, const QString& targetPath, const Ex
     QElapsedTimer timer;
     timer.start();
 
-    const QString canonicalTarget = QFileInfo(targetPath).absoluteFilePath();
     for (const auto& [id, path] : job.sourcePaths)
     {
-        if (QFileInfo(path).absoluteFilePath().compare(canonicalTarget, Qt::CaseInsensitive) == 0 && !options.allowReplacingSource)
+        if (isSameFile(path, targetPath) && !options.allowReplacingSource)
         {
             ExportResult refused;
             refused.error = QObject::tr("Die Originaldatei wird nicht überschrieben. Bitte wählen Sie einen anderen Namen.");

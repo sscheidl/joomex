@@ -57,6 +57,60 @@ static bool flushClosedFileToDisk(const QString& path)
 #endif
 }
 
+#ifdef Q_OS_WIN
+static bool fileId(const QString& path, DWORD* volume, DWORD* high, DWORD* low)
+{
+    const std::wstring native = QDir::toNativeSeparators(path).toStdWString();
+    // No access rights are needed to read the identity; FILE_FLAG_BACKUP_SEMANTICS also opens folders.
+    const HANDLE handle = CreateFileW(native.c_str(), 0, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
+                                      OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, nullptr);
+    if (handle == INVALID_HANDLE_VALUE)
+    {
+        return false;
+    }
+    BY_HANDLE_FILE_INFORMATION info{};
+    const bool ok = GetFileInformationByHandle(handle, &info) != 0;
+    CloseHandle(handle);
+    *volume = info.dwVolumeSerialNumber;
+    *high = info.nFileIndexHigh;
+    *low = info.nFileIndexLow;
+    return ok;
+}
+#endif
+
+bool isSameFile(const QString& a, const QString& b)
+{
+    const QFileInfo fa(a);
+    const QFileInfo fb(b);
+    if (fa.exists() && fb.exists())
+    {
+#ifdef Q_OS_WIN
+        DWORD va = 0, ha = 0, la = 0, vb = 0, hb = 0, lb = 0;
+        if (fileId(a, &va, &ha, &la) && fileId(b, &vb, &hb, &lb))
+        {
+            return va == vb && ha == hb && la == lb;
+        }
+#else
+        struct stat sa
+        {
+        };
+        struct stat sb
+        {
+        };
+        if (::stat(QFile::encodeName(a).constData(), &sa) == 0 && ::stat(QFile::encodeName(b).constData(), &sb) == 0)
+        {
+            return sa.st_dev == sb.st_dev && sa.st_ino == sb.st_ino;
+        }
+#endif
+        return fa.canonicalFilePath().compare(fb.canonicalFilePath(), Qt::CaseInsensitive) == 0;
+    }
+#ifdef Q_OS_WIN
+    return fa.absoluteFilePath().compare(fb.absoluteFilePath(), Qt::CaseInsensitive) == 0;
+#else
+    return fa.absoluteFilePath() == fb.absoluteFilePath();
+#endif
+}
+
 /// Moves \p from to \p to in one step. Returns an empty string on success.
 static QString moveIntoPlace(const QString& from, const QString& to, bool allowOverwrite)
 {

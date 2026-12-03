@@ -5,6 +5,7 @@
 #include "exporter.h"
 #include "pageview.h"
 #include "pdfengine.h"
+#include "safefile.h"
 #include "thumbnails.h"
 
 #include <QApplication>
@@ -489,10 +490,10 @@ bool MainWindow::save(bool askForName)
             target += QStringLiteral(".pdf");
         }
         const QString absolute = QFileInfo(target).absoluteFilePath();
-        replacingOwnOutput = !m_sessionOutput.isEmpty() && absolute.compare(m_sessionOutput, Qt::CaseInsensitive) == 0;
+        replacingOwnOutput = !m_sessionOutput.isEmpty() && isSameFile(m_sessionOutput, absolute);
         for (const auto& [id, source] : m_document.sources())
         {
-            if (!replacingOwnOutput && QFileInfo(source.filePath).absoluteFilePath().compare(absolute, Qt::CaseInsensitive) == 0)
+            if (!replacingOwnOutput && isSameFile(source.filePath, absolute))
             {
                 QMessageBox::warning(this, tr("Original bleibt erhalten"),
                                      tr("„%1“ ist eine geöffnete Originaldatei und wird nicht überschrieben. "
