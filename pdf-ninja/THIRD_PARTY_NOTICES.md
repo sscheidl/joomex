@@ -13,7 +13,7 @@ actually linked.
 | OpenSSL | 3.6.5 | Apache-2.0 | openssl.org |
 | FreeType | 2.15.0 | FreeType License (FTL), chosen instead of GPL-2.0 | freetype.org |
 | HarfBuzz | 15.0.0 | MIT ("Old MIT") | harfbuzz.github.io |
-| Little CMS | 2.19.1 | MIT | littlecms.com |
+| Little CMS (lcms2) | 2.19.1 | MIT | littlecms.com |
 | OpenJPEG | 2.5.4 | BSD-2-Clause | openjpeg.org |
 | libjpeg-turbo | 3.2.1 | IJG, BSD-3-Clause, Zlib | libjpeg-turbo.org |
 | libpng | 1.6.59 | libpng License 2.0 | libpng.org |
@@ -29,8 +29,17 @@ actually linked.
 | Adobe CMap resources (resources of PDF4QT) | as in PDF4QT 1.7.1.0 | BSD-3-Clause | github.com/adobe-type-tools/cmap-resources |
 | Tesseract | 5.5.4 | Apache-2.0 | github.com/tesseract-ocr/tesseract, via vcpkg |
 | Leptonica (image processing for Tesseract) | 1.87.0 | BSD-2-Clause | github.com/DanBloomberg/leptonica, via vcpkg |
+| giflib (used by Leptonica) | 6.1.3 | MIT | giflib.sourceforge.net, via vcpkg |
+| libwebp with libsharpyuv and libwebpmux (used by Leptonica) | 1.6.0 | BSD-3-Clause, with Google's additional patent grant (`PATENTS` in the license text) | chromium.googlesource.com/webm/libwebp, via vcpkg |
+| LibTIFF (port `tiff`, used by Leptonica) | 4.7.2 | LibTIFF license (BSD-style) | libtiff.gitlab.io/libtiff, via vcpkg |
+| liblzma (XZ Utils, used by LibTIFF) | 5.8.4 | 0BSD | tukaani.org/xz, via vcpkg |
 | Tesseract German and English fast language models | commit `87416418657359cb625c412a48b6e1d6d41c29bd` | Apache-2.0 | github.com/tesseract-ocr/tessdata_fast, SHA-256 pins in `cmake/OcrModels.cmake` |
 | Microsoft C/C++ runtime (statically linked) | Visual Studio 2022 | Visual Studio license (redistributable code) | Microsoft |
+
+Every vcpkg port that is linked is named in this table; `scripts/ci-package.ps1` fails the build otherwise. Installed
+but not part of the executable: build helpers (`vcpkg-cmake`, `vcpkg-cmake-config`, `vcpkg-cmake-get-vars`,
+`vcpkg-tool-meson`), the header-only registries `egl-registry` and `opengl-registry`, the `opengl` port (the system
+library) and `libspng` (a dependency of the libjpeg-turbo port; PDF Ninja links only `jpeg.lib`).
 
 Required acknowledgements:
 

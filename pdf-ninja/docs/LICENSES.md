@@ -1,6 +1,8 @@
-# License review – PDF Ninja 1.0.0
+# License review – PDF Ninja 1.1.0 (OCR build)
 
-Assessment of 2026-12-03 for the owner's decision (unchanged for 1.0.0: same components). It is a careful reading of the license texts, **not legal advice**.
+Assessment of 2026-12-03 for the owner's decision (unchanged for 1.0.0: same components), extended on 2026-12-04 for
+the OCR build of 1.1.0 (Tesseract, Leptonica and the libraries they bring, the language models). It is a careful
+reading of the license texts, **not legal advice**.
 
 ## Result
 
@@ -26,6 +28,12 @@ complete build scripts, these conditions can be met without giving up MIT. No li
 | Clipper2 | BSL-1.0 | none | none for binaries |
 | Liberation fonts (inside PDF4QT) | SIL OFL 1.1 | none (bundling fonts in software is allowed) | license text; fonts not sold on their own |
 | Adobe CMap resources | BSD-3-Clause | none | notice |
+| Tesseract 5.5.4 | Apache-2.0 | none (compatible with LGPL-3.0) | license text |
+| Tesseract `tessdata_fast` models deu, eng (embedded data) | Apache-2.0 | none | license text (`tessdata-fast-LICENSE.txt`) |
+| Leptonica 1.87.0 | BSD-2-Clause | none | notice |
+| giflib, liblzma (XZ Utils) | MIT, 0BSD | none | notice (0BSD needs none) |
+| libwebp (with libsharpyuv, libwebpmux) | BSD-3-Clause plus Google's patent grant | none | notice; the patent grant ends for whoever sues over a patent in libwebp |
+| LibTIFF | LibTIFF license (BSD-style) | none | copyright and permission notice in the documentation |
 | Microsoft C/C++ runtime (static) | Visual Studio license, distributable code | none | only as part of the application |
 
 The acknowledgements required by FreeType and the IJG are in `THIRD_PARTY_NOTICES.md`.

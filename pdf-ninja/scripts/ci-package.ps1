@@ -137,6 +137,14 @@ if ($VcpkgRoot) {
         if ($missing) { $failures += "Dependency inventory incomplete, missing: $($missing -join ', ')" }
         $noLicense = @($names | Where-Object { -not (Test-Path (Join-Path $installRoot "x64-windows-static-release/share/$_/copyright")) })
         if ($noLicense) { $failures += "No license file for: $($noLicense -join ', ')" }
+        # Every installed port must be named in THIRD_PARTY_NOTICES.md (review finding L1 of the OCR build: four
+        # libraries linked for Leptonica were missing). Not part of the executable: build helpers, header-only
+        # registries, the system OpenGL port and libspng (comes with libjpeg-turbo, not linked; see the notices).
+        $notices = Get-Content (Join-Path $source 'THIRD_PARTY_NOTICES.md') -Raw
+        $notLinked = @('egl-registry', 'opengl-registry', 'opengl', 'libspng')
+        $unnamed = @($names | Where-Object { $_ -notlike 'vcpkg-*' -and $_ -notin $notLinked -and
+                                               $notices.IndexOf($_, [StringComparison]::OrdinalIgnoreCase) -lt 0 })
+        if ($unnamed) { $failures += "Not named in THIRD_PARTY_NOTICES.md: $($unnamed -join ', ')" }
     }
 } else {
     $failures += 'VcpkgRoot not given: no dependency inventory'

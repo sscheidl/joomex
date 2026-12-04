@@ -166,6 +166,12 @@ Poppler 26.09.0, qpdf 12.4.2): ctest 4/4, export tests 36 of 36.
 NOT MEASURED: the CI run of this state, the searchable export through the interface, a first start without network,
 time and memory on a school computer.
 
+Licence inventory of the OCR build (finding L1), MEASURED 2026-12-04 on the same PC: the link line of the local build
+contains `gif.lib`, `libwebp.lib`, `libwebpmux.lib`, `libsharpyuv.lib`, `tiff.lib` and `lzma.lib`, none of them named in
+`THIRD_PARTY_NOTICES.md` before; `libspng` is installed (dependency of the libjpeg-turbo port) but not linked. After the
+fix `scripts/ci-package.ps1` on the local build: no failures, 42 licence files; with the giflib row removed from a copy
+of the notices: exit 1, "Not named in THIRD_PARTY_NOTICES.md: giflib".
+
 ## School computer
 
 2026-12-03, owner, build 0.1.0-alpha.1: passed as reported (start, open, edit, delete pages, clear documents, save;

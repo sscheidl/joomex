@@ -11,6 +11,12 @@
   generated content stream, the writer's `q`/`Q` isolation and the layer; the layer shows text only in rendering mode
   3, the page has no other text, and every extracted character was recognized on the redacted image (finding M1).
   Before, such pages were only compared with the document in memory.
+* `THIRD_PARTY_NOTICES.md` names the libraries the OCR build links for Leptonica: giflib 6.1.3, libwebp 1.6.0 (with
+  libsharpyuv and libwebpmux), LibTIFF 4.7.2 and liblzma 5.8.4 (review finding L1). `scripts/ci-package.ps1` now
+  fails the build when an installed vcpkg port is not named in the notices (except build helpers, header-only
+  registries, the system OpenGL port and libspng, which is installed but not linked). `docs/LICENSES.md`,
+  `docs/UPSTREAM.md` and `licenses/SOURCE.txt` describe the OCR build: Tesseract, Leptonica and the models are
+  fetched by the build at pinned versions and are not part of the corresponding-source archive.
 * Tests O02 (scan with a little digital text) and O03 (the check refuses visible or invisible text added after the
   recognition, text in the raster stream and characters that were not recognized). The test tool has a `verify`
   command for this.

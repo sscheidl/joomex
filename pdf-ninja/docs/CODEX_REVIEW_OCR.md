@@ -55,8 +55,11 @@
     O03. While fixing it, the engine's text layout turned out to return no characters for the glyphless layer font;
     the check reads the characters from the content processor instead (`PageDrawContext::extractText`). The
     original page selection of `93836d4` used that text layout too – find out what it really detected.
-  * Still open from that review, please judge: L1 `THIRD_PARTY_NOTICES.md` lacks libraries the OCR build links
-    (reported: giflib, libwebp, tiff, liblzma); L2 the EXE smoke test and the GUI tests never run the searchable
+  * L1 – `THIRD_PARTY_NOTICES.md` lacked libraries the OCR build links (giflib, libwebp, LibTIFF, liblzma). Added;
+    `scripts/ci-package.ps1` now fails when an installed vcpkg port is not named there (with a short exclusion list –
+    check it). `licenses/SOURCE.txt` now says that Tesseract, Leptonica and the models are fetched by the build and
+    are not in the corresponding-source archive.
+  * Still open from that review, please judge: L2 the EXE smoke test and the GUI tests never run the searchable
     export; L3 all words of a page go into one text block (reading order for screen readers and copy/paste); a single
     measurement of 191 s OCR time for one page that could not be reproduced.
 
