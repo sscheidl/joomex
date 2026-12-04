@@ -5,11 +5,13 @@
 #include "documentmodel.h"
 
 #include <QImage>
+#include <QRectF>
 #include <QStringList>
 #include <QTransform>
 
 #include <functional>
 #include <memory>
+#include <vector>
 #include <mutex>
 
 class QPainter;
@@ -61,8 +63,19 @@ public:
     QImage render(int pageIndex, const PageGeometry& geometry, int quarter, const QSize& pixelSize,
                   QStringList* errors);
 
-    /// True if the existing page content exposes text through the PDF engine.
-    bool hasSearchableText(int pageIndex);
+    /// Text that a page has before OCR, as the PDF4QT page analysis sees it.
+    struct ExistingText
+    {
+        bool ownOcrLayer = false;           ///< a text layer written by PDF Ninja (PDF4QT) before
+        bool searchable = false;            ///< >= 40 uncovered visible or >= 40 invisible characters
+        bool hasImages = false;
+        std::vector<QRectF> textRectangles; ///< existing text other than the own layer, default user space
+    };
+    ExistingText analyzeExistingText(int pageIndex);
+
+    /// All characters the content stream of the page shows (visible, invisible, outside the crop box), without
+    /// separators. Codes without a Unicode mapping appear as U+FFFD.
+    QString extractText(int pageIndex);
 
 private:
     struct Private;

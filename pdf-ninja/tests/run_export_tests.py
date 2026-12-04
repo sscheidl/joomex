@@ -16,6 +16,7 @@ import json
 import os
 import platform
 import random
+import re
 import shutil
 import subprocess
 import sys
@@ -774,6 +775,162 @@ def t_ocr():
             "redaction preserved, pixels unchanged, existing text retained and OCR not duplicated")
 
 
+def scan_of(native: Path, dpi: int = 150) -> tuple[int, int, bytes]:
+    """Grey raster of page 1 of a native PDF, as a scanner would deliver it."""
+    prefix = WORK / f'{native.stem}-scan'
+    run(['pdftoppm', '-gray', '-r', dpi, '-f', 1, '-l', 1, '-singlefile', native, prefix])
+    w, h, _, data = pnm(prefix.with_suffix('.pgm'))
+    return w, h, data
+
+
+def t_ocr_scan_with_text():
+    """H1: a little digital text on a scan (page number, header, white character, stamp outside the crop box) does
+    not keep the scan from being recognized; the recognized words over that text are dropped."""
+    require('pdftotext', 'pdftoppm')
+    pdf = make_fixtures.PDF()
+    catalog, page_tree = pdf.reserve(), pdf.reserve()
+    font = make_fixtures.helvetica(pdf)
+    content = pdf.add(pdf.stream(b'', b'BT /F1 28 Tf 40 300 Td (Biologie der Zellen) Tj ET\n'
+                                     b'BT /F1 28 Tf 40 240 Td (Mitochondrien und Ribosomen) Tj ET'))
+    page = pdf.add(f'<< /Type /Page /Parent {page_tree} 0 R /MediaBox [0 0 400 400] '
+                   f'/Resources << /Font << /F1 {font} 0 R >> >> /Contents {content} 0 R >>'.encode())
+    make_fixtures.page_tree(pdf, [page], page_tree)
+    pdf.set(catalog, f'<< /Type /Catalog /Pages {page_tree} 0 R >>'.encode())
+    native = WORK / 'ocr-scan-native.pdf'
+    native.write_bytes(pdf.serialize(catalog))
+    w, h, grey = scan_of(native)
+
+    invisible = b'3 Tr ' + b' '.join(f'BT /F1 10 Tf 40 {300 - 12 * i} Td (vorhandene OCR Zeile {i}) Tj ET'.encode()
+                                     for i in range(4))
+    extras = [
+        (b'BT /F1 10 Tf 196 15 Td (4) Tj ET', '[0 0 400 400]', None),                        # page number
+        (b'BT /F1 9 Tf 20 385 Td (Schule am See Arbeitsblatt) Tj ET', '[0 0 400 400]', None),  # header, 26 chars
+        (b'1 g BT /F1 10 Tf 380 380 Td (x) Tj ET', '[0 0 400 400]', None),                    # white character
+        (b'BT /F1 12 Tf 20 430 Td (STEMPEL) Tj ET', '[0 0 400 460]', '[0 0 400 400]'),         # outside the crop box
+        (invisible, '[0 0 400 400]', None),                                                   # existing foreign OCR
+    ]
+    pdf = make_fixtures.PDF()
+    catalog, page_tree = pdf.reserve(), pdf.reserve()
+    font = make_fixtures.helvetica(pdf)
+    image = pdf.add(pdf.stream(f'/Type /XObject /Subtype /Image /Width {w} /Height {h} /ColorSpace /DeviceGray '
+                               f'/BitsPerComponent 8'.encode(), grey))
+    kids = []
+    for extra, media, crop in extras:
+        stream = pdf.add(pdf.stream(b'', b'q 400 0 0 400 0 0 cm /Im0 Do Q\n' + extra))
+        crop_entry = f' /CropBox {crop}' if crop else ''
+        kids.append(pdf.add(f'<< /Type /Page /Parent {page_tree} 0 R /MediaBox {media}{crop_entry} /Resources << '
+                            f'/XObject << /Im0 {image} 0 R >> /Font << /F1 {font} 0 R >> >> /Contents {stream} 0 R >>'
+                            .encode()))
+    make_fixtures.page_tree(pdf, kids, page_tree)
+    pdf.set(catalog, f'<< /Type /Catalog /Pages {page_tree} 0 R >>'.encode())
+    source = FX / 'ocr-scan-with-text.pdf'
+    source.write_bytes(pdf.serialize(catalog))
+
+    pages = [{'source': 0, 'page': i} for i in range(len(extras))]
+    result, output = export('ocr-scan-with-text', [source.name], pages, ocr=True)
+    assert result['ok'] and result['ocrPages'] == 4, result
+    assert sorted(result['ocrText']) == ['0', '1', '2', '3'], result['ocrText']
+    for page in range(1, 5):
+        found = text(output, page)
+        assert 'Biologie' in found and 'Mitochondrien' in found, (page, found)
+    assert text(output, 1).count('4') == 1, text(output, 1)
+    assert text(output, 2).count('Arbeitsblatt') == 1, text(output, 2)
+    assert text(output, 5) == text(source, 5), 'existing OCR text was changed'
+    for page in range(1, 6):
+        assert render(source, page, 72, 'scan-before') == render(output, page, 72, 'scan-after'), page
+    repeated, _ = export('ocr-scan-repeat', [output], pages, ocr=True)
+    assert repeated['ok'] and repeated['ocrPages'] == 0, repeated
+    return ('scan recognized despite a page number, a header, a white character and a stamp outside the crop box; '
+            'digital text not duplicated; existing OCR and pixels unchanged; repeat adds nothing')
+
+
+def qdf_update(qdf: bytes, objects: dict[int, bytes]) -> bytes:
+    """Incremental update of an uncompressed file with a classic cross-reference table (qpdf --qdf)."""
+    trailer = re.search(rb'trailer\s*<<(.*?)>>\s*startxref\s*(\d+)', qdf, re.S)
+    root = re.search(rb'/Root\s+(\d+ \d+ R)', trailer.group(1)).group(1)
+    size = int(re.search(rb'/Size\s+(\d+)', trailer.group(1)).group(1))
+    out = bytearray(qdf if qdf.endswith(b'\n') else qdf + b'\n')
+    offsets = {}
+    for number, body in sorted(objects.items()):
+        offsets[number] = len(out)
+        out += f'{number} 0 obj\n'.encode() + body + b'\nendobj\n'
+    xref = len(out)
+    out += b'xref\n0 1\n0000000000 65535 f \n'
+    for number, offset in sorted(offsets.items()):
+        out += f'{number} 1\n{offset:010d} 00000 n \n'.encode()
+    size = max(size, max(offsets) + 1)
+    out += (f'trailer\n<< /Size {size} /Root '.encode() + root +
+            f' /Prev {int(trailer.group(2))} >>\nstartxref\n{xref}\n%%EOF\n'.encode())
+    return bytes(out)
+
+
+def t_ocr_redaction_check():
+    """M1: on a redacted page with a text layer, the check after writing looks at the written file alone. Text added
+    after the recognition (visible or in the raster stream) and characters that were not recognized are refused."""
+    require('pdftotext', 'qpdf')
+    pdf = make_fixtures.PDF()
+    catalog, page_tree = pdf.reserve(), pdf.reserve()
+    font = make_fixtures.helvetica(pdf)
+    content = pdf.add(pdf.stream(b'', b'BT /F1 28 Tf 40 310 Td (Chemie und S\xe4uren) Tj ET\n'
+                                     b'BT /F1 28 Tf 40 250 Td (VERTRAULICH) Tj ET'))
+    page = pdf.add(f'<< /Type /Page /Parent {page_tree} 0 R /MediaBox [0 0 400 400] '
+                   f'/Resources << /Font << /F1 {font} 0 R >> >> /Contents {content} 0 R >>'.encode())
+    make_fixtures.page_tree(pdf, [page], page_tree)
+    pdf.set(catalog, f'<< /Type /Catalog /Pages {page_tree} 0 R >>'.encode())
+    source = FX / 'ocr-check.pdf'
+    source.write_bytes(pdf.serialize(catalog))
+    masked = [{'source': 0, 'page': 0, 'masks': [[30, 230, 290, 280]]}]
+    result, output = export('ocr-check', [source.name], masked, ocr=True)
+    assert result['ok'] and result['ocrPages'] == 1, result
+
+    def verify(name: str, pdf_path: Path, ocr_text: dict) -> dict:
+        job = WORK / f'{name}.json'
+        job.write_text(json.dumps({'sources': [str(source)], 'pages': masked, 'ocrText': ocr_text}))
+        return tool('verify', job, pdf_path, check=False)
+
+    good = verify('ocr-check-good', output, result['ocrText'])
+    assert good['ok'], good
+
+    qdf_path = WORK / 'ocr-check.qdf.pdf'
+    run(['qpdf', '--qdf', '--object-streams=disable', '--normalize-content=n', output, qdf_path], check=False)
+    qdf = qdf_path.read_bytes()
+    number = int(re.search(rb'%% Page 1\n(?:%%[^\n]*\n)*(\d+) 0 obj', qdf).group(1))
+    body = re.search(rb'\n%d 0 obj\n(.*?)\nendobj' % number, qdf, re.S).group(1)
+    contents = re.search(rb'/Contents \[(.*?)\]', body, re.S)
+    refs = re.findall(rb'\d+ 0 R', contents.group(1))
+    assert len(refs) == 4, refs
+    font_key = re.search(rb'/(PDF4QT_OCR\w*)', body).group(1)
+    size = int(re.search(rb'/Size\s+(\d+)', qdf[qdf.rindex(b'trailer'):]).group(1))
+    # The layer font is a Type0 font with two-byte codes and a ToUnicode map, so the marker is written as UTF-16.
+    marker = b'BT /' + font_key + b' 24 Tf 40 100 Td <' + 'GEHEIMNAME'.encode('utf-16-be').hex().encode() + b'> Tj ET'
+
+    def tampered(name: str, new_refs: list, objects: dict) -> Path:
+        new_body = body.replace(contents.group(0), b'/Contents [ ' + b' '.join(new_refs) + b' ]')
+        path = WORK / f'{name}.pdf'
+        path.write_bytes(qdf_update(qdf, {number: new_body, **objects}))
+        return path
+
+    stream = lambda data: b'<< /Length %d >>\nstream\n' % len(data) + data + b'\nendstream'
+    control = tampered('ocr-check-control', refs, {})
+    assert verify('ocr-check-control', control, result['ocrText'])['ok'], 'the unchanged update was refused'
+    cases = {
+        'visible text after the layer': tampered('ocr-check-visible', refs + [b'%d 0 R' % size],
+                                                 {size: stream(marker)}),
+        'invisible text in an extra stream': tampered('ocr-check-invisible', refs + [b'%d 0 R' % size],
+                                                      {size: stream(b'3 Tr ' + marker)}),
+        'text in the raster stream': tampered('ocr-check-raster', [refs[0], b'%d 0 R' % size, refs[2], refs[3]],
+                                              {size: stream(b'q 400 0 0 400 0 0 cm /Im0 Do Q ' + marker)}),
+    }
+    for label, path in cases.items():
+        assert 'GEHEIMNAME' in text(path), (label, text(path))
+        refused = verify('ocr-check-tampered', path, result['ocrText'])
+        assert not refused['ok'] and 'redacted page 1' in refused['error'], (label, refused)
+    unrecognized = verify('ocr-check-unrecognized', output, {'0': 'Chemie'})
+    assert not unrecognized['ok'], unrecognized
+    return (f'written OCR page accepted; refused: {", ".join(cases)}, and layer characters that were not '
+            'recognized')
+
+
 def main() -> int:
     global TOOL, WORK, FX, MANIFEST
     parser = argparse.ArgumentParser()
@@ -792,6 +949,8 @@ def main() -> int:
 
     record('R01', 'scan with visible marker', t_r01)
     record('O01', 'German OCR, redaction and preservation of existing text', t_ocr)
+    record('O02', 'OCR of a scan with a little digital text', t_ocr_scan_with_text)
+    record('O03', 'check after writing on redacted pages with a text layer', t_ocr_redaction_check)
     record('R02', 'scan with invisible OCR text layer', t_r02)
     record('R03', 'native page: text, vectors, form XObject, annotations, field; document data (R07)', t_r03_r07)
     record('R03b', 'export without masks keeps document data', t_r03_normal)

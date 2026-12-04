@@ -133,6 +133,39 @@ version 1.0.0, status "stable release build", no failures. Corresponding-source 
 0 findings **without** the private deny-list. NOT MEASURED: the deny-list run (the list was not available to the
 release session), a school-computer retest of rc.2 or 1.0.0.
 
+Published release (2026-12-04): the assets come from the `workflow_dispatch` run 47302318769 on `main` (`eee0fa7`,
+which is also the commit in `build-manifest.json` and `SOURCE.txt`), assembled with `scripts/make-release-assets.py`.
+MEASURED on a Windows 11 PC: `scripts/check_publication.py --zip` on the corresponding-source and the licenses
+archive **with** the private deny-list: 0 findings; `scripts/test_check_publication.py`: 16 tests passed; the
+downloaded release assets match `SHA256SUMS.txt`.
+
+## OCR: page selection and the check after writing (2026-12-04)
+
+Fixes of two findings of an internal review of the OCR commit `93836d4` (branch `feature/pdf-ninja-ocr`):
+
+* H1 – one digital text block (a page number, a header, a stamp outside the crop box, a single white character) kept
+  the whole scan from being recognized. Now the PDF4QT page analysis decides; a scan with fewer than 40 characters of
+  its own text is recognized and the words over that text are dropped.
+* M1 – a redacted page with a text layer was compared only with the document in memory, so text put on the page
+  after the recognition was written without notice (reproduced by the review with a mutated build). Now the page is
+  checked on the written file alone.
+
+Found while fixing M1: the engine's text layout (`PDFTextLayoutGenerator`) returns no characters for the glyphless
+font of an OCR layer, so a comparison based on it would have accepted any layer text. The check reads the characters
+from the content processor instead (`PageDrawContext::extractText`); test O03 covers it.
+
+MEASURED 2026-12-04 on a Windows 11 PC (Build Tools 2026, MSVC 14.51, local build of the branch with vcpkg Tesseract;
+Poppler 26.09.0, qpdf 12.4.2): ctest 4/4, export tests 36 of 36.
+
+| ID | Case | Result |
+|---|---|---|
+| O01 | German OCR on a redacted native page, mixed file, repeat export | PASS |
+| O02 | one scan image with: page number "4"; a 26-character header; a white "x"; a stamp outside the crop box; 88 characters of foreign invisible OCR | PASS – the first four pages are recognized (scan text found), "4" and the header occur once each, the page with foreign OCR is unchanged, all pages render identically (Poppler, 72 dpi), a repeat export adds nothing |
+| O03 | the check after writing (test tool `verify`) on a redacted OCR page: the written file; an unchanged incremental update; visible text after the layer; invisible text in an extra stream; text in the raster stream; layer characters that were not recognized | PASS – the first two are accepted, the other four refused |
+
+NOT MEASURED: the CI run of this state, the searchable export through the interface, a first start without network,
+time and memory on a school computer.
+
 ## School computer
 
 2026-12-03, owner, build 0.1.0-alpha.1: passed as reported (start, open, edit, delete pages, clear documents, save;

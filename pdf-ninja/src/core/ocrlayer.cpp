@@ -16,8 +16,24 @@
 namespace pdfninja
 {
 
-static pdf::PDFOCRTextLayerWriter::PageRequest makePageRequest(int index, const PageGeometry& geometry,
-                                                              const QSize& size, const std::vector<OcrWord>& words)
+// A recognized word over existing text (a digital page number, a stamp, a foreign invisible text) is dropped: the
+// text is searchable already, and a second copy would be found twice.
+static bool overlapsExistingText(const QRectF& word, const std::vector<QRectF>& existingText)
+{
+    const qreal area = word.width() * word.height();
+    for (const QRectF& rect : existingText)
+    {
+        const QRectF common = rect.normalized().intersected(word);
+        if (!common.isEmpty() && (area <= 0 || common.width() * common.height() >= 0.3 * area))
+        {
+            return true;
+        }
+    }
+    return false;
+}
+
+static pdf::PDFOCRTextLayerWriter::PageRequest makePageRequest(int index, const QTransform& toPage,
+                                                              const std::vector<OcrWord>& words)
 {
     using namespace pdf;
 
@@ -25,7 +41,6 @@ static pdf::PDFOCRTextLayerWriter::PageRequest makePageRequest(int index, const 
     page.pageIndex = index;
     page.state = PDFOCRPageState::Done;
     PDFOCRBlock& block = page.blocks.emplace_back();
-    const QTransform toPage = geometry.userToDevice(QRectF(QPointF(), QSizeF(size)), geometry.baseQuarter).inverted();
 
     for (const OcrWord& word : words)
     {
@@ -49,7 +64,8 @@ static pdf::PDFOCRTextLayerWriter::PageRequest makePageRequest(int index, const 
 }
 
 QString addOcrLayers(std::shared_ptr<pdf::PDFDocument>& document, QList<int>& recognizedPages,
-                     const std::function<void(int)>& pageStarted, const std::atomic_bool* cancel)
+                     QHash<int, QString>& recognizedText, const std::function<void(int)>& pageStarted,
+                     const std::atomic_bool* cancel)
 {
     PageDrawContext context(document);
     const pdf::PDFCatalog* catalog = document->getCatalog();
@@ -62,7 +78,11 @@ QString addOcrLayers(std::shared_ptr<pdf::PDFDocument>& document, QList<int>& re
             return QObject::tr("Cancelled.");
         }
         pageStarted(index);
-        if (context.hasSearchableText(index))
+        // Skipped: pages made searchable by PDF Ninja before, pages with enough text of their own, and pages without
+        // images whose only content is a little text. A scan with a digital page number, header or stamp is
+        // recognized; the words over that text are dropped below.
+        const PageDrawContext::ExistingText existing = context.analyzeExistingText(index);
+        if (existing.ownOcrLayer || existing.searchable || (!existing.hasImages && !existing.textRectangles.empty()))
         {
             continue;
         }
@@ -100,9 +120,29 @@ QString addOcrLayers(std::shared_ptr<pdf::PDFDocument>& document, QList<int>& re
             return cancel && cancel->load() ? QObject::tr("Cancelled.")
                                             : QObject::tr("Text recognition failed on page %1.").arg(index + 1);
         }
-        if (!words.empty())
+        const QTransform toPage = geometry.userToDevice(QRectF(QPointF(), QSizeF(size)), geometry.baseQuarter).inverted();
+        std::vector<OcrWord> kept;
+        bool lineBreakPending = false;
+        for (OcrWord& word : words)
         {
-            requests.push_back(makePageRequest(index, geometry, size, words));
+            if (overlapsExistingText(toPage.mapRect(QRectF(word.bounds)), existing.textRectangles))
+            {
+                lineBreakPending = lineBreakPending || word.startsLine;
+                continue;
+            }
+            word.startsLine = word.startsLine || lineBreakPending;
+            lineBreakPending = false;
+            kept.push_back(std::move(word));
+        }
+        if (!kept.empty())
+        {
+            QString text;
+            for (const OcrWord& word : kept)
+            {
+                text += word.text;
+            }
+            recognizedText.insert(index, text);
+            requests.push_back(makePageRequest(index, toPage, kept));
         }
     }
 

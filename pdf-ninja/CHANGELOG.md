@@ -4,6 +4,16 @@
 
 * Added optional searchable PDF export with bundled German and English Tesseract models. OCR uses the final page
   images after redaction and skips pages with searchable text.
+* A little digital text on a scan (page number, header, stamp, a single white character; fewer than 40 characters, the
+  threshold of the PDF4QT page analysis) no longer keeps the whole scan from being recognized. Recognized words over
+  existing text are dropped. Pages made searchable by PDF Ninja before are still skipped (review finding H1).
+* The check after writing covers redacted pages with a text layer again, on the written file alone: one image, the
+  generated content stream, the writer's `q`/`Q` isolation and the layer; the layer shows text only in rendering mode
+  3, the page has no other text, and every extracted character was recognized on the redacted image (finding M1).
+  Before, such pages were only compared with the document in memory.
+* Tests O02 (scan with a little digital text) and O03 (the check refuses visible or invisible text added after the
+  recognition, text in the raster stream and characters that were not recognized). The test tool has a `verify`
+  command for this.
 
 ## 1.0.0 – 2026-12-04 – stable release
 

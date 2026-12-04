@@ -132,7 +132,10 @@ pdf4qt_core (static)          PDFDocumentReader · PDFRenderer/PDFPrecompiledPag
 8. **Writing** (`writeFileAtomically`): a temporary file `.pdf-ninja-XXXXXX.tmp` in the target folder, the complete
    new PDF (no incremental update, no old bytes), flush to disk (`FlushFileBuffers`/`fsync`), close, re-open with
    `PDFDocumentReader` (strict mode) → `verifyWrittenDocument` (page count, orientation, physical size, masked pages
-   contain only the new image and content stream) and the leak check again on the re-opened file → one rename
+   contain only the new image and content stream; with OCR, a masked page contains exactly that plus the writer's
+   `q`/`Q` isolation and the invisible text layer, has no other text, and every character the engine extracts was
+   recognized on the redacted image – checked on the written file, not against the document in memory) and the leak
+   check again on the re-opened file → one rename
    (`MoveFileExW` with `MOVEFILE_WRITE_THROUGH`, with `MOVEFILE_REPLACE_EXISTING` only after the user confirmed
    overwriting). The temporary file is removed on every error; there is no fallback to direct overwriting.
    Protected files: every file opened or inserted in the session (the main window keeps this list independent of

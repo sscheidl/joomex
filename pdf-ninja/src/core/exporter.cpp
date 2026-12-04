@@ -12,6 +12,7 @@
 #include "pdfdocumentreader.h"
 #include "pdfdocumentsanitizer.h"
 #include "pdfdocumentwriter.h"
+#include "pdfocrtextlayerwriter.h"
 #include "pdfoptimizer.h"
 #include "pdfpage.h"
 #include "pdfparser.h"
@@ -1570,7 +1571,8 @@ ExportResult buildExportDocument(const ExportJob& job, const ExportOptions& opti
                          QObject::tr("Recognizing text on page %1 of %2 …").arg(index + 1).arg(job.pages.size()));
             }
         };
-        result.error = addOcrLayers(exported, result.statistics.ocrPages, pageStarted, cancel);
+        result.error = addOcrLayers(exported, result.statistics.ocrPages, result.statistics.ocrText, pageStarted,
+                                    cancel);
         result.statistics.ocrMilliseconds = ocrTimer.elapsed();
         if (!result.error.isEmpty())
         {
@@ -1591,9 +1593,158 @@ ExportResult buildExportDocument(const ExportJob& job, const ExportOptions& opti
 // Verification of the written file
 // ------------------------------------------------------------------------------------------------------------------
 
-static QString verifyWrittenDocumentWithOcr(const ExportJob& job, const pdf::PDFDocument& written,
-                                             const QList<int>& ocrPages, const pdf::PDFDocument& expectedLayers)
+/// True if every text showing operator of \p content runs with text rendering mode 3 (invisible). q and Q save and
+/// restore the mode with the graphics state; the mode starts at 0 (fill), so a text without "3 Tr" is visible.
+static bool showsOnlyInvisibleText(const QByteArray& content)
 {
+    try
+    {
+        std::vector<int> saved;
+        int mode = 0;
+        pdf::PDFLexicalAnalyzer analyzer(content.constBegin(), content.constEnd());
+        pdf::PDFLexicalAnalyzer::Token previous;
+        while (true)
+        {
+            const pdf::PDFLexicalAnalyzer::Token token = analyzer.fetch();
+            if (token.type == pdf::PDFLexicalAnalyzer::TokenType::EndOfFile)
+            {
+                return true;
+            }
+            if (token.type == pdf::PDFLexicalAnalyzer::TokenType::Command)
+            {
+                const QByteArray command = token.data.toByteArray();
+                if (command == "q")
+                {
+                    saved.push_back(mode);
+                }
+                else if (command == "Q")
+                {
+                    if (saved.empty())
+                    {
+                        return false;
+                    }
+                    mode = saved.back();
+                    saved.pop_back();
+                }
+                else if (command == "Tr")
+                {
+                    if (previous.type != pdf::PDFLexicalAnalyzer::TokenType::Integer)
+                    {
+                        return false;
+                    }
+                    mode = previous.data.toInt();
+                }
+                else if ((command == "Tj" || command == "TJ" || command == "'" || command == "\"") && mode != 3)
+                {
+                    return false;
+                }
+            }
+            previous = token;
+        }
+    }
+    catch (const std::exception&)
+    {
+        return false;
+    }
+}
+
+/// Characters for the comparison of the written text layer with the recognized words: no white space, compatibility
+/// forms folded (the engine may extract a ligature the recognizer returned as two letters, or the other way round).
+static QString comparableCharacters(const QString& text)
+{
+    QString result;
+    for (const QChar character : text.normalized(QString::NormalizationForm_KC))
+    {
+        if (!character.isSpace())
+        {
+            result.append(character);
+        }
+    }
+    std::sort(result.begin(), result.end());
+    return result;
+}
+
+/// True if every character of \p written (sorted) also occurs in \p recognized (sorted), counted with repetitions.
+static bool isSubMultiset(const QString& written, const QString& recognized)
+{
+    return std::includes(recognized.begin(), recognized.end(), written.begin(), written.end());
+}
+
+/// A redacted page with a text layer, checked on the written file alone: the same rule as for a redacted page without
+/// OCR (one image and the generated content stream), plus exactly the text layer. The layer may show text only in
+/// rendering mode 3, the page has no other text, and every character the engine extracts was recognized on the
+/// redacted image. The document in memory is not used: a fault in the layer writer or the serializer that put more
+/// on the page would also be in it.
+static bool verifyRedactedOcrPage(const pdf::PDFDocument& written, PageDrawContext& writtenContext, int index,
+                                  const QByteArray& rasterContent, const QString& recognizedText)
+{
+    const pdf::PDFObjectStorage& storage = written.getStorage();
+    const pdf::PDFPage* page = written.getCatalog()->getPage(size_t(index));
+    if (!page->getAnnotations().empty())
+    {
+        return false;
+    }
+    const auto layer = pdf::PDFOCRTextLayerWriter::readLayerInfo(&written, index);
+    if (!layer.isPresent || !layer.isContentOwn || !layer.isFontOwn)
+    {
+        return false;
+    }
+
+    // Resources: the image as /XObject /Im0 and the font of the layer, nothing else.
+    const pdf::PDFDictionary* resources = storage.getDictionaryFromObject(page->getResources());
+    const pdf::PDFDictionary* xobjects = resources ? storage.getDictionaryFromObject(resources->get("XObject")) : nullptr;
+    const pdf::PDFDictionary* fonts = resources ? storage.getDictionaryFromObject(resources->get("Font")) : nullptr;
+    if (!resources || !xobjects || !fonts || resources->getCount() != 2 || xobjects->getCount() != 1 ||
+        fonts->getCount() != 1 || xobjects->getKey(0).getString() != "Im0" ||
+        fonts->getKey(0).getString() != layer.fontKey || !fonts->getValue(0).isReference() ||
+        fonts->getValue(0).getReference() != layer.fontReference)
+    {
+        return false;
+    }
+    const pdf::PDFObject& image = storage.getObject(xobjects->getValue(0));
+    if (!image.isStream() || storage.getObject(image.getStream()->getDictionary()->get("Subtype")).getString() != "Image")
+    {
+        return false;
+    }
+
+    // Contents: "q", the raster stream, "Q" (the writer's isolation of the original content), then the layer.
+    const pdf::PDFObject& contents = storage.getObject(page->getContents());
+    if (!contents.isArray() || contents.getArray()->getCount() != 4)
+    {
+        return false;
+    }
+    QByteArray streams[4];
+    for (size_t i = 0; i < 4; ++i)
+    {
+        const pdf::PDFObject& item = contents.getArray()->getItem(i);
+        const pdf::PDFObject& stream = storage.getObject(item);
+        bool ok = false;
+        streams[i] = stream.isStream() ? decodeStream(written, stream.getStream(), &ok) : QByteArray();
+        if (!ok || (i == 3 && (!item.isReference() || item.getReference() != layer.contentReference)))
+        {
+            return false;
+        }
+    }
+    if (streams[0].trimmed() != "q" || streams[1].trimmed() != rasterContent.trimmed() || streams[2].trimmed() != "Q" ||
+        !pdf::PDFOCRTextLayerWriter::isInvisibleTextStream(streams[3]) || !showsOnlyInvisibleText(streams[3]))
+    {
+        return false;
+    }
+
+    // The engine's view: no text besides the own layer, and no character that was not recognized.
+    if (!writtenContext.analyzeExistingText(index).textRectangles.empty())
+    {
+        return false;
+    }
+    return isSubMultiset(comparableCharacters(writtenContext.extractText(index)), comparableCharacters(recognizedText));
+}
+
+static QString verifyWrittenDocumentWithOcr(const ExportJob& job, const pdf::PDFDocument& written,
+                                             const ExportStatistics& ocr, const pdf::PDFDocument& expectedLayers)
+{
+    const QList<int>& ocrPages = ocr.ocrPages;
+    // The engine view of the written file, for redacted pages with a text layer. The file outlives the context.
+    std::unique_ptr<PageDrawContext> writtenContext;
     const pdf::PDFCatalog* catalog = written.getCatalog();
     if (catalog->getPageCount() != job.pages.size())
     {
@@ -1621,10 +1772,24 @@ static QString verifyWrittenDocumentWithOcr(const ExportJob& job, const pdf::PDF
 
         if (ocrPages.contains(int(i)))
         {
-            if ((!expected.masks.empty() && !page->getAnnotations().empty()) ||
-                !verifyOcrLayer(expectedLayers, written, int(i)))
+            if (!verifyOcrLayer(expectedLayers, written, int(i)))
             {
                 return QObject::tr("Check failed: the OCR layer or original content changed on page %1.").arg(i + 1);
+            }
+            if (expected.masks.empty())
+            {
+                continue;
+            }
+            if (!writtenContext)
+            {
+                writtenContext = std::make_unique<PageDrawContext>(
+                    std::shared_ptr<const pdf::PDFDocument>(&written, [](const pdf::PDFDocument*) {}));
+            }
+            if (!verifyRedactedOcrPage(written, *writtenContext, int(i), rasterContentStream(source.displaySize(0)),
+                                       ocr.ocrText.value(int(i))))
+            {
+                return QObject::tr("Check failed: redacted page %1 contains more than the new image and its recognized text.")
+                    .arg(i + 1);
             }
             continue;
         }
@@ -1664,9 +1829,9 @@ static QString verifyWrittenDocumentWithOcr(const ExportJob& job, const pdf::PDF
     return QString();
 }
 
-QString verifyWrittenDocument(const ExportJob& job, const pdf::PDFDocument& written)
+QString verifyWrittenDocument(const ExportJob& job, const pdf::PDFDocument& written, const ExportStatistics& ocr)
 {
-    return verifyWrittenDocumentWithOcr(job, written, {}, written);
+    return verifyWrittenDocumentWithOcr(job, written, ocr, written);
 }
 
 static ExportResult exportPdfUnguarded(const ExportJob& job, const QString& targetPath, const ExportOptions& options,
@@ -1800,7 +1965,7 @@ static ExportResult exportPdfUnguarded(const ExportJob& job, const QString& targ
                 return QObject::tr("Check failed: the new file cannot be opened again (%1).")
                     .arg(reader.getErrorMessage());
             }
-            const QString structure = verifyWrittenDocumentWithOcr(job, reopened, result.statistics.ocrPages, *document);
+            const QString structure = verifyWrittenDocumentWithOcr(job, reopened, result.statistics, *document);
             if (!structure.isEmpty())
             {
                 return structure;

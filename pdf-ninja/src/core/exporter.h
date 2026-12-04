@@ -5,6 +5,7 @@
 #include "documentmodel.h"
 #include "rasterpage.h"
 
+#include <QHash>
 #include <QString>
 #include <QStringList>
 
@@ -78,6 +79,7 @@ struct ExportStatistics
     qint64 milliseconds = 0;
     QList<int> dpis;
     QList<int> ocrPages;            ///< zero-based indices of pages that received a text layer
+    QHash<int, QString> ocrText;    ///< characters written into each text layer, for the check after writing
     qint64 ocrMilliseconds = 0;
 };
 
@@ -102,7 +104,10 @@ ExportResult buildExportDocument(const ExportJob& job, const ExportOptions& opti
 ExportResult exportPdf(const ExportJob& job, const QString& targetPath, const ExportOptions& options,
                        const ExportProgress& progress, const std::atomic_bool* cancel);
 
-/// Checks the re-opened file against the job (page count, orientation, size, structure of rasterized pages).
-QString verifyWrittenDocument(const ExportJob& job, const pdf::PDFDocument& written);
+/// Checks the re-opened file against the job (page count, orientation, size, structure of rasterized pages). \p ocr
+/// names the pages with a new text layer and the recognized characters; a redacted page with a layer is then checked
+/// on \p written alone (one image, the generated content stream, the invisible layer, only recognized characters).
+QString verifyWrittenDocument(const ExportJob& job, const pdf::PDFDocument& written,
+                              const ExportStatistics& ocr = ExportStatistics());
 
 } // namespace pdfninja

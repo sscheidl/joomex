@@ -4,11 +4,14 @@
 //   pdf-ninja-testtool render <file.pdf> <pageIndex> <userQuarter> <width> <out.png>
 //   pdf-ninja-testtool analyze <job.json>
 //   pdf-ninja-testtool export <job.json> <out.pdf>
+//   pdf-ninja-testtool verify <job.json> <file.pdf>     the check after writing, applied to any file
+//   pdf-ninja-testtool text <file.pdf> <pageIndex>      characters the engine extracts, and its view of existing text
 //
 // job.json: { "sources": ["a.pdf", ...],
 //             "pages": [ { "source": 0, "page": 0, "rotate": 1, "masks": [[x0, y0, x1, y1], ...] }, ... ],
 //             "acceptShared": false, "overwrite": false, "ocr": false, "minDpi": 300, "maxDpi": 600,
-//             "protected": ["original.pdf", ...], "replaceable": "own-output.pdf" }
+//             "protected": ["original.pdf", ...], "replaceable": "own-output.pdf",
+//             "ocrText": { "0": "recognized characters of page 1", ... } }   (verify only; as printed by export)
 // Mask coordinates are in the default user space of the source page. "rotate" is added to /Rotate (quarters).
 // SPDX-License-Identifier: MIT
 #include "exporter.h"
@@ -145,6 +148,26 @@ int main(int argc, char* argv[])
         return 0;
     }
 
+    if (command == QLatin1String("text") && args.size() == 4)
+    {
+        SourceDocument source;
+        if (!load(args[2], &source, &error))
+        {
+            return fail(error);
+        }
+        PageDrawContext context(source.document);
+        const int pageIndex = args[3].toInt();
+        const PageDrawContext::ExistingText existing = context.analyzeExistingText(pageIndex);
+        out() << QJsonDocument(QJsonObject{ { "text", context.extractText(pageIndex) },
+                                            { "ownOcrLayer", existing.ownOcrLayer },
+                                            { "searchable", existing.searchable },
+                                            { "hasImages", existing.hasImages },
+                                            { "textRectangles", int(existing.textRectangles.size()) } })
+                     .toJson(QJsonDocument::Compact)
+              << Qt::endl;
+        return 0;
+    }
+
     if (command == QLatin1String("render") && args.size() == 7)
     {
         SourceDocument source;
@@ -207,6 +230,11 @@ int main(int argc, char* argv[])
         {
             dpis.append(dpi);
         }
+        QJsonObject ocrText;
+        for (auto it = result.statistics.ocrText.cbegin(); it != result.statistics.ocrText.cend(); ++it)
+        {
+            ocrText.insert(QString::number(it.key()), it.value());
+        }
         out() << QJsonDocument(QJsonObject{ { "ok", result.ok },
                                             { "error", result.error },
                                             { "warnings", QJsonArray::fromStringList(result.warnings) },
@@ -215,9 +243,34 @@ int main(int argc, char* argv[])
                                             { "dpis", dpis },
                                             { "ocrPages", result.statistics.ocrPages.size() },
                                             { "ocrMilliseconds", double(result.statistics.ocrMilliseconds) },
+                                            { "ocrText", ocrText },
                                             { "fileSize", double(result.statistics.fileSize) },
                                             { "milliseconds", double(result.statistics.milliseconds) } }).toJson(QJsonDocument::Compact) << Qt::endl;
         return result.ok ? 0 : 1;
+    }
+
+    if (command == QLatin1String("verify") && args.size() == 4)
+    {
+        SourceDocument written;
+        if (!load(args[3], &written, &error))
+        {
+            return fail(error);
+        }
+        ExportStatistics ocr;
+        QFile jobFile(args[2]);
+        if (jobFile.open(QIODevice::ReadOnly))
+        {
+            const QJsonObject pages = QJsonDocument::fromJson(jobFile.readAll()).object().value("ocrText").toObject();
+            for (auto it = pages.begin(); it != pages.end(); ++it)
+            {
+                ocr.ocrPages.append(it.key().toInt());
+                ocr.ocrText.insert(it.key().toInt(), it.value().toString());
+            }
+        }
+        const QString check = verifyWrittenDocument(job, *written.document, ocr);
+        out() << QJsonDocument(QJsonObject{ { "ok", check.isEmpty() }, { "error", check } }).toJson(QJsonDocument::Compact)
+              << Qt::endl;
+        return check.isEmpty() ? 0 : 1;
     }
 
     return fail(QStringLiteral("unknown command"));

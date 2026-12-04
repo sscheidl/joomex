@@ -7,12 +7,14 @@
 #include "pdfdocument.h"
 #include "pdfdocumentreader.h"
 #include "pdffont.h"
+#include "pdfocrmodel.h"
+#include "pdfocrpagepreparer.h"
 #include "pdfoptionalcontent.h"
+#include "pdfpagecontentprocessor.h"
 #include "pdfpainter.h"
 #include "pdfrenderer.h"
 #include "pdfsecurityhandler.h"
 #include "pdftextlayout.h"
-#include "pdftextlayoutgenerator.h"
 #include "pdfcolorspaces.h"
 #include "pdfconstants.h"
 
@@ -231,16 +233,63 @@ void PageDrawContext::draw(QPainter* painter, int pageIndex, const QTransform& u
     }
 }
 
-bool PageDrawContext::hasSearchableText(int pageIndex)
+PageDrawContext::ExistingText PageDrawContext::analyzeExistingText(int pageIndex)
+{
+    std::lock_guard<std::mutex> lock(m_mutex);
+    const auto cms = d->cmsManager.getCurrentCMS();
+    const pdf::PDFOCRPagePreparer preparer(d->document.get(), &d->fontCache, &d->iccProfileCache, cms.data(),
+                                           &d->optionalContent, pdf::PDFMeshQualitySettings(),
+                                           pdf::RendererEngine::QPainter);
+    const pdf::PDFOCRPageAnalysis analysis = preparer.analyze(pageIndex, nullptr);
+
+    // Same threshold as the PDF4QT classification: a page number, a stamp or a single white character on a scan
+    // does not make the scan searchable. Characters of the own layer count as invisible text, which keeps a page
+    // that PDF Ninja made searchable before from being recognized again.
+    constexpr int usableTextThreshold = 40;
+    ExistingText existing;
+    existing.ownOcrLayer = analysis.hasOwnOCRLayer;
+    existing.searchable = analysis.hasVisibleText || analysis.invisibleCharacterCount >= usableTextThreshold;
+    existing.hasImages = analysis.hasImages;
+    existing.textRectangles = analysis.textRectangles;
+    return existing;
+}
+
+namespace
+{
+/// Every character the content processor outputs, in content order: visible, invisible (rendering mode 3, as in an
+/// OCR layer), transparent or outside the crop box. The text layout of the engine is not used: it leaves out the
+/// characters of a glyphless font such as the one of an OCR layer.
+class CharacterCollector : public pdf::PDFPageContentProcessor
+{
+public:
+    using pdf::PDFPageContentProcessor::PDFPageContentProcessor;
+
+    QString text;
+
+protected:
+    void performOutputCharacter(const pdf::PDFTextCharacterInfo& info) override
+    {
+        // A code without a Unicode mapping is kept as U+FFFD, so it can never match a recognized character.
+        text.append(info.character.isNull() ? QChar(QChar::ReplacementCharacter) : info.character);
+    }
+
+    bool isContentKindSuppressed(ContentKind kind) const override
+    {
+        Q_UNUSED(kind);
+        return false;
+    }
+};
+} // namespace
+
+QString PageDrawContext::extractText(int pageIndex)
 {
     std::lock_guard<std::mutex> lock(m_mutex);
     const auto* page = d->document->getCatalog()->getPage(size_t(pageIndex));
     const auto cms = d->cmsManager.getCurrentCMS();
-    pdf::PDFTextLayoutGenerator generator(Private::features(), page, d->document.get(), &d->fontCache,
-                                           &d->iccProfileCache, cms.data(), &d->optionalContent, QTransform(),
-                                           pdf::PDFMeshQualitySettings());
-    generator.processContents();
-    return !generator.createTextLayout().getTextBlocks().empty();
+    CharacterCollector collector(page, d->document.get(), &d->fontCache, &d->iccProfileCache, cms.data(),
+                                 &d->optionalContent, QTransform(), pdf::PDFMeshQualitySettings());
+    collector.processContents();
+    return collector.text;
 }
 
 QImage PageDrawContext::render(int pageIndex, const PageGeometry& geometry, int quarter, const QSize& pixelSize,
