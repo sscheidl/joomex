@@ -1,10 +1,10 @@
 # PDF Ninja - corresponding-source archive for a Windows build (LGPL-3.0 section 4 d 0, GPL-3.0 section 6).
 #
-#   pwsh scripts/make-source-archive.ps1 -OutDir out -Pdf4QtDir <checkout> -VcpkgRoot <vcpkg> [-Version 0.1.0-alpha.1]
+#   pwsh scripts/make-source-archive.ps1 -OutDir out -Pdf4QtDir <checkout> -VcpkgRoot <vcpkg> [-Version 1.0.0]
 #
 # Produces <OutDir>/PDF-Ninja-<Version>-corresponding-source.zip with
 #   pdf-ninja/            the source of PDF Ninja at HEAD (plus the CI workflow),
-#   pdf4qt/               the PDF4QT engine at the pinned commit,
+#   pdf4qt/               the part of the PDF4QT engine at the pinned commit that PDF Ninja builds (see $Pdf4QtPaths),
 #   qt/                   the unmodified Qt source archives (qtbase, qtsvg) named in the vcpkg ports, SHA-512 checked,
 #   vcpkg/                the vcpkg port files and patches of qtbase and qtsvg, the PDF4QT overlay ports, the baseline,
 #   SOURCE.txt            what the archive is and how to rebuild,
@@ -13,7 +13,7 @@ param(
     [Parameter(Mandatory = $true)][string]$OutDir,
     [Parameter(Mandatory = $true)][string]$Pdf4QtDir,
     [Parameter(Mandatory = $true)][string]$VcpkgRoot,
-    [string]$Version = '1.0.0-rc.2'
+    [string]$Version = '1.0.0'
 )
 $ErrorActionPreference = 'Stop'
 $source = Split-Path -Parent $PSScriptRoot             # pdf-ninja/
@@ -31,13 +31,19 @@ function Expand-GitArchive([string]$GitDir, [string]$Destination, [string[]]$Pat
     Remove-Item $zip
 }
 
+# What PDF Ninja builds or reads from PDF4QT: the core library (Pdf4QtLibCore, with its fonts, CMaps and their licenses),
+# config.h.cmake, the licence file and the vcpkg overlay ports. Everything else of the upstream tree (applications,
+# plugins, installer, unit tests, OCR models, CI files, notes) is not part of the executable and is left out; it is
+# public at the commit named in SOURCE.txt.
+$Pdf4QtPaths = @('LICENSE', 'config.h.cmake', 'Pdf4QtLibCore', 'vcpkg/overlays/general')
+
 # 1. PDF Ninja and PDF4QT at the commits of the build
 Expand-GitArchive $repo (Join-Path $stage 'pdf-ninja-repo') @('pdf-ninja', '.github/workflows/pdf-ninja-windows.yml')
 Move-Item (Join-Path $stage 'pdf-ninja-repo/pdf-ninja') (Join-Path $stage 'pdf-ninja')
 New-Item -ItemType Directory -Force -Path (Join-Path $stage 'pdf-ninja/ci') | Out-Null
 Move-Item (Join-Path $stage 'pdf-ninja-repo/.github/workflows/pdf-ninja-windows.yml') (Join-Path $stage 'pdf-ninja/ci/')
 Remove-Item -Recurse -Force (Join-Path $stage 'pdf-ninja-repo')
-Expand-GitArchive $Pdf4QtDir (Join-Path $stage 'pdf4qt') @()
+Expand-GitArchive $Pdf4QtDir (Join-Path $stage 'pdf4qt') $Pdf4QtPaths
 
 # 2. Qt source archives as referenced by the vcpkg ports of the baseline, verified with their SHA-512
 $qtDir = Join-Path $stage 'qt'
@@ -84,7 +90,9 @@ modified Qt (GNU LGPL-3.0, section 4 d 0):
 
   pdf-ninja/   PDF Ninja source, MIT (commit $pdfNinjaCommit of https://github.com/sscheidl/joomex);
                build instructions: pdf-ninja/docs/BUILD_WINDOWS.md; CI workflow: pdf-ninja/ci/
-  pdf4qt/      PDF4QT engine, MIT (commit $pdf4qtCommit of https://github.com/JakubMelka/PDF4QT)
+  pdf4qt/      the part of the PDF4QT engine that PDF Ninja builds, MIT: $($Pdf4QtPaths -join ', ')
+               (commit $pdf4qtCommit of https://github.com/JakubMelka/PDF4QT; the rest of that tree is not part of
+               the executable)
 $qtList
   vcpkg/       vcpkg port files and patches of qtbase and qtsvg as applied to the Qt sources above, the PDF4QT overlay
                ports, and the vcpkg baseline commit

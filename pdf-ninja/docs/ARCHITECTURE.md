@@ -1,4 +1,4 @@
-# Architecture of PDF Ninja 0.1.0-alpha.1
+# Architecture of PDF Ninja 1.0.0
 
 ## Decision
 

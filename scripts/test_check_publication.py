@@ -5,7 +5,7 @@ The end-to-end cases build a disposable Git repository in a temporary folder and
 """
 from __future__ import annotations
 
-import hashlib, importlib.util, json, subprocess, sys, tempfile, unittest
+import hashlib, importlib.util, json, subprocess, sys, tempfile, unittest, zipfile
 from pathlib import Path
 
 SCRIPT = Path(__file__).resolve().parent / 'check_publication.py'
@@ -136,6 +136,148 @@ class EndToEnd(unittest.TestCase):
         code, out = self.run_check({'markup-ninja/ui/assets/logo.svg': b'<svg><!-- ' + local + b' --></svg>'}, {})
         self.assertEqual(code, 1, out)
         self.assertIn('local path', out)
+
+
+class PdfNinjaArchives(unittest.TestCase):
+    """Release archives of PDF Ninja (2026-12-04): a disposable repository with a commit, archives built next to it."""
+
+    MAIL = ('someone' + '@' + 'upstream-lib.de').encode()   # built here, so this file holds no address itself
+    FONT = b'\x00\x01\x00\x00' + bytes(60)
+    FONT_PATH = 'pdf4qt/Pdf4QtLibCore/liberation-fonts-ttf/Font.ttf'
+    QT = b'\xfd7zXZ\x00' + bytes(50)
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self.tmp.name) / 'repo'
+        self.root.mkdir()
+        self.out = Path(self.tmp.name) / 'out'
+        self.out.mkdir()
+        self.repo_files = {
+            'pdf-ninja/README.md': b'# PDF Ninja\n',
+            'pdf-ninja/LICENSE': b'MIT\n',
+            'pdf-ninja/THIRD_PARTY_NOTICES.md': b'notices\n',
+            'pdf-ninja/licenses/LGPL-3.0.txt': b'LGPL text\n',
+            'pdf-ninja/upstream-binaries.json': json.dumps({'files': {self.FONT_PATH: sha(self.FONT)}}).encode(),
+            '.github/workflows/pdf-ninja-windows.yml': b'name: PDF Ninja\n',
+        }
+        for name, data in self.repo_files.items():
+            (self.root / name).parent.mkdir(parents=True, exist_ok=True)
+            (self.root / name).write_bytes(data)
+        self.git('init', '-q')
+        self.git('add', '-A')
+        self.git('-c', 'user.name=t', '-c', 'user.email=t@example.com', 'commit', '-q', '-m', 'x')
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def git(self, *args):
+        subprocess.run(['git', *args], cwd=self.root, check=True, capture_output=True)
+
+    def source_entries(self) -> dict[str, bytes]:
+        h = hashlib.sha512(self.QT).hexdigest()
+        entries = {n: d for n, d in self.repo_files.items() if n.startswith('pdf-ninja/')}
+        entries['pdf-ninja/ci/pdf-ninja-windows.yml'] = self.repo_files['.github/workflows/pdf-ninja-windows.yml']
+        entries.update({
+            'pdf4qt/LICENSE': b'MIT, 2018 Someone <' + self.MAIL + b'>\n',
+            'pdf4qt/Pdf4QtLibCore/src.cpp': b'int main() {}\n',
+            self.FONT_PATH: self.FONT,
+            'qt/qtbase-everywhere-src-6.11.3.tar.xz': self.QT,
+            'vcpkg/ports/qtbase/port.data.cmake': f'qtbase_HASH "{h}"\n'.encode(),
+            'SOURCE.txt': b'PDF Ninja corresponding source\n',
+        })
+        return entries
+
+    def archive(self, name: str, entries: dict[str, bytes], directories: tuple[str, ...] = ()) -> Path:
+        path = self.out / name
+        with zipfile.ZipFile(path, 'w') as z:
+            for d in directories:
+                z.writestr(zipfile.ZipInfo(d), b'')
+            for n, d in entries.items():
+                z.writestr(n, d)
+        return path
+
+    def check(self, *archives: Path, denylist: str | None = None) -> tuple[int, str]:
+        args = [sys.executable, str(SCRIPT)]
+        if denylist is not None:
+            deny = self.out / 'deny.txt'
+            deny.write_text(denylist, encoding='utf-8')
+            args += ['--denylist', str(deny)]
+        for a in archives:
+            args += ['--zip', str(a)]
+        r = subprocess.run(args, cwd=self.root, capture_output=True, text=True)
+        return r.returncode, r.stdout
+
+    def source(self, entries=None, **kwargs) -> Path:
+        return self.archive('PDF-Ninja-1.0.0-corresponding-source.zip', self.source_entries() if entries is None else entries, **kwargs)
+
+    def test_good_source_archive_passes(self):
+        code, out = self.check(self.source(directories=('pdf4qt/', 'qt/')))
+        self.assertEqual(code, 0, out)
+
+    def test_licenses_archive(self):
+        entries = {'licenses/LGPL-3.0.txt': b'LGPL text\n', 'licenses/THIRD_PARTY_NOTICES.md': b'notices\n',
+                   'licenses/PDF-Ninja-LICENSE.txt': b'MIT\n',
+                   'licenses/vcpkg-zlib.txt': b'Copyright Someone <' + self.MAIL + b'>\n'}
+        archive = self.archive('PDF-Ninja-1.0.0-licenses.zip', entries)
+        code, out = self.check(archive)
+        self.assertEqual(code, 0, out)
+        bad = dict(entries, **{'licenses/LGPL-3.0.txt': b'changed\n', 'licenses/x.bin': b'\0\1', 'other.txt': b'x'})
+        del bad['licenses/PDF-Ninja-LICENSE.txt']
+        code, out = self.check(self.archive('PDF-Ninja-1.0.1-licenses.zip', bad))
+        self.assertEqual(code, 1, out)
+        for expected in ('differs from the committed', 'binary file', 'not directly in licenses/', 'PDF-Ninja-LICENSE.txt: missing'):
+            self.assertIn(expected, out)
+
+    def test_unexpected_content_is_found(self):
+        base = self.source_entries()
+        cases = {
+            'unexpected top level': (dict(base, **{'extra/x.txt': b'x'}), 'not part of a PDF Ninja source archive'),
+            'missing top level': ({k: v for k, v in base.items() if k != 'SOURCE.txt'}, 'SOURCE.txt is missing'),
+            'changed own file': (dict(base, **{'pdf-ninja/README.md': b'changed\n'}), 'differs from the committed file'),
+            'extra own file': (dict(base, **{'pdf-ninja/new.txt': b'x'}), 'not a committed file of pdf-ninja/'),
+            'missing own file': ({k: v for k, v in base.items() if k != 'pdf-ninja/LICENSE'}, 'pdf-ninja/LICENSE: missing'),
+            'unpinned binary': (dict(base, **{'pdf4qt/icon.png': b'\x89PNG\0'}), 'not pinned'),
+            'changed pinned binary': (dict(base, **{self.FONT_PATH: self.FONT + b'x'}), 'not pinned'),
+            'wrong Qt archive': (dict(base, **{'qt/qtbase-everywhere-src-6.11.3.tar.xz': self.QT + b'x'}), 'SHA-512 is not the one'),
+            'Qt archive missing': ({k: v for k, v in base.items() if not k.startswith('qt/')}, 'is missing'),
+            'stray file in qt': (dict(base, **{'qt/notes.txt': b'x'}), 'not a Qt source archive'),
+            'e-mail in source': (dict(base, **{'pdf4qt/Pdf4QtLibCore/src.cpp': b'// ' + self.MAIL + b'\n'}), 'e-mail'),
+            'local path': (dict(base, **{'vcpkg/x.txt': ('C' + ':/' + 'Users/x/y').encode()}), 'local path'),
+        }
+        for label, (entries, expected) in cases.items():
+            with self.subTest(label):
+                code, out = self.check(self.source(entries))
+                self.assertEqual(code, 1, out)
+                self.assertIn(expected, out)
+
+    def test_deny_list_applies_to_third_party_text_and_licence_texts(self):
+        entries = dict(self.source_entries(), **{'pdf4qt/LICENSE': b'MIT forbiddenterm\n'})
+        code, out = self.check(self.source(entries), denylist='forbiddenterm\n')
+        self.assertEqual(code, 1, out)
+        self.assertIn('deny-list #1', out)
+        self.assertNotIn('forbiddenterm', out)
+        archive = self.archive('PDF-Ninja-1.0.0-licenses.zip', {'licenses/vcpkg-x.txt': b'forbiddenterm\n'})
+        code, out = self.check(archive, denylist='forbiddenterm\n')
+        self.assertIn('deny-list #1', out)
+
+    def test_uncommitted_change_cannot_vouch_for_an_archive(self):
+        (self.root / 'pdf-ninja/README.md').write_bytes(b'changed\n')
+        code, out = self.check(self.source(dict(self.source_entries(), **{'pdf-ninja/README.md': b'changed\n'})))
+        self.assertEqual(code, 1, out)
+        self.assertIn('package source differs from HEAD', out)
+
+    def test_structure(self):
+        base = self.source_entries()
+        archive = self.source(base, directories=('pdf4qt/',))
+        with zipfile.ZipFile(archive, 'a') as z:
+            z.writestr('pdf4qt/Pdf4QtLibCore/src.cpp', b'again')   # duplicate
+            z.writestr('../escape.txt', b'x')
+        code, out = self.check(archive)
+        self.assertEqual(code, 1, out)
+        self.assertIn('duplicate entry', out)
+        self.assertIn('unsafe path', out)
+        code, out = self.check(self.source(base, directories=('pdf4qt/', 'qt/')))   # empty directory records are tolerated
+        self.assertEqual(code, 0, out)
 
 
 if __name__ == '__main__':

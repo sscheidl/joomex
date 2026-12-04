@@ -46,5 +46,8 @@ department for an approval or an approved test computer.
 |---|---|---|---|
 | 2026-12-03 | 0.1.0-alpha.1 (CI run 47097568647) | owner, on a school computer | **PASS** as reported: start, opening files, working on PDF files, deleting pages, clearing documents and saving worked; display scaling 100 % and 120 %. Reported as a summary, not step by step; the steps not named there (e.g. UNC, USB, read-only folder, AppData check, timings) are not recorded individually. |
 
+The owner approved the promotion of 1.0.0-rc.2 to 1.0.0 on 2026-12-04. A step-by-step retest of rc.2 or 1.0.0 on a school
+computer is **NOT RECORDED** in this project (NOT MEASURED here).
+
 The interface of later builds differs (English texts, branding, review fixes); a short repeat of steps 2, 6, 9–12
 with the release build is recommended.

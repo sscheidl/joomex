@@ -1,6 +1,6 @@
-# License review – PDF Ninja 0.1.0-alpha.1
+# License review – PDF Ninja 1.0.0
 
-Assessment of 2026-12-03 for the owner's decision. It is a careful reading of the license texts, **not legal advice**.
+Assessment of 2026-12-03 for the owner's decision (unchanged for 1.0.0: same components). It is a careful reading of the license texts, **not legal advice**.
 
 ## Result
 
@@ -37,7 +37,7 @@ The acknowledgements required by FreeType and the IJG are in `THIRD_PARTY_NOTICE
 | 4 a | prominent notice that Qt is used and is under the LGPL | About dialog (first paragraph), `THIRD_PARTY_NOTICES.md`, `licenses/SOURCE.txt` | done |
 | 4 b | copies of the GPL-3.0 and LGPL-3.0 with the EXE | `licenses/LGPL-3.0.txt`, `licenses/GPL-3.0.txt`, embedded in the EXE and in the `licenses/` folder of every build | done |
 | 4 c | Qt copyright notice among the notices shown, and a reference to the license texts | About dialog | done |
-| 4 d 0 | *Minimal Corresponding Source* (Qt source incl. the applied changes) and the *Corresponding Application Code* in a form that allows relinking with a modified Qt | `PDF-Ninja-<version>-corresponding-source.zip` from every CI build: PDF Ninja and PDF4QT source, the original Qt archives (SHA-512 checked), the vcpkg port files and patches applied to Qt, build scripts and instructions; PDF Ninja's MIT license allows the recipient to rebuild | done (CI) |
+| 4 d 0 | *Minimal Corresponding Source* (Qt source incl. the applied changes) and the *Corresponding Application Code* in a form that allows relinking with a modified Qt | `PDF-Ninja-<version>-corresponding-source.zip` from every CI build: PDF Ninja source, the part of PDF4QT that is built (`Pdf4QtLibCore`, `config.h.cmake`, `LICENSE`, overlay ports; the other upstream files are not part of the EXE and stay at the commit named in `SOURCE.txt`), the original Qt archives (SHA-512 checked), the vcpkg port files and patches applied to Qt, build scripts and instructions; PDF Ninja's MIT license allows the recipient to rebuild | done (CI) |
 | 4 e | installation information | only needed for "User Products" (devices); not applicable to a program on a PC | not applicable |
 | §6 GPL (via 4 d) | the source must be available in the way the EXE is | pass the source archive on **together with** the EXE (same release, same folder) | rule for each distribution, see below |
 | – | no terms that forbid modification or reverse engineering for debugging such modifications | MIT and no additional terms | done |
@@ -47,7 +47,7 @@ The acknowledgements required by FreeType and the IJG are in `THIRD_PARTY_NOTICE
 1. Always pass on these three things together: `PDF-Ninja.exe`, the `licenses/` folder (or rely on the About dialog,
    which contains the same texts) and `PDF-Ninja-<version>-corresponding-source.zip` of **the same build**
    (check with `SHA256SUMS.txt`).
-2. GitHub release: attach EXE, source archive, `SHA256SUMS.txt` and the license folder as release assets.
+2. GitHub release: attach EXE, source archive, `SHA256SUMS.txt` and the licence texts (`PDF-Ninja-<version>-licenses.zip`, made by `scripts/make-release-assets.py`) as release assets; `scripts/check_publication.py --zip` has to pass on both archives.
 3. School network share or USB stick: put the source archive next to the EXE. If that is not possible, a
    `SOURCE.txt` with a link to the release page is acceptable only as long as the release with the source archive
    stays available (GPL-3.0 §6 d: the distributor remains responsible for availability, at least as long as the EXE

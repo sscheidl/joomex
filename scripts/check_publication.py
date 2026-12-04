@@ -17,6 +17,11 @@ not depend on the archive's compression. The check imports each project's build.
 * no local absolute paths (user profiles, home directories), no e-mail addresses except example/noreply domains
 * no credential-like strings (tokens, private keys)
 * no legacy-analysis raw data (case files, original source or target trees)
+* release archives of PDF Ninja (owner's decision of 2026-12-04): `PDF-Ninja-<version>-corresponding-source.zip` and
+  `PDF-Ninja-<version>-licenses.zip` are checked by their own rules (see check_pdf_ninja_source and
+  check_pdf_ninja_licenses): the folder pdf-ninja/ byte-identical to the committed files, the Qt archives matching the
+  SHA-512 of their vcpkg ports, third-party files text-scanned, the few third-party binaries pinned by SHA-256 in
+  pdf-ninja/upstream-binaries.json, and e-mail addresses admitted only in third-party licence and credit texts
 * optional private deny-list (--denylist FILE or env JOOMEX_DENYLIST): one term per line, case-insensitive substring;
   lines starting with "re:" are regular expressions. The deny-list must live OUTSIDE the repository, because
   it names the very terms that must not be published.
@@ -270,6 +275,199 @@ def check_archive(root: Path, z: Path, tracked: set[str], rules, findings: list[
                 scan_bytes(f'{label}!{n}', data, rules, findings)
 
 
+# ---------------------------------------------------------------- PDF Ninja release archives (2026-12-04)
+# The corresponding-source archive and the licence archive of a PDF Ninja release are not Joomla packages: they carry
+# upstream material (PDF4QT, Qt, vcpkg ports, licence texts of the linked libraries). Their own rules:
+#  * structure: regular files only (empty directory records are tolerated), no duplicates, no unsafe paths, the
+#    bounds of check_archive;
+#  * source archive: top level exactly pdf-ninja/, pdf4qt/, qt/, vcpkg/, SOURCE.txt; pdf-ninja/ is the committed
+#    pdf-ninja/ folder plus the workflow as pdf-ninja/ci/, byte for byte; qt/ holds only .tar.xz files whose SHA-512
+#    is named by a port.data.cmake of the same archive, and every named archive is there; everything else is text and
+#    is scanned, except the third-party binaries listed with their SHA-256 in pdf-ninja/upstream-binaries.json;
+#  * licence archive: licences/ only, text only; the texts that exist in the repository are byte-identical to them.
+# Third-party licence, credit and change-log texts keep the e-mail addresses of their authors: the e-mail rule is not
+# applied to them. Every other rule, the private deny-list included, is.
+PDF_NINJA_SOURCE_ARCHIVE = re.compile(r'PDF-Ninja-[0-9A-Za-z.+-]+-corresponding-source\.zip')
+PDF_NINJA_LICENSES_ARCHIVE = re.compile(r'PDF-Ninja-[0-9A-Za-z.+-]+-licenses\.zip')
+PDF_NINJA_SOURCE_TOPS = {'pdf-ninja', 'pdf4qt', 'qt', 'vcpkg', 'SOURCE.txt'}
+PDF_NINJA_WORKFLOW = '.github/workflows/pdf-ninja-windows.yml'
+PDF_NINJA_UPSTREAM_BINARIES = 'pdf-ninja/upstream-binaries.json'
+THIRD_PARTY_TEXT = re.compile(r'(?:^|/)(?:LICEN[CS]E|COPYING|COPYRIGHT|NOTICE|AUTHORS|CHANGELOG)[^/]*$', re.I)
+PDF_NINJA_LICENSE_TWINS = {'licenses/THIRD_PARTY_NOTICES.md': 'pdf-ninja/THIRD_PARTY_NOTICES.md',
+                           'licenses/PDF-Ninja-LICENSE.txt': 'pdf-ninja/LICENSE'}
+
+
+def without_email(rules):
+    return [rule for rule in rules if rule[0] != 'e-mail']
+
+
+def open_release_archive(z: Path, findings: list[str]):
+    """The archive and its file entries (no directory records), or None. Structure and bounds as in check_archive."""
+    label = z.name
+    try:
+        archive = zipfile.ZipFile(z)
+    except (zipfile.BadZipFile, OSError) as error:
+        findings.append(f'{label}: not a readable ZIP archive ({error})')
+        return None
+    infos = archive.infolist()
+    if len(infos) > MAX_ARCHIVE_ENTRIES:
+        findings.append(f'{label}: {len(infos)} entries, more than {MAX_ARCHIVE_ENTRIES}')
+        archive.close()
+        return None
+    if sum(i.file_size for i in infos) > MAX_ARCHIVE_BYTES or any(i.file_size > MAX_ARCHIVE_ENTRY for i in infos):
+        findings.append(f'{label}: declared uncompressed size above the limits ({MAX_ARCHIVE_ENTRY} per entry, {MAX_ARCHIVE_BYTES} in total)')
+        archive.close()
+        return None
+    for n, count in sorted(Counter(i.filename for i in infos).items()):
+        if count > 1:
+            findings.append(f'{label}!{n}: duplicate entry')
+    files = []
+    for info in infos:
+        n = info.filename
+        if n.startswith('/') or '..' in n.split('/') or '\\' in n or ':' in n:
+            findings.append(f'{label}!{n}: unsafe path')
+        mode = info.external_attr >> 16
+        if info.is_dir() or info.external_attr & 0x10:
+            if info.file_size:
+                findings.append(f'{label}!{n}: directory entry with {info.file_size} bytes of content')
+        elif mode & 0o170000 not in (0, 0o100000):
+            findings.append(f'{label}!{n}: not a regular file (mode {oct(mode)})')
+        else:
+            files.append(info)
+    return archive, files
+
+
+def sha512_of_entry(archive: zipfile.ZipFile, info: zipfile.ZipInfo) -> str:
+    digest = hashlib.sha512()
+    with archive.open(info) as handle:
+        for chunk in iter(lambda: handle.read(1024 * 1024), b''):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def read_entry(archive: zipfile.ZipFile, info: zipfile.ZipInfo, label: str, findings: list[str]) -> bytes | None:
+    try:
+        return archive.read(info)
+    except (zipfile.BadZipFile, OSError, RuntimeError) as error:
+        findings.append(f'{label}!{info.filename}: unreadable entry ({error})')
+        return None
+
+
+def upstream_binaries(root: Path, findings: list[str]) -> dict[str, str]:
+    """Third-party binaries a PDF Ninja source archive may contain: archive path -> SHA-256."""
+    manifest = root / PDF_NINJA_UPSTREAM_BINARIES
+    if not manifest.is_file():
+        return {}
+    try:
+        entries = json.loads(manifest.read_text(encoding='utf-8'))['files']
+        if not isinstance(entries, dict) or not all(isinstance(v, str) and re.fullmatch(r'[0-9a-f]{64}', v) for v in entries.values()):
+            raise ValueError('"files" must map paths to SHA-256 values')
+        return dict(entries)
+    except (ValueError, KeyError, TypeError) as error:
+        findings.append(f'{PDF_NINJA_UPSTREAM_BINARIES}: not readable ({error})')
+        return {}
+
+
+def committed_twins(changed: set[str], twins: dict[str, str], label: str, findings: list[str]) -> bool:
+    """False (with findings) when a committed source of the archive differs from HEAD: it cannot vouch for the archive."""
+    dirty = sorted(set(twins.values()) & changed)
+    for p in dirty:
+        findings.append(f'{label}: package source differs from HEAD: {p}; commit or restore it before checking an archive')
+    return not dirty
+
+
+def check_pdf_ninja_source(root: Path, z: Path, tracked: set[str], changed: set[str], rules, findings: list[str]) -> None:
+    label = z.name
+    opened = open_release_archive(z, findings)
+    if not opened:
+        return
+    archive, files = opened
+    with archive:
+        names = {i.filename for i in files}
+        tops = {n.split('/')[0] for n in names}
+        for top in sorted(tops - PDF_NINJA_SOURCE_TOPS):
+            findings.append(f'{label}!{top}: not part of a PDF Ninja source archive')
+        for top in sorted(PDF_NINJA_SOURCE_TOPS - tops):
+            findings.append(f'{label}: {top} is missing')
+        expected = {p: root / p for p in tracked if p.startswith('pdf-ninja/') and (root / p).is_file()}
+        if PDF_NINJA_WORKFLOW in tracked:
+            expected['pdf-ninja/ci/pdf-ninja-windows.yml'] = root / PDF_NINJA_WORKFLOW
+        twins = {n: str(path.relative_to(root).as_posix()) for n, path in expected.items()}
+        if not committed_twins(changed, twins, label, findings):
+            return
+        for n in sorted(p for p in expected if p not in names):
+            findings.append(f'{label}!{n}: missing (committed file)')
+        hashes: set[str] = set()
+        pinned = upstream_binaries(root, findings)
+        for info in files:
+            n = info.filename
+            if n.startswith('qt/'):
+                continue
+            data = read_entry(archive, info, label, findings)
+            if data is None:
+                continue
+            if n.startswith('pdf-ninja/'):
+                if n not in expected:
+                    findings.append(f'{label}!{n}: not a committed file of pdf-ninja/')
+                elif data != expected[n].read_bytes():
+                    findings.append(f'{label}!{n}: differs from the committed file')
+                continue
+            if re.fullmatch(r'vcpkg/ports/[^/]+/port\.data\.cmake', n):
+                hashes |= set(re.findall(r'[A-Za-z0-9]+_HASH "([0-9a-f]{128})"', data.decode('utf-8', 'replace')))
+            if is_binary(data):
+                if pinned.get(n) != hashlib.sha256(data).hexdigest():
+                    findings.append(f'{label}!{n}: binary file that is not pinned in {PDF_NINJA_UPSTREAM_BINARIES}')
+                continue
+            scan_bytes(f'{label}!{n}', data, without_email(rules) if THIRD_PARTY_TEXT.search(n) else rules, findings)
+        if not hashes:
+            findings.append(f'{label}: no Qt source hash found in the vcpkg ports of the archive')
+        found = set()
+        for info in (i for i in files if i.filename.startswith('qt/')):
+            n = info.filename
+            if not re.fullmatch(r'qt/[A-Za-z0-9._-]+\.tar\.xz', n):
+                findings.append(f'{label}!{n}: not a Qt source archive (.tar.xz directly in qt/)')
+                continue
+            digest = sha512_of_entry(archive, info)
+            if digest in hashes:
+                found.add(digest)
+            else:
+                findings.append(f'{label}!{n}: its SHA-512 is not the one named by a vcpkg port of the archive')
+        for h in sorted(hashes - found):
+            findings.append(f'{label}: the Qt source archive with SHA-512 {h[:16]}… is missing')
+
+
+def check_pdf_ninja_licenses(root: Path, z: Path, tracked: set[str], changed: set[str], rules, findings: list[str]) -> None:
+    label = z.name
+    opened = open_release_archive(z, findings)
+    if not opened:
+        return
+    archive, files = opened
+    with archive:
+        twins = dict(PDF_NINJA_LICENSE_TWINS)
+        twins.update({f'licenses/{p[len("pdf-ninja/licenses/"):]}': p for p in tracked if p.startswith('pdf-ninja/licenses/')})
+        twins = {n: p for n, p in twins.items() if p in tracked}
+        if not committed_twins(changed, twins, label, findings):
+            return
+        names = {i.filename for i in files}
+        for n in sorted(set(twins) - names):
+            findings.append(f'{label}!{n}: missing (committed licence text)')
+        for info in files:
+            n = info.filename
+            if not n.startswith('licenses/') or n.count('/') != 1:
+                findings.append(f'{label}!{n}: not directly in licenses/')
+            data = read_entry(archive, info, label, findings)
+            if data is None:
+                continue
+            if is_binary(data):
+                findings.append(f'{label}!{n}: binary file')
+                continue
+            if len(data) > MAX_BYTES:
+                findings.append(f'{label}!{n}: larger than {MAX_BYTES} bytes')
+            if n in twins and data != (root / twins[n]).read_bytes():
+                findings.append(f'{label}!{n}: differs from the committed {twins[n]}')
+            scan_bytes(f'{label}!{n}', data, without_email(rules), findings)
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument('--denylist')
@@ -312,7 +510,13 @@ def main() -> int:
         tracked = tracked_files(root)
         changed = modified_files(root)
         for z in args.zip:
-            check_archive(root, Path(z), tracked, rules, findings, changed)
+            kind = Path(z).name
+            if PDF_NINJA_SOURCE_ARCHIVE.fullmatch(kind):
+                check_pdf_ninja_source(root, Path(z), tracked, changed, rules, findings)
+            elif PDF_NINJA_LICENSES_ARCHIVE.fullmatch(kind):
+                check_pdf_ninja_licenses(root, Path(z), tracked, changed, rules, findings)
+            else:
+                check_archive(root, Path(z), tracked, rules, findings, changed)
     for f in findings:
         print('FAIL', f)
     print(f'checked {len(files)} files' + (f' and {len(args.zip)} archive(s)' if args.zip else '') +

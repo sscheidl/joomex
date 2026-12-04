@@ -54,7 +54,7 @@ without TLS support (`openssl` feature of qtbase off).
 | Writing | `pdf::PDFDocumentWriter::write(QIODevice*, document)` (`pdfdocumentwriter.h`) | always a complete new file. `write(fileName, document, safeWrite)` is not used: with `safeWrite` it enables `QSaveFile::setDirectWriteFallback(true)` (unsafe overwrite fallback) and it cannot verify the file before it is committed |
 | Version | `PDFOptimizer::takeOptimizedDocument` / `PDFDocumentSanitizer::takeSanitizedDocument` always create a 2.0 document | PDF Ninja writes 1.7 unless a source is 2.x |
 
-## Native redaction of PDF4QT (reference only, not used in alpha.1)
+## Native redaction of PDF4QT (reference only, not used)
 
 `pdf::PDFRedact::perform` (`pdfredact.cpp:51`) was read at the pinned commit:
 
@@ -67,7 +67,7 @@ without TLS support (`openssl` feature of qtbase off).
   assumed; upstream issue #409 reports deviations of the native redaction export.
 * Document information, metadata and outline are copied only on request (`CopyTitle`, `CopyMetadata`, `CopyOutline`).
 
-Consequence: alpha.1 uses the selective raster export defined in the order. The native redaction may later be
+Consequence: PDF Ninja uses the selective raster export defined in the order. The native redaction may later be
 evaluated as a separate lossless mode with its own tests.
 
 ## Upstream state that matters for updates
