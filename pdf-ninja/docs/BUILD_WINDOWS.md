@@ -122,8 +122,10 @@ matches), put the three model files into a folder and configure with `-DPDF_NINJ
 
 Rebuilding with a modified Qt (LGPL-3.0, section 4 d 0):
 
-1. Unpack the source archive. Clone vcpkg, check out the commit from `vcpkg/BASELINE.txt` and run
-   `bootstrap-vcpkg.bat`.
+1. Unpack the source archive into a short path without spaces, for example `D:\pdfn`: the build creates paths of more
+   than 200 characters below `pdf-ninja\build\windows-release`, and the linker cannot open files whose full path is
+   longer than 260 characters (a rebuild from an archive unpacked 90 characters deep failed with `LNK1181`). Clone
+   vcpkg, check out the commit from `vcpkg/BASELINE.txt` and run `bootstrap-vcpkg.bat`.
 2. Copy `vcpkg/ports/qtbase` (and `qtsvg`, if you change it) from the archive into a folder of your own, for example
    `D:\my-ports`. Save your change to the Qt source as a patch file in that port folder and add the file name to the
    patch list at the top of its `portfile.cmake` (`set(${PORT}_PATCHES …)`). vcpkg downloads the unmodified Qt archive

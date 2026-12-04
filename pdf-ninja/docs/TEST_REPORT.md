@@ -172,6 +172,66 @@ contains `gif.lib`, `libwebp.lib`, `libwebpmux.lib`, `libsharpyuv.lib`, `tiff.li
 fix `scripts/ci-package.ps1` on the local build: no failures, 42 licence files; with the giflib row removed from a copy
 of the notices: exit 1, "Not named in THIRD_PARTY_NOTICES.md: giflib".
 
+## OCR 1.1.0: open findings of the Codex review (2026-12-04)
+
+The Codex review of `267f7aa` (PR #51) left four Medium findings open; the notices (M3/L1) were fixed in `3a3c560`.
+Fix commit: `6b8bfaa` on `feature/pdf-ninja-ocr`. Finding L2 of the internal review (OCR export never run through the
+interface in the smoke and interface tests) is fixed in the same commit.
+
+| Finding | Fix | Test | Result |
+|---|---|---|---|
+| M1 – the check after writing compared only a set of characters | The expected words are recorded exactly as they are handed to the layer writer (`makePageRequest`). On every page with a new layer, `/PieceInfo` must hold these words in order, quad points within 0.01 pt (`layerDataMatches`). On a redacted page, the characters the page shows must be these words' characters in order, each text origin inside its word's quad ± 0.5 pt (`shownTextMatches`). Allowed normalization, and nothing else: UTF-16 code units compared exactly, no Unicode normalization, white space between words ignored. The image, content-stream and resource checks stay. | O03: the written file and an unchanged incremental update are accepted; visible text after the layer, invisible text in an extra stream, text in the raster stream are refused; and with expected words that differ from the layer: a word missing, an extra word, two words swapped, a word 1 pt away, a decomposed umlaut, another character. O02: a word 1 pt away on an unredacted scan page is refused. | PASS (local and Windows CI) |
+| M2 – scan pages with 40 or more characters of own text were left out silently | `addOcrLayers` reports pages with images that it leaves out for their own text, with the counts (`OcrSkippedPage`). After a searchable save the main window lists them and offers "Recognize these pages too"; the file is saved again with `ExportOptions::ocrForcePages`. The status bar names the count. | O04: scan text below a digital header of 39, 40 and 41 characters. Interface test `searchableSaveRedactsReportsAndRecognizesSkippedPages` (answer "close" and answer "recognize"). Smoke test of the packaging step. | PASS – 39: recognized; 40 and 41: left out, reported as page 2 with 40 and page 3 with 41 visible characters; forced: scan text searchable, header once, pixels unchanged; a repeat export keeps the three layers. Interface: page 2 (41 characters) offered; with "recognize" a second export recognizes it, with "close" it stays unsearchable. |
+| M5 – an outdated own layer kept the page from being recognized | A PDF Ninja layer counts only while `readLayerInfo` reports it as complete and its fingerprint matches the page (`ownLayerCurrent`); otherwise (`ownLayerStale`) the page is recognized again and the writer replaces the layer. If another tool merged the old layer into its own content, its invisible text counts as existing text, so it is not written twice. | O05: an exported scan page with a layer, then an incremental update that draws a second scan with other words below the text and before the layer stream. | PASS – the test tool reports the layer as stale; the re-export recognizes the page (1 stale layer), the new words are searchable, the old words occur once, pixels unchanged; the next export keeps the new layer. |
+| M4 – the archive's `SOURCE.txt` claimed a self-contained rebuild | `scripts/make-source-archive.ps1` writes a new `SOURCE.txt`: contents; what the build fetches (vcpkg commit, the direct dependencies with their versions at the baseline, the OCR models with revision, URLs and SHA-256); how each input is verified; the rebuild with a modified Qt step by step. `licenses/SOURCE.txt`, `docs/LICENSES.md` and `docs/BUILD_WINDOWS.md` (new section D) say the same. | Archive of `6b8bfaa` made locally and its `SOURCE.txt` read; rebuild with a modified Qt from that archive by the documented steps. | PASS – see "Rebuild with a modified Qt" below; the first attempt found a path-length limit, now documented. |
+| L2 – searchable export never run through the interface in automated tests | `--smoke-test <pdf> <folder> <scan> <rectangle>` opens the scan in the main window, redacts the rectangle on page 1, saves through `MainWindow::save` with OCR (file dialog and question replaced by test hooks), answers "recognize" and reads the written file back; `scripts/ci-package.ps1` checks the result. New fixture `ocr-ui.pdf` (pixel-font scan, reliably read by the bundled models). | Packaging step locally and in CI; interface test as above. | PASS locally: 2 exports, page 1 redacted and searchable without the name, page 2 offered with 41 characters and recognized after the question, header once. |
+
+MEASURED 2026-12-04 on the Windows 11 PC of the earlier sections (local build of `6b8bfaa`): ctest 4/4 (`gui` and
+`gui-hidpi` with the new interface test, both data rows), export tests 38 of 38, `scripts/ci-package.ps1` without
+failures (smoke test with the searchable save 2.97 s), `scripts/check_publication.py` with the private deny-list:
+0 findings.
+
+Windows CI, run [47411630136](https://github.com/sscheidl/joomex/actions/runs/47411630136) (push of `6b8bfaa`,
+conclusion success): ctest 4/4 (`core` 20 passed; `gui` and `gui-hidpi` 11 passed and 1 skipped each – the optional
+screenshot test), export tests 38 of 38 (O01–O05 PASS), packaging checks without failures; isolated smoke test with
+the searchable save through the main window: 2 exports, OCR on page 1 (redacted) and then on page 2, page 2 offered
+with 41 visible characters, 3.5 s; UNC start exit 0. `PDF-Ninja.exe` 47 059 456 bytes, SHA-256
+`9564433132a083f57b72c81dacc88deea1e5ceab8e451aca9a0f739373d325a8`.
+
+Searchable export with the verified CI EXE (MEASURED 2026-12-04, this PC): the artifact
+`PDF-Ninja-1.1.0-dev-win-x64-internal` of that run was downloaded; its SHA-256 equals `SHA256SUMS.txt` and
+`build-manifest.json` of the run (commit `6b8bfaa`). `PDF-Ninja.exe --smoke-test` with a fresh `ocr-ui.pdf` copied to a
+folder and file name with umlauts, the name `TEST_NAME_9A_XYZ` redacted on page 1: exit 0, Qt 6.11.3, 4.8 s for both
+saves. Checked independently with Poppler 26.09.0 and qpdf 12.4.2: page 1 is one 2480 × 3509 image (300 ppi), every
+pixel of the redacted box is 255, `pdftotext` finds "MITOCHONDRIEN UND RIBOSOMEN", and the name is absent from the raw
+file and from all decoded objects; page 2 keeps its scan (1240 × 1754) and header, and `pdftotext` finds
+"CHLOROPHYLL" once the skipped page was recognized after the question; the header occurs once. The opened file is
+byte-identical afterwards; no temporary file is left in the target folder. The window is driven by the program
+(file dialog and question replaced by the test hooks); a click-through by a person is not part of this measurement.
+
+Rebuild with a modified Qt from the corresponding-source archive (finding M4), MEASURED 2026-12-04 on this PC: the
+archive of `6b8bfaa` made by `scripts/make-source-archive.ps1` was unpacked; `vcpkg/ports/qtbase` was copied into an
+own port folder with a patch that makes `qVersion()` return "6.11.3-relink-check", listed in the port's patch list;
+then `cmake --preset windows-release -DVCPKG_OVERLAY_PORTS="<own ports>;<archive>/pdf4qt/vcpkg/overlays/general"`
+and `cmake --build --preset windows-release` in the archive's `pdf-ninja` folder, with `PDF4QT_SOURCE_DIR` pointing at
+the archive's `pdf4qt` folder and the vcpkg checkout at the baseline commit. vcpkg applied the patch and built qtbase
+and qtsvg anew (about 13 minutes); the other 30 packages came from the local binary cache, so their download and
+checksum steps did not run again here. First attempt: the archive was unpacked 90 characters deep, and linking the
+test tool failed with `LNK1181` on a 262-character path; the steps now ask for a short path. Second attempt, the same
+archive in a shorter folder: build complete; `PDF-Ninja.exe --smoke-test` reports Qt "6.11.3-relink-check", opens and
+renders the file. Not measured: a rebuild on a machine without any vcpkg cache, and without network.
+
+Recognition quality, seen in passing (not a finding of the review): the pixel font is read with a few character
+errors ("ZELLEH", "PHOTOSYHTHESE", "UNO"); the tests check only words that are read reliably.
+
+OPEN – not run in this round:
+
+* First start without network on a computer that never ran PDF Ninja (offline first start). The program has no
+  network code path for OCR (models from Qt resources), but no run with the network disabled was made.
+* Cancel during writing: cancel at the moment the temporary file is written or moved into place. Not automated and
+  not run by hand in this round; the earlier tests cover cancel before writing (S01, partial).
+* A click-through of the searchable save by a person on Windows (real file dialog and question box).
+
 ## School computer
 
 2026-12-03, owner, build 0.1.0-alpha.1: passed as reported (start, open, edit, delete pages, clear documents, save;
@@ -183,9 +243,11 @@ display scaling 100 % and 120 %); details in `docs/SCHOOL_PC_ACCEPTANCE.md`.
   UserUnit sizes, clipping, outward pixel rounding, mask pixel rectangle, model move/rotate/delete/duplicate/insert,
   masks follow pages, undo/redo, last page protected, safe write (no overwrite, verification failure keeps the target,
   no temporary file left, missing folder), same file through other spellings.
-* `gui` / `gui-hidpi` (8 each): numbered thumbnails rendered, reorder keeps selection and masks, file drop inserts
-  pages, rectangle tool, masks hide content in the view also after rotation, Esc cancels drawing, zoom modes and
-  Page Down. Optional `screenshots` (environment variable `PDF_NINJA_SCREENSHOTS`).
+* `gui` / `gui-hidpi` (8 each, plus the searchable save with two data rows since 1.1.0-dev): numbered thumbnails
+  rendered, reorder keeps selection and masks, file drop inserts pages, rectangle tool, masks hide content in the view
+  also after rotation, Esc cancels drawing, zoom modes and Page Down; the searchable save through the main window
+  with a redacted page and the question about skipped scan pages. Optional `screenshots` (environment variable
+  `PDF_NINJA_SCREENSHOTS`).
 
 ## Open risks
 

@@ -36,7 +36,8 @@
 * Finding M4: the `SOURCE.txt` written into the corresponding-source archive no longer claims that the archive
   holds everything for a rebuild. It lists what the build fetches in addition (vcpkg at the baseline commit, the
   other libraries with their versions, the OCR models with revision, URLs and SHA-256), how each input is verified,
-  and the steps to rebuild with a modified Qt. `docs/BUILD_WINDOWS.md` has a new section D with the same.
+  and the steps to rebuild with a modified Qt (checked: a rebuild from the archive with a patched qtbase runs with
+  that Qt). `docs/BUILD_WINDOWS.md` has a new section D with the same.
 * Finding L2 of the internal review: the smoke test of the packaging step (`--smoke-test` with a scan and a
   rectangle) and a new interface test save a searchable PDF through the main window with a redacted page, answer
   the question about skipped pages, and read the written file back. New fixture `ocr-ui.pdf`.

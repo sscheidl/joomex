@@ -142,6 +142,8 @@ $modelLines
 
 Rebuilding with a modified Qt
 
+  0. Unpack this archive into a short path without spaces, for example D:\pdfn: the build creates long paths, and
+     the linker cannot open files whose full path is longer than 260 characters.
   1. Clone vcpkg, check out the commit above and run bootstrap-vcpkg.bat.
   2. Copy vcpkg/ports/qtbase (and qtsvg, if changed) from this archive into a folder of your own, for example
      D:\my-ports. Put your change to the Qt source into a patch file in that port folder and add its name to the
