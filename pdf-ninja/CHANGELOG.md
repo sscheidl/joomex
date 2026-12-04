@@ -1,5 +1,27 @@
 # Changelog
 
+## 1.0.0 – 2026-12-04 – stable release
+
+Promotion of 1.0.0-rc.2 to the stable version by the owner's decision of 2026-12-04. No functional change and no new
+review: the program is the one of rc.2, only the version number differs (`vcpkg.json`, `CMakeLists.txt`, the Windows
+workflow, `scripts/ci-package.ps1`, `scripts/make-source-archive.ps1`). The build manifest of a version without a
+suffix says "stable release build".
+
+Release packaging (the two corrections that kept rc.2 from being published on GitHub):
+
+* The corresponding-source archive holds only the part of PDF4QT that PDF Ninja builds: `Pdf4QtLibCore` (with its
+  fonts, CMaps and their licenses), `config.h.cmake`, `LICENSE` and the overlay ports `vcpkg/overlays/general`.
+  Applications, plugins, installer, unit tests, OCR models, CI files and notes of the upstream tree are no longer
+  copied; the upstream commit stays named in `SOURCE.txt`. Nothing the executable is built from is missing (all 200
+  source entries of the core library lie inside `Pdf4QtLibCore`).
+* `scripts/check_publication.py --zip` knows the two release archives of PDF Ninja (`…-corresponding-source.zip`,
+  `…-licenses.zip`): `pdf-ninja/` byte for byte as committed, the Qt archives against the SHA-512 of their vcpkg
+  ports, the twelve upstream Liberation fonts pinned by SHA-256 (`upstream-binaries.json`), any other binary a
+  finding, the private deny-list applied to every text, and e-mail addresses admitted only in third-party licence and
+  credit texts. Tests in `scripts/test_check_publication.py`.
+* `scripts/make-release-assets.py` assembles the release files from the three CI artifacts (EXE, source archive,
+  reports) and writes `PDF-Ninja-<version>-licenses.zip` and `SHA256SUMS.txt`.
+
 ## 1.0.0-rc.2 – 2026-12-04 – release candidate, pre-release for the school-computer test
 
 Replaces 1.0.0-rc.1, which has the optional-content fault below.

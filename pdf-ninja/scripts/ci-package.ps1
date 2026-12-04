@@ -13,7 +13,7 @@ param(
     [Parameter(Mandatory = $true)][string]$OutDir,
     [Parameter(Mandatory = $true)][string]$Pdf4QtDir,
     [string]$VcpkgRoot = $env:VCPKG_ROOT,
-    [string]$Version = '1.0.0-rc.2'
+    [string]$Version = '1.0.0'
 )
 $ErrorActionPreference = 'Stop'
 $source = Split-Path -Parent $PSScriptRoot
@@ -142,7 +142,7 @@ if ($VcpkgRoot) {
     $failures += 'VcpkgRoot not given: no dependency inventory'
 }
 $manifest = [ordered]@{
-    product = 'PDF Ninja'; version = $Version; status = 'internal test build - not released'
+    product = 'PDF Ninja'; version = $Version; status = $(if ($Version -match '-') { 'internal test build - not released' } else { 'stable release build' })
     commit = (& git -C $source rev-parse HEAD); pdf4qtCommit = (& git -C $Pdf4QtDir rev-parse HEAD)
     vcpkgCommit = if ($VcpkgRoot) { & git -C $VcpkgRoot rev-parse HEAD } else { $null }
     compiler = $compiler; cmake = (& cmake --version | Select-Object -First 1)

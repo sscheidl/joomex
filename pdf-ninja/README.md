@@ -3,13 +3,15 @@
 A small offline Windows program for scanned school documents: put pages in order and permanently remove
 selected areas (white rectangles) before the document is passed on, for example to an external OCR service.
 
-**Status: 1.0.0-rc.2 – release candidate, published as a pre-release for the school-computer test.** Built and tested on Windows CI, reviewed twice
-independently (`docs/reviews/`), school-computer test passed (`docs/SCHOOL_PC_ACCEPTANCE.md`). Check every result
-yourself before passing it on: one passed test is no proof for all PDF files, and PDF Ninja makes no claim of GDPR
-compliance or certified anonymization.
+**Status: 1.0.0 – stable release.** Built and tested on Windows CI, reviewed twice independently (`docs/reviews/`),
+school-computer test passed with an earlier build (`docs/SCHOOL_PC_ACCEPTANCE.md`). The owner promoted release
+candidate 1.0.0-rc.2 to 1.0.0 on 2026-12-04; the program is unchanged since rc.2. Check every result yourself before
+passing it on: one passed test is no proof for all PDF files, and PDF Ninja makes no claim of GDPR compliance or
+certified anonymization. The project is closed with this release: no further development is planned.
 
 **License:** PDF Ninja is MIT. The executable contains Qt, linked statically under the LGPL-3.0; whoever passes the
-EXE on passes on the corresponding-source archive of the same build with it (`docs/LICENSES.md`).
+EXE on passes on the corresponding-source archive of the same build with it (`docs/LICENSES.md`). The GitHub release
+of each version carries the EXE, that archive, the licence texts and `SHA256SUMS.txt`.
 
 ## What it does
 
@@ -32,7 +34,7 @@ EXE on passes on the corresponding-source archive of the same build with it (`do
     place in one step.
 * No installation, no administrator rights, no network access, no telemetry, no settings file, no document history.
 
-## Limits of alpha.1
+## Limits
 
 * Only rectangles in the marked areas are removed. Information elsewhere on the page or on other pages (also the
   same image on another page – PDF Ninja warns) stays. PDF Ninja does not claim that a document is anonymous.
