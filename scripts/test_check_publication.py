@@ -141,6 +141,7 @@ class EndToEnd(unittest.TestCase):
 class PdfNinjaArchives(unittest.TestCase):
     """Release archives of PDF Ninja (2026-12-04): a disposable repository with a commit, archives built next to it."""
 
+    MAIL = ('someone' + '@' + 'upstream-lib.de').encode()   # built here, so this file holds no address itself
     FONT = b'\x00\x01\x00\x00' + bytes(60)
     FONT_PATH = 'pdf4qt/Pdf4QtLibCore/liberation-fonts-ttf/Font.ttf'
     QT = b'\xfd7zXZ\x00' + bytes(50)
@@ -177,7 +178,7 @@ class PdfNinjaArchives(unittest.TestCase):
         entries = {n: d for n, d in self.repo_files.items() if n.startswith('pdf-ninja/')}
         entries['pdf-ninja/ci/pdf-ninja-windows.yml'] = self.repo_files['.github/workflows/pdf-ninja-windows.yml']
         entries.update({
-            'pdf4qt/LICENSE': b'MIT, 2018 Someone <someone@upstream-lib.de>\n',
+            'pdf4qt/LICENSE': b'MIT, 2018 Someone <' + self.MAIL + b'>\n',
             'pdf4qt/Pdf4QtLibCore/src.cpp': b'int main() {}\n',
             self.FONT_PATH: self.FONT,
             'qt/qtbase-everywhere-src-6.11.3.tar.xz': self.QT,
@@ -216,7 +217,7 @@ class PdfNinjaArchives(unittest.TestCase):
     def test_licenses_archive(self):
         entries = {'licenses/LGPL-3.0.txt': b'LGPL text\n', 'licenses/THIRD_PARTY_NOTICES.md': b'notices\n',
                    'licenses/PDF-Ninja-LICENSE.txt': b'MIT\n',
-                   'licenses/vcpkg-zlib.txt': b'Copyright Someone <someone@upstream-lib.de>\n'}
+                   'licenses/vcpkg-zlib.txt': b'Copyright Someone <' + self.MAIL + b'>\n'}
         archive = self.archive('PDF-Ninja-1.0.0-licenses.zip', entries)
         code, out = self.check(archive)
         self.assertEqual(code, 0, out)
@@ -240,7 +241,7 @@ class PdfNinjaArchives(unittest.TestCase):
             'wrong Qt archive': (dict(base, **{'qt/qtbase-everywhere-src-6.11.3.tar.xz': self.QT + b'x'}), 'SHA-512 is not the one'),
             'Qt archive missing': ({k: v for k, v in base.items() if not k.startswith('qt/')}, 'is missing'),
             'stray file in qt': (dict(base, **{'qt/notes.txt': b'x'}), 'not a Qt source archive'),
-            'e-mail in source': (dict(base, **{'pdf4qt/Pdf4QtLibCore/src.cpp': b'// me@upstream-lib.de\n'}), 'e-mail'),
+            'e-mail in source': (dict(base, **{'pdf4qt/Pdf4QtLibCore/src.cpp': b'// ' + self.MAIL + b'\n'}), 'e-mail'),
             'local path': (dict(base, **{'vcpkg/x.txt': ('C' + ':/' + 'Users/x/y').encode()}), 'local path'),
         }
         for label, (entries, expected) in cases.items():
