@@ -4,6 +4,7 @@ import { tokenize } from './shared/tokenizer.js';
 import { withTitle } from './shared/format.js';
 import { patchAttrs } from './shared/util.js';
 import { createPageClipboard } from './clipboard.js';
+import { AT_BODY_END, NO_BODY, bodyBounds, bodyEndInsert, linkTag, pictureTag, tableMarkup, validPlace } from './insertplace.js';
 import {
   blockOf, caretState, changeLink, closestTag, dropEmptyLists, getRange, insertImage, insertLink, insertPlainText, insertTable,
   isEditableAt, linkAround, linkProblem, opensNewTab, removeLinks, setAlign, setBlock, setColor, stepCell, tableAt, toggleInline, toggleList, changeImage,
@@ -22,6 +23,8 @@ const HEX_COLOR = /^color: #[0-9a-f]{6}$/;
 // The size of a new picture in percent of the width, as the size step writes it (see insertPicture).
 const PERCENT_WIDTH = /^width: (?:100|[1-9][0-9]?)%$/;
 const PICKED = 'data-se-picked';  // marks a picture or table chosen as a whole (never written: data-se-*)
+// Commands that put a new object into the page; without a valid place they use the end of the body (issue #52).
+const INSERTS = new Set(['image', 'link', 'table', 'br']);
 // What the pupil is told when a command did not do all it was asked to (run()).
 const NOTES = {
   strong: 'Erledigt. Eine Regel deiner Seite mit „!important“ kann diese Ausrichtung aber überschreiben.',
@@ -33,6 +36,7 @@ const NOTES = {
   multi: 'Ein Link geht nur innerhalb eines Absatzes. Markiere Text in einem Absatz.',
   gone: 'Der Link hat sich inzwischen geändert. Klicke noch einmal hinein.',
 };
+const CHANGED = 'Deine Seite hat sich inzwischen geändert. Darum ist nichts eingefügt. Versuche es noch einmal.';
 
 export function createVisualEditor(els, editor, actions) {
   const frame = els.visualFrame;
@@ -152,17 +156,35 @@ export function createVisualEditor(els, editor, actions) {
   const current = () => editing && shownCurrent();
 
   // Dialogs can return after an edit or a page switch. Apply a source patch only to the same revision.
+  // Returns true if the patch was applied; `caret` (default: behind the replacement) is where the caret goes.
   function sourcePlace() {
     const page = owner, path = owner.path, source = view.src, revision = editor.revision;
-    return { source, replace(start, end, replacement) {
-      if (!shownCurrent() || owner !== page || owner.path !== path || editor.revision !== revision || view.src !== source) return;
-      if (!Number.isInteger(start) || !Number.isInteger(end) || start < 0 || start > end || end > source.length) return;
-      if (source.slice(start, end) === replacement) return;
+    return { source, replace(start, end, replacement, caret = start + replacement.length) {
+      if (!shownCurrent() || owner !== page || owner.path !== path || editor.revision !== revision || view.src !== source) return false;
+      if (!Number.isInteger(start) || !Number.isInteger(end) || start < 0 || start > end || end > source.length) return false;
+      if (source.slice(start, end) === replacement) return false;
       unpick();
       editor.editFromPage(source.slice(0, start) + replacement + source.slice(end), 'cmd');
-      const caret = start + replacement.length;
       render([caret, caret]);
+      return true;
     } };
+  }
+
+  // The end of the body as the place of a new object when the page has no valid place (issue #52): a function
+  // that writes markup right before </body> of the code, as one undo step; false if the code has no unambiguous
+  // body (the pupil is told); null if the page is not shown as it is in the code. The page and its revision are
+  // taken now: a dialog that returns after the code or the page changed inserts nothing.
+  function bodyEnd() {
+    if (!shownCurrent()) return null;
+    if (!bodyBounds(view.src)) { actions.message(NO_BODY, true); return false; }
+    const place = sourcePlace();
+    return (markup, caret = markup.length) => {
+      const bounds = bodyBounds(place.source);
+      const ins = bounds && bodyEndInsert(place.source, bounds, markup);
+      if (!ins || !place.replace(ins.at, ins.at, ins.text, ins.at + ins.map(caret))) { actions.message(CHANGED, true); return false; }
+      actions.message(AT_BODY_END);
+      return true;
+    };
   }
 
   function setSourceAttributes(node, place, changes) {
@@ -216,20 +238,34 @@ export function createVisualEditor(els, editor, actions) {
       return;
     }
     const range = getRange(doc);
-    if (!range) return;
-    const selected = clipboardElement(range);
-    const link = closestTag(selected?.element.parentNode || range.startContainer, doc.body, LINK);
+    const selected = range && clipboardElement(range);
+    const link = range && closestTag(selected?.element.parentNode || range.startContainer, doc.body, LINK);
     if (item.kind === 'a' && link) return;
+    const at = pastePlace(range, selected);
+    if (at) { sourcePlace().replace(at[0], at[1], item.html); return; }
+    // No valid place in the body (none chosen, a misplaced picture or link chosen, a selection over several
+    // parts): the end of the body; the misplaced object stays where it is (issue #52).
+    bodyEnd()?.(item.html);
+  }
+
+  // The place [a, b] of the code that a picture or link from the clipboard replaces, or null if the page has no
+  // valid place for it: a chosen picture or link in the content of the body, or a caret or a selection within
+  // one mapped text node, which have unambiguous splice points. If the code has an unambiguous body (insertplace.js),
+  // the place must lie in its content; otherwise only places the page maps to its body as written count.
+  function pastePlace(range, selected) {
+    if (!range) return null;
+    const bounds = bodyBounds(view.src);
     if (selected) {
-      sourcePlace().replace(selected.node.start, selected.node.end, item.html);
-      return;
+      const { start, end } = selected.node;
+      if (bounds) return validPlace(view.src, bounds, start, end) ? [start, end] : null;
+      return info.get(selected.element)?.t ? [start, end] : null;
     }
-    // A caret or a selection within one mapped text node has unambiguous splice points.
-    if (!capture() || (!range.collapsed && (range.startContainer !== range.endContainer || range.startContainer.nodeType !== 3))) return;
-    if (!info.get(range.startContainer)?.t) return;
+    if (!capture() || (!range.collapsed && (range.startContainer !== range.endContainer || range.startContainer.nodeType !== 3))) return null;
+    if (!info.get(range.startContainer)?.t) return null;
     const a = srcOffsetOf(view, info, range.startContainer, range.startOffset);
     const b = srcOffsetOf(view, info, range.endContainer, range.endOffset);
-    sourcePlace().replace(a, b, item.html);
+    if (!Number.isInteger(a) || !Number.isInteger(b) || a < 0 || a > b) return null;
+    return !bounds || validPlace(view.src, bounds, a, b) ? [a, b] : null;
   }
 
   function commit(kind, onlyInserts = false) {
@@ -546,6 +582,7 @@ export function createVisualEditor(els, editor, actions) {
     const repair = picked?.localName === 'a' && shownCurrent() ? info.get(picked)?.repair : null;
     if (repair && command === 'link') { await linkCommand(null, picked, repair); return; }
     if (repair && command === 'unlink') { removeRepair(repair, true); return; }
+    if (INSERTS.has(command) && !placeValid(saved)) { await insertAtBodyEnd(command); return; }
     if (!saved) { run(() => 'none', saved); return; }
     if (INLINE.includes(command)) run(() => toggleInline(env, command), saved);
     else if (['p', 'h1', 'h2', 'h3'].includes(command)) run(() => setBlock(env, command), saved);
@@ -561,15 +598,45 @@ export function createVisualEditor(els, editor, actions) {
     } else if (command === 'link') {
       await linkCommand(saved);
     } else if (command === 'table') {
-      const value = await actions.fields('Tabelle einfügen', [
-        { label: 'Zeilen', value: '3' }, { label: 'Spalten', value: '2' }, { label: 'Erste Zeile als Kopfzeile', check: true },
-      ]);
-      if (!value) return;
-      const [rows, cols] = value.map(Number);
-      if (Number.isInteger(rows) && Number.isInteger(cols) && rows > 0 && rows <= 25 && cols > 0 && cols <= 12) {
-        run((range) => insertTable(env, range, { rows, cols, head: value[2], border: true }), saved);
-      } else actions.message('Wähle 1 bis 25 Zeilen und 1 bis 12 Spalten.', true);
+      const size = await askTable();
+      if (size) run((range) => insertTable(env, range, { ...size, border: true }), saved);
     }
+  }
+
+  // "Tabelle einfügen": { rows, cols, head } from the dialog, or null (cancelled, or a size that is not allowed).
+  async function askTable() {
+    const value = await actions.fields('Tabelle einfügen', [
+      { label: 'Zeilen', value: '3' }, { label: 'Spalten', value: '2' }, { label: 'Erste Zeile als Kopfzeile', check: true },
+    ]);
+    if (!value) return null;
+    const [rows, cols] = value.map(Number);
+    if (Number.isInteger(rows) && Number.isInteger(cols) && rows > 0 && rows <= 25 && cols > 0 && cols <= 12) return { rows, cols, head: !!value[2] };
+    actions.message('Wähle 1 bis 25 Zeilen und 1 bis 12 Spalten.', true);
+    return null;
+  }
+
+  // A new picture, link, table or line break without a valid place in the page (none was chosen, or the page
+  // was rebuilt since): right before </body> of the code (issue #52). A place that was valid when a dialog opened
+  // and is no longer valid when it closes is not replaced by this; run() refuses it.
+  async function insertAtBodyEnd(command) {
+    const insert = bodyEnd();
+    if (insert === null) { run(() => 'none', null); return; }
+    if (!insert) return;
+    if (command === 'br') insert('<br>');
+    else if (command === 'image') actions.picture((src, size) => insert(pictureTag(src, size)));
+    else if (command === 'link') {
+      const value = await actions.link({});
+      if (!value) return;
+      const href = linkAddress(value.href, value.mail);
+      if (href) insert(linkTag(href, value.newTab)); else badAddress(value.mail);
+    } else if (command === 'table') {
+      const size = await askTable();
+      if (size) { const table = tableMarkup(size.rows, size.cols, size.head, true); insert(table.markup, table.caret); }
+    }
+  }
+
+  function badAddress(mail) {
+    actions.message(mail ? 'Die E-Mail-Adresse ist ungültig. Sie sieht so aus: name@example.de' : 'Die Link-Adresse ist ungültig.', true);
   }
 
   // "Link einfügen" (1.0.0-beta.5): with the caret or the whole selection inside one link, that link is changed
@@ -591,10 +658,7 @@ export function createVisualEditor(els, editor, actions) {
     if (!value) return;
     // an address left as it was is kept exactly as written, even one the check below would not accept
     const href = a && value.href === shown && value.mail === wasMail ? written : linkAddress(value.href, value.mail);
-    if (!href) {
-      actions.message(value.mail ? 'Die E-Mail-Adresse ist ungültig. Sie sieht so aus: name@example.de' : 'Die Link-Adresse ist ungültig.', true);
-      return;
-    }
+    if (!href) { badAddress(value.mail); return; }
     if (repair) {
       const attrs = {};
       if (href !== written) attrs.href = href;
@@ -915,12 +979,10 @@ export function createVisualEditor(els, editor, actions) {
     get shown() { return shown; },
     flush,
     history: historyStep,
-    // Runs a toolbar command at the last place in the page (used by "Bild einfügen" in the header).
-    // The place is checked first, so no file dialog opens for a place that is no longer valid.
+    // Runs a toolbar command at the last place in the page (used by "Bild einfügen" in the header). Without a
+    // valid place the picture goes to the end of the body (issue #52); this is decided before the file dialog.
     command(name) {
-      const saved = capture() || selection;
-      if (!placeValid(saved)) { actions.message('Klicke zuerst in deiner Seite an die Stelle, an die das Bild soll.', true); return; }
-      doCommand(name, saved);
+      doCommand(name, capture() || selection);
     },
     // A colour from the palette ('' removes the colour) at the last place in the page; it becomes the colour
     // of the "A" button.

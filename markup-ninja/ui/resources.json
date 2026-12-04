@@ -16,6 +16,7 @@
     "/js/checks.js": "ui/js/checks.js",
     "/js/clipboard.js": "ui/js/clipboard.js",
     "/js/breaks.js": "ui/js/breaks.js",
+    "/js/insertplace.js": "ui/js/insertplace.js",
     "/js/shared/util.js": "ui/js/shared/util.js",
     "/js/shared/tokenizer.js": "ui/js/shared/tokenizer.js",
     "/js/shared/highlight.js": "ui/js/shared/highlight.js",
