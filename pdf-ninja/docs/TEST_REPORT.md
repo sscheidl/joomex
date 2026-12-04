@@ -123,6 +123,16 @@ the kept pages use, with their default states (`restoreOptionalContent`). The sa
 field tree and the name tree in normal exports from several files (not changed; anonymizing exports remove both
 anyway). The rasterized page itself was not affected: it is drawn with the default layer states.
 
+## Release 1.0.0 (2026-12-04)
+
+Promotion of 1.0.0-rc.2; the program is unchanged, only the version number and the release packaging differ
+(`CHANGELOG.md`). MEASURED 2026-12-04, Windows CI run 47280279828 (pull request #50, `windows-2022`): build, ctest,
+export tests 33 of 33, packaging checks (imports, isolated start, UNC start, manifest, licenses) all passed; manifest
+version 1.0.0, status "stable release build", no failures. Corresponding-source archive: 562 entries, 74 MB unpacked
+(rc.2: 1400 entries, 111 MB). `python scripts/check_publication.py --zip <source archive>` on that archive:
+0 findings **without** the private deny-list. NOT MEASURED: the deny-list run (the list was not available to the
+release session), a school-computer retest of rc.2 or 1.0.0.
+
 ## School computer
 
 2026-12-03, owner, build 0.1.0-alpha.1: passed as reported (start, open, edit, delete pages, clear documents, save;
