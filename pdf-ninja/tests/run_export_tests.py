@@ -688,6 +688,57 @@ def t_s03():
             'the session output can be saved again; a confirmed target replaced before the move is not overwritten')
 
 
+A1_MATRIX = [  # (test ID, fixture, object class) - review of 2026-12-03, "A1 object matrix"
+    ('M01', 'a1-links.pdf', 'links: URI with /Next, GoTo and /Dest between the pages'),
+    ('M02', 'a1-destinations.pdf', 'named destinations: /Dests and the /Names /Dests tree'),
+    ('M03', 'a1-fields.pdf', 'form fields: shared parent field, tooltip, keystroke script'),
+    ('M04', 'a1-comments.pdf', 'comments: popups and /IRT replies, also across the pages'),
+    ('M05', 'a1-structure.pdf', 'structure tree: /Pg, /Alt, /ActualText, IDs, role map'),
+    ('M06', 'a1-beads.pdf', 'article threads and beads'),
+    ('M07', 'a1-optional-content.pdf', 'optional content: shared, hidden and page-only layers'),
+    ('M07b', 'a1-optional-content-indirect.pdf', 'optional content, /OCProperties as an object of its own'),
+    ('M08', 'a1-object-streams.pdf', 'object streams, cross-reference streams, older revision'),
+    ('M09', 'a1-metadata.pdf', 'XMP of the document, the pages, images and forms'),
+    ('M10', 'a1-javascript.pdf', 'JavaScript: /OpenAction, document/page actions, name tree, links'),
+    ('M11', 'a1-page-data.pdf', 'private data, thumbnails, associated files, base URI'),
+]
+
+
+def a1_case(fixture: str, tag: str):
+    """Page 1 redacted completely, page 2 kept: every TEST_A1_ string is gone from the result (decoded objects and raw
+    bytes), every KEEP_A1_ string is still there, page 1 has no text, page 2 renders exactly as before."""
+    def check():
+        require('pdftotext', 'qpdf', 'pdftoppm')
+        entry = MANIFEST[fixture]
+        source = decompressed(FX / fixture) + (FX / fixture).read_bytes()   # raw bytes: older revisions
+        missing = [s for s in entry['secrets'] + entry['keep'] if s.encode() not in source]
+        assert not missing, f'fixture does not contain {missing}'
+        pages = [{'source': 0, 'page': 0, 'masks': [entry['pages'][0]['markers']['PAGE']]}, {'source': 0, 'page': 1}]
+        result, out = export(tag, [fixture], pages, acceptShared=True)
+        assert result['ok'], f"export refused: {result.get('error')}"
+        found = decompressed(out) + out.read_bytes()
+        leaked = [s for s in entry['secrets'] if s.encode() in found]
+        assert not leaked, f'leaked: {leaked}'
+        lost = [s for s in entry['keep'] if s.encode() not in found]
+        assert not lost, f'kept page lost: {lost}'
+        assert text(out, 1).strip() == '', 'redacted page still has text'
+        kept_page_unchanged(FX / fixture, out, 2, tag)
+        return f"{len(entry['secrets'])} strings of page 1 / the document gone, {len(entry['keep'])} of the kept page kept, kept page unchanged"
+    return check
+
+
+def t_m07c():
+    """Optional content in a normal export from two files (no redaction): the engine drops /OCProperties when it
+    assembles several documents; hidden layers must stay hidden."""
+    require('pdftotext', 'pdftoppm')
+    result, out = export('m07c', ['a1-optional-content.pdf', 'scan.pdf'], [{'source': 0, 'page': 1}, {'source': 1, 'page': 0}])
+    assert result['ok'], result
+    page1 = text(out, 1)
+    assert 'KEEP_A1_LAYER_TEXT_P2' in page1 and 'KEEP_A1_HIDDEN_P2' not in page1, f'layer states changed: {page1!r}'
+    assert render(FX / 'a1-optional-content.pdf', 2, 72, 'm07ci') == render(out, 1, 72, 'm07co'), 'page renders differently'
+    return 'pages from two files without redaction: hidden layer stays hidden, page renders identically'
+
+
 def main() -> int:
     global TOOL, WORK, FX, MANIFEST
     parser = argparse.ArgumentParser()
@@ -720,6 +771,9 @@ def main() -> int:
     record('R13', 'scanner layout with one shared content stream', t_r13)
     record('R14', 'review A1-H2: render error on a redacted page', t_r14)
     record('R15', 'page lower than one band', t_r15)
+    for test_id, fixture, title in A1_MATRIX:
+        record(test_id, 'A1 matrix - ' + title, a1_case(fixture, test_id.lower()))
+    record('M07c', 'optional content in a normal export from two files', t_m07c)
     record('S01', 'write errors, original protection', t_s01)
     record('S03', 'review A1-C3: originals protected after a save', t_s03)
     record('S02', 'damaged, encrypted, signed, oversized', t_s02)

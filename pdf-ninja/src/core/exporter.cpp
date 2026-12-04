@@ -709,6 +709,40 @@ static void removeKeys(pdf::PDFDocumentBuilder& builder, pdf::PDFObjectReference
     builder.setObject(reference, pdf::PDFObject::createDictionary(std::move(dictionaryBuilder)));
 }
 
+/// Annotations of kept pages keep only plain navigation: links to a page or a web address and named page actions.
+/// Scripts, launches, form submissions and every other action go, as do the additional actions (/AA) and the
+/// action chains (/Next), which may hold such actions (review A1 object matrix, M10).
+static void removeAnnotationActions(pdf::PDFDocumentBuilder& builder, pdf::PDFObjectReference annotation)
+{
+    removeKeys(builder, annotation, { "AA" });
+    const pdf::PDFObject object = builder.getObjectByReference(annotation);   // a copy: setObject replaces it
+    if (!object.isDictionary() || !object.getDictionary()->hasKey("A"))
+    {
+        return;
+    }
+    const pdf::PDFObjectStorage* storage = builder.getStorage();
+    const pdf::PDFObject action = storage->getObject(object.getDictionary()->get("A"));
+    const pdf::PDFDictionary* actionDictionary = action.isDictionary() ? action.getDictionary() : nullptr;
+    const pdf::PDFObject type = actionDictionary ? storage->getObject(actionDictionary->get("S")) : pdf::PDFObject();
+    const bool navigation = type.isName() && (type.getString() == "GoTo" || type.getString() == "URI" || type.getString() == "Named");
+    pdf::PDFDictionaryBuilder annotationBuilder(*object.getDictionary());
+    if (!navigation)
+    {
+        annotationBuilder.removeEntry("A");
+    }
+    else if (actionDictionary->hasKey("Next"))
+    {
+        pdf::PDFDictionaryBuilder actionBuilder(*actionDictionary);
+        actionBuilder.removeEntry("Next");
+        annotationBuilder.setEntry(key("A"), pdf::PDFObject::createDictionary(std::move(actionBuilder)));
+    }
+    else
+    {
+        return;
+    }
+    builder.setObject(annotation, pdf::PDFObject::createDictionary(std::move(annotationBuilder)));
+}
+
 static bool isForm(const pdf::PDFObjectStorage& storage, const pdf::PDFObject& object)
 {
     if (!object.isStream())
@@ -904,8 +938,8 @@ static pdf::PDFDocument anonymizeAssembledDocument(const pdf::PDFDocument& assem
                  "PageLabels", "URI" });
 
     // 3. Pages of the result: thumbnails, private data, page actions, article beads, associated files; annotations
-    //    lose their links to form fields and to other annotations (the field tree may hold values of removed pages)
-    //    and their associated files.
+    //    lose their links to form fields and to other annotations (the field tree may hold values of removed pages),
+    //    their associated files and every action except plain navigation.
     for (const pdf::PDFObjectReference& page : pages)
     {
         removeKeys(builder, page, { "Thumb", "PieceInfo", "Metadata", "AA", "B", "DPart", "AF" });
@@ -929,6 +963,7 @@ static pdf::PDFDocument anonymizeAssembledDocument(const pdf::PDFDocument& assem
             for (const pdf::PDFObjectReference& annotation : annotations)
             {
                 removeKeys(builder, annotation, { "Parent", "IRT", "AF" });
+                removeAnnotationActions(builder, annotation);
             }
         }
     }
@@ -1089,6 +1124,241 @@ static QString checkForLeaks(const ExportJob& job, const pdf::PDFDocument& resul
             .arg(leakedStreams).arg(leakedStrings).arg(orphanPages);
     }
     return QString();
+}
+
+// ------------------------------------------------------------------------------------------------------------------
+// Optional content after the assembly
+// ------------------------------------------------------------------------------------------------------------------
+
+static const pdf::PDFDictionary* dictionaryOf(const pdf::PDFObject& object)
+{
+    return object.isDictionary() ? object.getDictionary() : object.isStream() ? object.getStream()->getDictionary() : nullptr;
+}
+
+/// Finds the copies of the optional content groups of a source page in the corresponding page of the result: both
+/// object trees are walked in parallel by dictionary key and array position (resources, forms, images,
+/// annotations, membership dictionaries). Links to other pages, /Parent and /P are not followed.
+static void mapOptionalContentGroups(const pdf::PDFObjectStorage& sourceStorage, const pdf::PDFObject& sourceObject,
+                                     const pdf::PDFObjectStorage& resultStorage, const pdf::PDFObject& resultObject,
+                                     std::map<pdf::PDFObjectReference, pdf::PDFObjectReference>& groups,
+                                     std::set<pdf::PDFObjectReference>& visited, int depth)
+{
+    if (depth > 32 || (sourceObject.isReference() && !visited.insert(sourceObject.getReference()).second))
+    {
+        return;
+    }
+    const pdf::PDFObject source = sourceStorage.getObject(sourceObject);
+    const pdf::PDFObject result = resultStorage.getObject(resultObject);
+    const pdf::PDFDictionary* sourceDictionary = dictionaryOf(source);
+    const pdf::PDFDictionary* resultDictionary = dictionaryOf(result);
+    if (sourceDictionary && resultDictionary)
+    {
+        const pdf::PDFObject& type = sourceStorage.getObject(sourceDictionary->get("Type"));
+        if (type.isName() && type.getString() == "OCG")
+        {
+            if (sourceObject.isReference() && resultObject.isReference())
+            {
+                groups.emplace(sourceObject.getReference(), resultObject.getReference());
+            }
+            return;
+        }
+        if (depth > 0 && type.isName() && type.getString() == "Page")
+        {
+            return;
+        }
+        for (size_t i = 0; i < sourceDictionary->getCount(); ++i)
+        {
+            const QByteArray name = sourceDictionary->getKey(i).getString();
+            if (name != "Parent" && name != "P" && resultDictionary->hasKey(name))
+            {
+                mapOptionalContentGroups(sourceStorage, sourceDictionary->getValue(i), resultStorage, resultDictionary->get(name),
+                                         groups, visited, depth + 1);
+            }
+        }
+    }
+    else if (source.isArray() && result.isArray())
+    {
+        const size_t count = std::min(source.getArray()->getCount(), result.getArray()->getCount());
+        for (size_t i = 0; i < count; ++i)
+        {
+            mapOptionalContentGroups(sourceStorage, source.getArray()->getItem(i), resultStorage, result.getArray()->getItem(i),
+                                     groups, visited, depth + 1);
+        }
+    }
+}
+
+/// The /Order array of a source configuration with the groups of the result; groups that are not in the result
+/// are left out, and so are labels in anonymizing exports.
+static pdf::PDFObject mapOrder(const pdf::PDFObjectStorage& storage, const pdf::PDFObject& order,
+                               const std::map<pdf::PDFObjectReference, pdf::PDFObjectReference>& groups, bool keepLabels, int depth)
+{
+    const pdf::PDFObject resolved = storage.getObject(order);
+    if (!resolved.isArray() || depth > 16)
+    {
+        return pdf::PDFObject();
+    }
+    pdf::PDFArrayBuilder builder;
+    bool hasGroup = false;
+    for (size_t i = 0; i < resolved.getArray()->getCount(); ++i)
+    {
+        const pdf::PDFObject& item = resolved.getArray()->getItem(i);
+        if (item.isReference() && groups.count(item.getReference()))
+        {
+            builder.appendItem(pdf::PDFObject::createReference(groups.at(item.getReference())));
+            hasGroup = true;
+        }
+        else if (item.isString() && keepLabels)
+        {
+            builder.appendItem(item);
+        }
+        else if (!item.isReference() || storage.getObject(item).isArray())
+        {
+            pdf::PDFObject inner = mapOrder(storage, item, groups, keepLabels, depth + 1);
+            if (!inner.isNull())
+            {
+                builder.appendItem(std::move(inner));
+                hasGroup = true;
+            }
+        }
+    }
+    return hasGroup ? pdf::PDFObject::createArray(std::move(builder)) : pdf::PDFObject();
+}
+
+/// The engine (PDF4QT 1.7.1.0) never writes /OCProperties into a document assembled from several documents - and a
+/// redaction always adds the document of the new raster pages - so hidden layers of unchanged pages would become
+/// visible in the saved file (review A1 object matrix, M07). This writes a default configuration for the groups
+/// that the unchanged pages of the result use, with the default states of their sources (hidden wins when two
+/// sources disagree about the same group). Everything else of the source configurations (names, usage, alternative
+/// configurations) is left out.
+static pdf::PDFDocument restoreOptionalContent(const ExportJob& job, const pdf::PDFDocument& assembled, bool anonymizing)
+{
+    const pdf::PDFObjectStorage& resultStorage = assembled.getStorage();
+    const pdf::PDFCatalog* resultCatalog = assembled.getCatalog();
+    pdf::PDFDocumentBuilder builder(&assembled);
+    const pdf::PDFObject catalogObject = builder.getObjectByReference(builder.getCatalogReference());
+    if (!catalogObject.isDictionary() || catalogObject.getDictionary()->hasKey("OCProperties"))
+    {
+        return assembled;
+    }
+
+    std::map<SourceId, std::map<pdf::PDFObjectReference, pdf::PDFObjectReference>> groupsBySource;
+    for (size_t i = 0; i < job.pages.size() && i < resultCatalog->getPageCount(); ++i)
+    {
+        const ExportJob::Page& page = job.pages[i];
+        if (!page.masks.empty())
+        {
+            continue;
+        }
+        const pdf::PDFDocument& source = *job.documents.at(page.source);
+        const pdf::PDFPage* sourcePage = source.getCatalog()->getPage(page.sourcePage);
+        const pdf::PDFPage* resultPage = resultCatalog->getPage(i);
+        if (!sourcePage || !resultPage || source.getCatalog()->getOptionalContentProperties()->getAllOptionalContentGroups().empty())
+        {
+            continue;
+        }
+        auto& groups = groupsBySource[page.source];
+        std::set<pdf::PDFObjectReference> visited;
+        mapOptionalContentGroups(source.getStorage(), pdf::PDFObject::createReference(sourcePage->getPageReference()), resultStorage,
+                                 pdf::PDFObject::createReference(resultPage->getPageReference()), groups, visited, 0);
+        // Resources inherited from the page tree of the source are written into the page of the result.
+        mapOptionalContentGroups(source.getStorage(), sourcePage->getResources(), resultStorage, resultPage->getResources(),
+                                 groups, visited, 1);
+    }
+
+    std::vector<pdf::PDFObjectReference> all;
+    std::set<pdf::PDFObjectReference> hidden, locked;
+    pdf::PDFArrayBuilder order, radioGroups;
+    bool hasOrder = false, hasRadioGroups = false;
+    for (const auto& [id, groups] : groupsBySource)
+    {
+        if (groups.empty())
+        {
+            continue;
+        }
+        const pdf::PDFDocument& source = *job.documents.at(id);
+        const pdf::PDFOptionalContentConfiguration& configuration = source.getCatalog()->getOptionalContentProperties()->getDefaultConfiguration();
+        const auto contains = [](const std::vector<pdf::PDFObjectReference>& list, pdf::PDFObjectReference reference)
+        { return std::find(list.begin(), list.end(), reference) != list.end(); };
+        for (const auto& [sourceGroup, resultGroup] : groups)
+        {
+            if (std::find(all.begin(), all.end(), resultGroup) == all.end())
+            {
+                all.push_back(resultGroup);
+            }
+            const bool off = configuration.getBaseState() == pdf::PDFOptionalContentConfiguration::BaseState::OFF
+                                 ? !contains(configuration.getOnArray(), sourceGroup)
+                                 : contains(configuration.getOffArray(), sourceGroup);
+            if (off)
+            {
+                hidden.insert(resultGroup);
+            }
+            if (contains(configuration.getLocked(), sourceGroup))
+            {
+                locked.insert(resultGroup);
+            }
+        }
+        pdf::PDFObject mapped = mapOrder(source.getStorage(), configuration.getOrder(), groups, !anonymizing, 0);
+        if (!mapped.isNull())
+        {
+            for (size_t i = 0; i < mapped.getArray()->getCount(); ++i)
+            {
+                order.appendItem(mapped.getArray()->getItem(i));
+            }
+            hasOrder = true;
+        }
+        for (const std::vector<pdf::PDFObjectReference>& radio : configuration.getRadioButtonGroups())
+        {
+            pdf::PDFArrayBuilder members;
+            size_t count = 0;
+            for (pdf::PDFObjectReference member : radio)
+            {
+                if (groups.count(member))
+                {
+                    members.appendItem(pdf::PDFObject::createReference(groups.at(member)));
+                    ++count;
+                }
+            }
+            if (count > 1)
+            {
+                radioGroups.appendItem(pdf::PDFObject::createArray(std::move(members)));
+                hasRadioGroups = true;
+            }
+        }
+    }
+    if (all.empty())
+    {
+        return assembled;
+    }
+
+    const auto referenceArray = [](const auto& references)
+    {
+        pdf::PDFArrayBuilder array;
+        for (pdf::PDFObjectReference reference : references)
+        {
+            array.appendItem(pdf::PDFObject::createReference(reference));
+        }
+        return pdf::PDFObject::createArray(std::move(array));
+    };
+    pdf::PDFDictionaryBuilder defaults;
+    defaults.addEntry(key("BaseState"), pdf::PDFObject::createName(QByteArray("ON")));
+    defaults.addEntry(key("OFF"), referenceArray(hidden));
+    defaults.addEntry(key("Order"), hasOrder ? pdf::PDFObject::createArray(std::move(order)) : referenceArray(all));
+    if (hasRadioGroups)
+    {
+        defaults.addEntry(key("RBGroups"), pdf::PDFObject::createArray(std::move(radioGroups)));
+    }
+    if (!locked.empty())
+    {
+        defaults.addEntry(key("Locked"), referenceArray(locked));
+    }
+    pdf::PDFDictionaryBuilder properties;
+    properties.addEntry(key("OCGs"), referenceArray(all));
+    properties.addEntry(key("D"), pdf::PDFObject::createDictionary(std::move(defaults)));
+    const pdf::PDFObjectReference propertiesReference = builder.addObject(pdf::PDFObject::createDictionary(std::move(properties)));
+    pdf::PDFDictionaryBuilder catalog(*catalogObject.getDictionary());
+    catalog.setEntry(key("OCProperties"), pdf::PDFObject::createReference(propertiesReference));
+    builder.setObject(builder.getCatalogReference(), pdf::PDFObject::createDictionary(std::move(catalog)));
+    return builder.build();
 }
 
 static pdf::PDFVersion resultVersion(const ExportJob& job)
@@ -1266,12 +1536,17 @@ ExportResult buildExportDocument(const ExportJob& job, const ExportOptions& opti
             rasterized.push_back(!page.masks.empty());
         }
         document = anonymizeAssembledDocument(document, rasterized);
+        document = restoreOptionalContent(job, document, true);
         const QString leak = checkForLeaks(job, document);
         if (!leak.isEmpty())
         {
             result.error = leak;
             return result;
         }
+    }
+    else
+    {
+        document = restoreOptionalContent(job, document, false);
     }
 
     pdf::PDFObjectStorage storage = document.getStorage();

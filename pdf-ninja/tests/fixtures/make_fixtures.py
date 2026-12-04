@@ -437,6 +437,306 @@ def make_review(out: Path, manifest: dict) -> None:
     manifest['tiny.pdf'] = {'pages': [{'markers': {'BLACK': [5, 0, 115, 3]}}]}
 
 
+# ---------------------------------------------------------------------------------------------------------------
+# A1 object matrix of the review of 2026-12-03: one two-page fixture per object class. Page 1 is redacted completely
+# by the tests, page 2 is kept. Strings starting with TEST_A1_ belong only to page 1 or to the document level and
+# must not survive an anonymizing export; strings starting with KEEP_A1_ belong to the kept page and must stay.
+# ---------------------------------------------------------------------------------------------------------------
+
+A1_PAGE = [0, 0, 300, 400]
+
+
+def a1_start() -> tuple[PDF, int, int, int, list[int]]:
+    pdf = PDF()
+    catalog, pages_ref = pdf.reserve(), pdf.reserve()
+    font = helvetica(pdf)
+    return pdf, catalog, pages_ref, font, [pdf.reserve(), pdf.reserve()]
+
+
+def a1_pages(pdf: PDF, pages_ref: int, font: int, refs: list[int], content=(b'', b''), resources=('', ''),
+             extra=('', ''), objects: dict | None = None) -> None:
+    """The two pages: a visible marker and a line each, plus the given content, resources and page entries.
+    With \\p objects the page dictionaries go there instead of into \\p pdf (for object streams)."""
+    for i, ref in enumerate(refs):
+        marker = 'TEST_A1_VISIBLE_P1' if i == 0 else 'KEEP_A1_VISIBLE_P2'
+        body = f'BT /F1 16 Tf 30 340 Td ({marker}) Tj ET\n0 0 1 RG 4 w 30 60 m 270 120 l S\n'.encode() + content[i]
+        stream = pdf.add(PDF.stream(b'', body))
+        page = (f'<< /Type /Page /Parent {pages_ref} 0 R /MediaBox [0 0 300 400] /Resources << /Font << /F1 {font} 0 R >>'
+                f'{resources[i]} >> /Contents {stream} 0 R{extra[i]} >>').encode()
+        if objects is None:
+            pdf.set(ref, page)
+        else:
+            objects[ref] = page
+
+
+def a1_finish(pdf: PDF, out: Path, name: str, manifest: dict, catalog: int, pages_ref: int, refs: list[int],
+              catalog_extra: str, secrets: list[str], keep: list[str], info: int | None = None) -> None:
+    page_tree(pdf, refs, pages_ref)
+    pdf.set(catalog, f'<< /Type /Catalog /Pages {pages_ref} 0 R{catalog_extra} >>'.encode())
+    (out / name).write_bytes(pdf.serialize(catalog, info))
+    a1_manifest(manifest, name, secrets, keep)
+
+
+def a1_manifest(manifest: dict, name: str, secrets: list[str], keep: list[str]) -> None:
+    manifest[name] = {'pages': [{'markers': {'PAGE': A1_PAGE}}, {}], 'secrets': ['TEST_A1_VISIBLE_P1', *secrets],
+                      'keep': ['KEEP_A1_VISIBLE_P2', *keep]}
+
+
+def a1_text(text: str, y: int = 300) -> bytes:
+    return f'BT /F1 12 Tf 30 {y} Td ({text}) Tj ET\n'.encode()
+
+
+def a1_links(out: Path, manifest: dict) -> None:
+    """Links: URI with a /Next chain on page 1, GoTo from page 1 to page 2, /Dest and GoTo from page 2 to page 1."""
+    pdf, catalog, pages_ref, font, (p1, p2) = a1_start()
+    chained = pdf.add(b'<< /S /URI /URI (https://example.invalid/TEST_A1_LINK_NEXT_P1) >>')
+    link = '<< /Type /Annot /Subtype /Link /Border [0 0 0] /Rect [30 {} 150 {}] {} >>'
+    annots1 = [pdf.add(link.format(200, 220, f'/A << /S /URI /URI (https://example.invalid/TEST_A1_LINK_URI_P1) /Next {chained} 0 R >>').encode()),
+               pdf.add(link.format(170, 190, f'/A << /S /GoTo /D [{p2} 0 R /Fit] >>').encode())]
+    annots2 = [pdf.add(link.format(200, 220, f'/Dest [{p1} 0 R /XYZ 0 400 0]').encode()),
+               pdf.add(link.format(170, 190, f'/A << /S /GoTo /D [{p1} 0 R /Fit] >>').encode()),
+               pdf.add(link.format(140, 160, '/A << /S /URI /URI (https://example.invalid/KEEP_A1_LINK_URI_P2) >>').encode())]
+    a1_pages(pdf, pages_ref, font, [p1, p2],
+             extra=tuple(f' /Annots [{" ".join(f"{a} 0 R" for a in annots)}]' for annots in (annots1, annots2)))
+    a1_finish(pdf, out, 'a1-links.pdf', manifest, catalog, pages_ref, [p1, p2], '',
+              ['TEST_A1_LINK_URI_P1', 'TEST_A1_LINK_NEXT_P1'], ['KEEP_A1_LINK_URI_P2'])
+
+
+def a1_destinations(out: Path, manifest: dict) -> None:
+    """Named destinations: the old /Dests dictionary and the /Names /Dests tree, used by links of both pages."""
+    pdf, catalog, pages_ref, font, (p1, p2) = a1_start()
+    link = '<< /Type /Annot /Subtype /Link /Border [0 0 0] /Rect [30 200 150 220] /A << /S /GoTo /D {} >> >>'
+    l1 = pdf.add(link.format('(TEST_A1_DEST_NAME_P1)').encode())
+    l2 = pdf.add(link.format('(KEEP_A1_DEST_REF_P2)').encode())
+    tree = pdf.add(f'<< /Names [(KEEP_A1_DEST_REF_P2) [{p2} 0 R /Fit] (TEST_A1_DEST_NAME_P1) [{p1} 0 R /Fit]] >>'.encode())
+    old = pdf.add(f'<< /TEST_A1_DEST_OLD_P1 [{p1} 0 R /Fit] >>'.encode())
+    a1_pages(pdf, pages_ref, font, [p1, p2], extra=(f' /Annots [{l1} 0 R]', f' /Annots [{l2} 0 R]'))
+    # The string of the kept page's own link stays; the trees themselves are document data and go.
+    a1_finish(pdf, out, 'a1-destinations.pdf', manifest, catalog, pages_ref, [p1, p2], f' /Dests {old} 0 R /Names << /Dests {tree} 0 R >>',
+              ['TEST_A1_DEST_NAME_P1', 'TEST_A1_DEST_OLD_P1'], ['KEEP_A1_DEST_REF_P2'])
+
+
+def a1_fields(out: Path, manifest: dict) -> None:
+    """Form fields: a parent field with one widget per page (the kept widget shows its own appearance), and a field
+    of page 1 only with a tooltip and a keystroke script."""
+    pdf, catalog, pages_ref, font, (p1, p2) = a1_start()
+    parent = pdf.reserve()
+
+    def appearance(text: str) -> int:
+        return pdf.add(PDF.stream(f'/Type /XObject /Subtype /Form /BBox [0 0 240 25] /Resources << /Font << /F1 {font} 0 R >> >>'.encode(),
+                                  f'BT /F1 12 Tf 2 7 Td ({text}) Tj ET'.encode()))
+    w1 = pdf.add(f'<< /Type /Annot /Subtype /Widget /Parent {parent} 0 R /Rect [30 200 270 225] /P {p1} 0 R /F 4 /AP << /N {appearance("TEST_A1_FIELD_VALUE")} 0 R >> >>'.encode())
+    w2 = pdf.add(f'<< /Type /Annot /Subtype /Widget /Parent {parent} 0 R /Rect [30 200 270 225] /P {p2} 0 R /F 4 /AP << /N {appearance("KEEP_A1_FIELD_AP_P2")} 0 R >> >>'.encode())
+    pdf.set(parent, f'<< /FT /Tx /T (TEST_A1_FIELD_NAME) /TU (TEST_A1_FIELD_TOOLTIP) /V (TEST_A1_FIELD_VALUE) /Kids [{w1} 0 R {w2} 0 R] >>'.encode())
+    only = pdf.add(f'<< /Type /Annot /Subtype /Widget /FT /Tx /T (TEST_A1_FIELD_P1_ONLY) /V (TEST_A1_FIELD_P1_VALUE) /Rect [30 150 270 175] '
+                   f'/P {p1} 0 R /F 4 /AA << /K << /S /JavaScript /JS (TEST_A1_FIELD_SCRIPT) >> >> /AP << /N {appearance("TEST_A1_FIELD_P1_VALUE")} 0 R >> >>'.encode())
+    acroform = pdf.add(f'<< /Fields [{parent} 0 R {only} 0 R] /DA (/F1 0 Tf 0 g) /DR << /Font << /F1 {font} 0 R >> >> >>'.encode())
+    a1_pages(pdf, pages_ref, font, [p1, p2], extra=(f' /Annots [{w1} 0 R {only} 0 R]', f' /Annots [{w2} 0 R]'))
+    a1_finish(pdf, out, 'a1-fields.pdf', manifest, catalog, pages_ref, [p1, p2], f' /AcroForm {acroform} 0 R',
+              ['TEST_A1_FIELD_NAME', 'TEST_A1_FIELD_TOOLTIP', 'TEST_A1_FIELD_VALUE', 'TEST_A1_FIELD_P1_ONLY',
+               'TEST_A1_FIELD_P1_VALUE', 'TEST_A1_FIELD_SCRIPT'], ['KEEP_A1_FIELD_AP_P2'])
+
+
+def a1_comments(out: Path, manifest: dict) -> None:
+    """Comment chains: a note with popup and a reply (/IRT) on page 1; on page 2 a note with popup and a reply to the
+    note of page 1."""
+    pdf, catalog, pages_ref, font, (p1, p2) = a1_start()
+    note1, note2 = pdf.reserve(), pdf.reserve()
+    note = '<< /Type /Annot /Subtype /Text /Rect [250 360 270 380] /Contents ({}) /T ({}) /P {} 0 R /Popup {} 0 R >>'
+    popup = '<< /Type /Annot /Subtype /Popup /Rect [150 250 290 330] /Parent {} 0 R /P {} 0 R >>'
+    reply = '<< /Type /Annot /Subtype /Text /Rect [250 330 270 350] /Contents ({}) /IRT {} 0 R /RT /R /P {} 0 R >>'
+    pop1, pop2 = pdf.add(popup.format(note1, p1).encode()), pdf.add(popup.format(note2, p2).encode())
+    pdf.set(note1, note.format('TEST_A1_COMMENT_P1', 'TEST_A1_AUTHOR_P1', p1, pop1).encode())
+    pdf.set(note2, note.format('KEEP_A1_COMMENT_P2', 'KEEP_A1_AUTHOR_P2', p2, pop2).encode())
+    r1 = pdf.add(reply.format('TEST_A1_REPLY_P1', note1, p1).encode())
+    r2 = pdf.add(reply.format('KEEP_A1_REPLY_P2', note1, p2).encode())
+    a1_pages(pdf, pages_ref, font, [p1, p2], extra=(f' /Annots [{note1} 0 R {pop1} 0 R {r1} 0 R]', f' /Annots [{note2} 0 R {pop2} 0 R {r2} 0 R]'))
+    a1_finish(pdf, out, 'a1-comments.pdf', manifest, catalog, pages_ref, [p1, p2], '',
+              ['TEST_A1_COMMENT_P1', 'TEST_A1_AUTHOR_P1', 'TEST_A1_REPLY_P1'], ['KEEP_A1_COMMENT_P2', 'KEEP_A1_AUTHOR_P2', 'KEEP_A1_REPLY_P2'])
+
+
+def a1_structure(out: Path, manifest: dict) -> None:
+    """Tagged PDF: structure tree with /Pg, /Alt, /ActualText, IDs and a role map; marked content with /ActualText."""
+    pdf, catalog, pages_ref, font, (p1, p2) = a1_start()
+    root, doc = pdf.reserve(), pdf.reserve()
+    s1 = pdf.add(f'<< /Type /StructElem /S /P /P {doc} 0 R /Pg {p1} 0 R /K 0 /Alt (TEST_A1_STRUCT_ALT_P1) /ActualText (TEST_A1_STRUCT_ACTUAL_P1) /ID (TEST_A1_STRUCT_ID_P1) >>'.encode())
+    s2 = pdf.add(f'<< /Type /StructElem /S /TEST_A1_ROLE /P {doc} 0 R /Pg {p2} 0 R /K 0 /Alt (TEST_A1_STRUCT_ALT_P2) >>'.encode())
+    pdf.set(doc, f'<< /Type /StructElem /S /Document /P {root} 0 R /K [{s1} 0 R {s2} 0 R] /T (TEST_A1_STRUCT_TITLE) >>'.encode())
+    parents = pdf.add(f'<< /Nums [0 [{s1} 0 R] 1 [{s2} 0 R]] >>'.encode())
+    ids = pdf.add(f'<< /Names [(TEST_A1_STRUCT_ID_P1) {s1} 0 R] >>'.encode())
+    pdf.set(root, f'<< /Type /StructTreeRoot /K {doc} 0 R /ParentTree {parents} 0 R /ParentTreeNextKey 2 /IDTree {ids} 0 R /RoleMap << /TEST_A1_ROLE /P >> >>'.encode())
+    marked = '/P << /MCID 0 >> BDC {} EMC /Span << /ActualText ({}) >> BDC {} EMC\n'
+    c1 = marked.format(a1_text('TEST_A1_MARKED_P1').decode(), 'TEST_A1_ACTUALTEXT_P1', a1_text('X', 260).decode()).encode()
+    c2 = marked.format(a1_text('KEEP_A1_MARKED_P2').decode(), 'KEEP_A1_ACTUALTEXT_P2', a1_text('Y', 260).decode()).encode()
+    a1_pages(pdf, pages_ref, font, [p1, p2], content=(c1, c2), extra=(' /StructParents 0', ' /StructParents 1'))
+    a1_finish(pdf, out, 'a1-structure.pdf', manifest, catalog, pages_ref, [p1, p2], f' /StructTreeRoot {root} 0 R /MarkInfo << /Marked true >>',
+              ['TEST_A1_MARKED_P1', 'TEST_A1_ACTUALTEXT_P1', 'TEST_A1_STRUCT_ALT_P1', 'TEST_A1_STRUCT_ACTUAL_P1', 'TEST_A1_STRUCT_ID_P1',
+               'TEST_A1_STRUCT_ALT_P2', 'TEST_A1_STRUCT_TITLE', 'TEST_A1_ROLE'], ['KEEP_A1_MARKED_P2', 'KEEP_A1_ACTUALTEXT_P2'])
+
+
+def a1_beads(out: Path, manifest: dict) -> None:
+    """An article thread with one bead on each page."""
+    pdf, catalog, pages_ref, font, (p1, p2) = a1_start()
+    thread, b1, b2 = pdf.reserve(), pdf.reserve(), pdf.reserve()
+    pdf.set(thread, f'<< /Type /Thread /F {b1} 0 R /I << /Title (TEST_A1_THREAD_TITLE) /Author (TEST_A1_THREAD_AUTHOR) >> >>'.encode())
+    pdf.set(b1, f'<< /Type /Bead /T {thread} 0 R /N {b2} 0 R /V {b2} 0 R /P {p1} 0 R /R [20 20 280 380] >>'.encode())
+    pdf.set(b2, f'<< /Type /Bead /N {b1} 0 R /V {b1} 0 R /P {p2} 0 R /R [20 20 280 380] >>'.encode())
+    a1_pages(pdf, pages_ref, font, [p1, p2], extra=(f' /B [{b1} 0 R]', f' /B [{b2} 0 R]'))
+    a1_finish(pdf, out, 'a1-beads.pdf', manifest, catalog, pages_ref, [p1, p2], f' /Threads [{thread} 0 R]',
+              ['TEST_A1_THREAD_TITLE', 'TEST_A1_THREAD_AUTHOR'], [])
+
+
+def a1_optional_content(out: Path, manifest: dict, indirect: bool = False) -> None:
+    """Optional content: a layer on both pages, a hidden layer only on page 1 and a hidden layer only on page 2.
+    Hidden content of the kept page stays hidden. /OCProperties directly in the catalog or (\\p indirect) as an
+    object of its own."""
+    pdf, catalog, pages_ref, font, (p1, p2) = a1_start()
+    shared = pdf.add(b'<< /Type /OCG /Name (KEEP_A1_LAYER_SHARED) >>')
+    only1 = pdf.add(b'<< /Type /OCG /Name (TEST_A1_LAYER_ONLY_P1) >>')
+    only2 = pdf.add(b'<< /Type /OCG /Name (KEEP_A1_LAYER_ONLY_P2) >>')
+    oc = '/OC /{} BDC {} EMC\n'
+    c1 = (oc.format('L0', a1_text('TEST_A1_LAYER_TEXT_P1').decode()) + oc.format('L1', a1_text('TEST_A1_HIDDEN_P1', 260).decode())).encode()
+    c2 = (oc.format('L0', a1_text('KEEP_A1_LAYER_TEXT_P2').decode()) + oc.format('L2', a1_text('KEEP_A1_HIDDEN_P2', 260).decode())).encode()
+    properties = pdf.add(f'<< /Type /OCMD /OCGs [{shared} 0 R] >>'.encode())  # an unused membership dictionary of page 1
+    a1_pages(pdf, pages_ref, font, [p1, p2], content=(c1, c2),
+             resources=(f' /Properties << /L0 {shared} 0 R /L1 {only1} 0 R /M1 {properties} 0 R >>', f' /Properties << /L0 {shared} 0 R /L2 {only2} 0 R >>'))
+    ocprops = f'<< /OCGs [{shared} 0 R {only1} 0 R {only2} 0 R] /D << /Order [{shared} 0 R {only1} 0 R {only2} 0 R] /OFF [{only1} 0 R {only2} 0 R] >> >>'
+    if indirect:
+        ocprops = f'{pdf.add(ocprops.encode())} 0 R'
+    name = 'a1-optional-content-indirect.pdf' if indirect else 'a1-optional-content.pdf'
+    a1_finish(pdf, out, name, manifest, catalog, pages_ref, [p1, p2], ' /OCProperties ' + ocprops,
+              ['TEST_A1_LAYER_TEXT_P1', 'TEST_A1_HIDDEN_P1', 'TEST_A1_LAYER_ONLY_P1'],
+              ['KEEP_A1_LAYER_SHARED', 'KEEP_A1_LAYER_TEXT_P2', 'KEEP_A1_HIDDEN_P2', 'KEEP_A1_LAYER_ONLY_P2'])
+
+
+def write_xref_stream(base: bytes, objects: dict[int, bytes], packed: set[int], root: int, size: int,
+                      info: int | None = None) -> tuple[bytes, int]:
+    """Writes the objects with a cross-reference stream (ISO 32000-2, 7.5.8); the objects in \\p packed go into one
+    object stream (7.5.7). With \\p base the result is an incremental update of it. Returns the bytes and the new size."""
+    out = bytearray(base or b'%PDF-1.7\n%\xe2\xe3\xcf\xd3\n')
+    entries: dict[int, tuple[int, int, int]] = {} if base else {0: (0, 0, 65535)}
+    for n in sorted(objects):
+        if n not in packed:
+            entries[n] = (1, len(out), 0)
+            out += f'{n} 0 obj\n'.encode() + objects[n] + b'\nendobj\n'
+    inside = [n for n in sorted(objects) if n in packed]
+    if inside:
+        stm, size = size, size + 1
+        offsets, body = [], b''
+        for i, n in enumerate(inside):
+            offsets.append(f'{n} {len(body)}')
+            body += objects[n] + b'\n'
+            entries[n] = (2, stm, i)
+        head = (' '.join(offsets) + '\n').encode()
+        entries[stm] = (1, len(out), 0)
+        out += f'{stm} 0 obj\n'.encode() + PDF.stream(f'/Type /ObjStm /N {len(inside)} /First {len(head)}'.encode(), head + body) + b'\nendobj\n'
+    xref, size = size, size + 1
+    entries[xref] = (1, len(out), 0)
+    rows = b''.join(bytes([t]) + a.to_bytes(4, 'big') + b.to_bytes(2, 'big') for _, (t, a, b) in sorted(entries.items()))
+    index = ' '.join(f'{n} 1' for n in sorted(entries))
+    dictionary = f'/Type /XRef /Size {size} /W [1 4 2] /Index [{index}] /Root {root} 0 R'
+    if info:
+        dictionary += f' /Info {info} 0 R'
+    if base:
+        dictionary += f' /Prev {int(base.rsplit(b"startxref", 1)[1].split()[0])}'
+    out += f'{xref} 0 obj\n'.encode() + PDF.stream(dictionary.encode(), rows) + b'\nendobj\n'
+    out += b'startxref\n' + str(entries[xref][1]).encode() + b'\n%%EOF\n'
+    return bytes(out), size
+
+
+def a1_object_streams(out: Path, manifest: dict) -> None:
+    """PDF 1.5 structure: page dictionaries, annotations and the information dictionary inside object streams,
+    cross-reference streams, and an older revision in which the kept page drew more text."""
+    pdf, catalog, pages_ref, font, (p1, p2) = a1_start()
+    info = pdf.reserve()
+    a1 = pdf.add(f'<< /Type /Annot /Subtype /Text /Rect [250 360 270 380] /Contents (TEST_A1_PACKED_COMMENT_P1) /P {p1} 0 R >>'.encode())
+    a2 = pdf.add(f'<< /Type /Annot /Subtype /Text /Rect [250 360 270 380] /Contents (KEEP_A1_PACKED_COMMENT_P2) /P {p2} 0 R >>'.encode())
+    old = pdf.add(PDF.stream(b'', a1_text('TEST_A1_OLD_REVISION_P2', 200), compress=False))  # readable in the raw file
+    pages: dict[int, bytes] = {}
+    a1_pages(pdf, pages_ref, font, [p1, p2], extra=(f' /Annots [{a1} 0 R]', f' /Annots [{a2} 0 R]'), objects=pages)
+    contents2 = int(pages[p2].split(b'/Contents ')[1].split()[0])
+    first = dict(pages)
+    first[p2] = pages[p2].replace(f'/Contents {contents2} 0 R'.encode(), f'/Contents [{old} 0 R {contents2} 0 R]'.encode())
+    page_tree(pdf, [p1, p2], pages_ref)
+    pdf.set(catalog, f'<< /Type /Catalog /Pages {pages_ref} 0 R >>'.encode())
+    pdf.set(info, b'<< /Title (TEST_A1_PACKED_INFO) >>')
+    objects = {**pdf.objects, **first}
+    packed = {n for n, body in objects.items() if b'stream\n' not in body}
+    base, size = write_xref_stream(b'', objects, packed, catalog, pdf.next, info)
+    final, _ = write_xref_stream(base, {p2: pages[p2]}, {p2}, catalog, size, info)
+    (out / 'a1-object-streams.pdf').write_bytes(final)
+    a1_manifest(manifest, 'a1-object-streams.pdf', ['TEST_A1_PACKED_COMMENT_P1', 'TEST_A1_PACKED_INFO', 'TEST_A1_OLD_REVISION_P2'],
+                ['KEEP_A1_PACKED_COMMENT_P2'])
+
+
+def a1_metadata(out: Path, manifest: dict) -> None:
+    """XMP metadata of the document, of both pages, of an image on each page and of a form on page 2."""
+    pdf, catalog, pages_ref, font, (p1, p2) = a1_start()
+
+    def xmp(text: str) -> int:
+        return pdf.add(PDF.stream(b'/Type /Metadata /Subtype /XML',
+                                  f'<x:xmpmeta xmlns:x="adobe:ns:meta/"><dc:creator>{text}</dc:creator></x:xmpmeta>'.encode(), compress=False))
+
+    def image(value: int, meta: str) -> int:
+        return pdf.add(PDF.stream(f'/Type /XObject /Subtype /Image /Width 16 /Height 16 /ColorSpace /DeviceGray /BitsPerComponent 8 /Metadata {xmp(meta)} 0 R'.encode(),
+                                  bytes([value]) * 256))
+    form = pdf.add(PDF.stream(f'/Type /XObject /Subtype /Form /BBox [0 0 100 20] /Metadata {xmp("TEST_A1_XMP_FORM_P2")} 0 R'.encode(), b'0.5 g 0 0 100 20 re f'))
+    draw = b'q 60 0 0 60 200 200 cm /Im Do Q\n'
+    a1_pages(pdf, pages_ref, font, [p1, p2], content=(draw, draw + b'q 1 0 0 1 30 150 cm /Fm Do Q\n'),
+             resources=(f' /XObject << /Im {image(80, "TEST_A1_XMP_IMAGE_P1")} 0 R >>', f' /XObject << /Im {image(160, "TEST_A1_XMP_IMAGE_P2")} 0 R /Fm {form} 0 R >>'),
+             extra=(f' /Metadata {xmp("TEST_A1_XMP_PAGE_P1")} 0 R', f' /Metadata {xmp("TEST_A1_XMP_PAGE_P2")} 0 R'))
+    a1_finish(pdf, out, 'a1-metadata.pdf', manifest, catalog, pages_ref, [p1, p2], f' /Metadata {xmp("TEST_A1_XMP_DOCUMENT")} 0 R',
+              ['TEST_A1_XMP_DOCUMENT', 'TEST_A1_XMP_PAGE_P1', 'TEST_A1_XMP_PAGE_P2', 'TEST_A1_XMP_IMAGE_P1', 'TEST_A1_XMP_IMAGE_P2',
+               'TEST_A1_XMP_FORM_P2'], [])
+
+
+def a1_javascript(out: Path, manifest: dict) -> None:
+    """Scripts and actions: /OpenAction, document and page actions, the /Names /JavaScript tree and link scripts on
+    both pages."""
+    pdf, catalog, pages_ref, font, (p1, p2) = a1_start()
+
+    def js(text: str) -> str:
+        return f'<< /S /JavaScript /JS (app.alert\\("{text}"\\);) >>'
+    script = pdf.add(PDF.stream(b'', b'app.alert("TEST_A1_JS_NAMED");'))
+    names = pdf.add(f'<< /Names [(TEST_A1_JS_NAME) << /S /JavaScript /JS {script} 0 R >>] >>'.encode())
+    link = '<< /Type /Annot /Subtype /Link /Border [0 0 0] /Rect [30 200 150 220] /A {} >>'
+    l1 = pdf.add(link.format(js('TEST_A1_JS_LINK_P1')).encode())
+    l2 = pdf.add(link.format(js('TEST_A1_JS_LINK_P2')).encode())
+    a1_pages(pdf, pages_ref, font, [p1, p2],
+             extra=(f' /Annots [{l1} 0 R] /AA << /O {js("TEST_A1_JS_PAGE_P1")} >>', f' /Annots [{l2} 0 R] /AA << /C {js("TEST_A1_JS_PAGE_P2")} >>'))
+    a1_finish(pdf, out, 'a1-javascript.pdf', manifest, catalog, pages_ref, [p1, p2],
+              f' /OpenAction {js("TEST_A1_JS_OPEN")} /AA << /WC {js("TEST_A1_JS_CLOSE")} >> /Names << /JavaScript {names} 0 R >>',
+              ['TEST_A1_JS_OPEN', 'TEST_A1_JS_CLOSE', 'TEST_A1_JS_NAME', 'TEST_A1_JS_NAMED', 'TEST_A1_JS_PAGE_P1', 'TEST_A1_JS_PAGE_P2',
+               'TEST_A1_JS_LINK_P1', 'TEST_A1_JS_LINK_P2'], [])
+
+
+def a1_page_data(out: Path, manifest: dict) -> None:
+    """Private application data (/PieceInfo), thumbnails, associated files and a base URI."""
+    pdf, catalog, pages_ref, font, (p1, p2) = a1_start()
+
+    def thumb(text: str) -> int:
+        return pdf.add(PDF.stream(f'/Width {len(text)} /Height 1 /ColorSpace /DeviceGray /BitsPerComponent 8'.encode(), text.encode()))
+
+    def piece(text: str) -> str:
+        return f'<< /TEST_A1_APP << /LastModified (D:20261203120000Z) /Private ({text}) >> >>'
+
+    def attached(name: str) -> int:
+        data = pdf.add(PDF.stream(b'/Type /EmbeddedFile', f'{name}_CONTENT'.encode()))
+        return pdf.add(f'<< /Type /Filespec /F ({name}.txt) /AFRelationship /Data /EF << /F {data} 0 R >> >>'.encode())
+    a1_pages(pdf, pages_ref, font, [p1, p2],
+             extra=(f' /Thumb {thumb("TEST_A1_THUMB_P1")} 0 R /PieceInfo {piece("TEST_A1_PIECE_P1")} /AF [{attached("TEST_A1_AF_P1")} 0 R]',
+                    f' /Thumb {thumb("TEST_A1_THUMB_P2")} 0 R /PieceInfo {piece("TEST_A1_PIECE_P2")}'))
+    a1_finish(pdf, out, 'a1-page-data.pdf', manifest, catalog, pages_ref, [p1, p2],
+              f' /PieceInfo {piece("TEST_A1_PIECE_DOCUMENT")} /AF [{attached("TEST_A1_AF_DOCUMENT")} 0 R] /URI << /Base (https://example.invalid/TEST_A1_BASE_URI/) >>',
+              ['TEST_A1_THUMB_P1', 'TEST_A1_THUMB_P2', 'TEST_A1_PIECE_P1', 'TEST_A1_PIECE_P2', 'TEST_A1_PIECE_DOCUMENT', 'TEST_A1_APP',
+               'TEST_A1_AF_P1', 'TEST_A1_AF_DOCUMENT', 'TEST_A1_BASE_URI'], [])
+
+
+A1_FIXTURES = (a1_links, a1_destinations, a1_fields, a1_comments, a1_structure, a1_beads, a1_optional_content,
+               lambda out, manifest: a1_optional_content(out, manifest, indirect=True),
+               a1_object_streams, a1_metadata, a1_javascript, a1_page_data)
+
+
 def make_signed(out: Path, manifest: dict) -> None:
     """A document with a signature dictionary (/ByteRange); the signature itself is not valid - only for detection."""
     pdf = PDF()
@@ -472,6 +772,8 @@ def main() -> int:
     make_geometry(out, manifest)
     make_shared(out, manifest)
     make_review(out, manifest)
+    for make in A1_FIXTURES:
+        make(out, manifest)
     make_signed(out, manifest)
     make_broken(out, manifest)
     make_scans(out, 'scan-60.pdf', 60, ocr=True, manifest=manifest)
