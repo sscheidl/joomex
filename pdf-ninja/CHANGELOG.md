@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.1.0-dev
+
+* Added optional searchable PDF export with bundled German and English Tesseract models. OCR uses the final page
+  images after redaction and skips pages with searchable text.
+
 ## 1.0.0 – 2026-12-04 – stable release
 
 Promotion of 1.0.0-rc.2 to the stable version by the owner's decision of 2026-12-04. No functional change and no new

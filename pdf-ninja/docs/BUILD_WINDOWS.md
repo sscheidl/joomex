@@ -79,7 +79,8 @@ and the Windows SDK of the runner image (recorded in `build-manifest.json`), the
 Used in the cloud development environment for the core, the export tests and offscreen interface tests.
 Requirements: GCC ≥ 13 or Clang, CMake ≥ 3.24, Ninja, Qt ≥ 6.9 (Core, Gui, Widgets, Svg, Xml, Network, Concurrent,
 Test), OpenSSL 3, FreeType, fontconfig, OpenJPEG, libjpeg, libpng, zlib, Little CMS 2, TBB, blend2d/asmjit (commits of
-the PDF4QT overlay ports) and Clipper2 2.0.1; for the export tests Python 3, Poppler utilities and qpdf.
+the PDF4QT overlay ports), Clipper2 2.0.1 and Tesseract 5 development headers and library. For the export tests,
+install Python 3, Poppler utilities and qpdf.
 
 ```sh
 export PDF4QT_SOURCE_DIR=/path/to/pdf4qt   # pinned commit
@@ -91,3 +92,8 @@ python3 tests/run_export_tests.py build/linux-dev/tests/pdf-ninja-testtool --rep
 
 A Linux build proves nothing about the Windows executable; Windows results come only from the Windows CI or a
 Windows PC.
+
+The OCR build embeds the pinned German and English models. CMake downloads and verifies them at configure time.
+For an offline configure, place `deu.traineddata`, `eng.traineddata` and `LICENSE` from the revision listed in
+`cmake/OcrModels.cmake` into the build directory's `ocr-models` folder, or set `PDF_NINJA_OCR_MODELS_DIR` to a
+directory containing those files. The executable runs OCR with its embedded models.

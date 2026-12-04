@@ -7,7 +7,7 @@
 //
 // job.json: { "sources": ["a.pdf", ...],
 //             "pages": [ { "source": 0, "page": 0, "rotate": 1, "masks": [[x0, y0, x1, y1], ...] }, ... ],
-//             "acceptShared": false, "overwrite": false, "minDpi": 300, "maxDpi": 600,
+//             "acceptShared": false, "overwrite": false, "ocr": false, "minDpi": 300, "maxDpi": 600,
 //             "protected": ["original.pdf", ...], "replaceable": "own-output.pdf" }
 // Mask coordinates are in the default user space of the source page. "rotate" is added to /Rotate (quarters).
 // SPDX-License-Identifier: MIT
@@ -96,6 +96,7 @@ static bool readJob(const QString& path, ExportJob* job, ExportOptions* options,
         }
         job->pages.push_back(std::move(page));
     }
+    options->searchable = root.value("ocr").toBool(false);
     options->acceptSharedResources = root.value("acceptShared").toBool(false);
     options->allowOverwrite = root.value("overwrite").toBool(false);
     for (const QJsonValue& value : root.value("protected").toArray())
@@ -212,6 +213,8 @@ int main(int argc, char* argv[])
                                             { "pages", result.statistics.pages },
                                             { "rasterized", result.statistics.rasterizedPages },
                                             { "dpis", dpis },
+                                            { "ocrPages", result.statistics.ocrPages.size() },
+                                            { "ocrMilliseconds", double(result.statistics.ocrMilliseconds) },
                                             { "fileSize", double(result.statistics.fileSize) },
                                             { "milliseconds", double(result.statistics.milliseconds) } }).toJson(QJsonDocument::Compact) << Qt::endl;
         return result.ok ? 0 : 1;

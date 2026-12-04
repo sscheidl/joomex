@@ -53,6 +53,7 @@ ExportAnalysis analyzeExport(const ExportJob& job);
 struct ExportOptions
 {
     RasterSettings raster;
+    bool searchable = false;       ///< add local OCR text on pages without searchable text
     bool acceptSharedResources = false;
     bool allowOverwrite = false;   ///< the user confirmed replacing an existing target file
     /// Files that are never replaced, whatever else is set: every original opened or inserted in this session, also
@@ -76,6 +77,8 @@ struct ExportStatistics
     qint64 fileSize = 0;
     qint64 milliseconds = 0;
     QList<int> dpis;
+    QList<int> ocrPages;            ///< zero-based indices of pages that received a text layer
+    qint64 ocrMilliseconds = 0;
 };
 
 struct ExportResult

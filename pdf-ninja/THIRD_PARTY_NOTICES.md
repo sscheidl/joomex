@@ -1,6 +1,6 @@
 # Third-party notices
 
-PDF Ninja is a single executable. The components below are linked into it statically. Their full
+PDF Ninja is a single executable. The components below are linked into it statically or bundled as resources. Their full
 license texts are embedded in the executable (Help → About PDF Ninja → Licenses …) and are part of the license
 package of every build (`licenses/`). Versions are those of the pinned build inputs (`docs/UPSTREAM.md`,
 `vcpkg.json` baseline `84297877a7c1a155661ea562462f1b72fab080d1`); the build manifest of each CI run lists what was
@@ -27,6 +27,9 @@ actually linked.
 | Brotli, bzip2 (used by FreeType) | 1.2.1, 1.0.8 | MIT, bzip2-1.0.6 | via vcpkg |
 | Liberation fonts (resources of PDF4QT) | as in PDF4QT 1.7.1.0 | SIL Open Font License 1.1 | github.com/liberationfonts |
 | Adobe CMap resources (resources of PDF4QT) | as in PDF4QT 1.7.1.0 | BSD-3-Clause | github.com/adobe-type-tools/cmap-resources |
+| Tesseract | 5.5.4 | Apache-2.0 | github.com/tesseract-ocr/tesseract, via vcpkg |
+| Leptonica (image processing for Tesseract) | 1.87.0 | BSD-2-Clause | github.com/DanBloomberg/leptonica, via vcpkg |
+| Tesseract German and English fast language models | commit `87416418657359cb625c412a48b6e1d6d41c29bd` | Apache-2.0 | github.com/tesseract-ocr/tessdata_fast, SHA-256 pins in `cmake/OcrModels.cmake` |
 | Microsoft C/C++ runtime (statically linked) | Visual Studio 2022 | Visual Studio license (redistributable code) | Microsoft |
 
 Required acknowledgements:

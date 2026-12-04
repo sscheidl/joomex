@@ -3,11 +3,9 @@
 A small offline Windows program for scanned school documents: put pages in order and permanently remove
 selected areas (white rectangles) before the document is passed on, for example to an external OCR service.
 
-**Status: 1.0.0 – stable release.** Built and tested on Windows CI, reviewed twice independently (`docs/reviews/`),
-school-computer test passed with an earlier build (`docs/SCHOOL_PC_ACCEPTANCE.md`). The owner promoted release
-candidate 1.0.0-rc.2 to 1.0.0 on 2026-12-04; the program is unchanged since rc.2. Check every result yourself before
-passing it on: one passed test is no proof for all PDF files, and PDF Ninja makes no claim of GDPR compliance or
-certified anonymization. The project is closed with this release: no further development is planned.
+**Status: 1.1.0-dev** adds local OCR to the stable 1.0.0 release. Version 1.0.0 was built and tested on Windows CI
+and reviewed twice independently (`docs/reviews/`). Check every result yourself before passing it on. PDF Ninja makes
+no claim of GDPR compliance or certified anonymization.
 
 **License:** PDF Ninja is MIT. The executable contains Qt, linked statically under the LGPL-3.0; whoever passes the
 EXE on passes on the corresponding-source archive of the same build with it (`docs/LICENSES.md`). The GitHub release
@@ -38,9 +36,17 @@ of each version carries the EXE, that archive, the licence texts and `SHA256SUMS
 
 * Only rectangles in the marked areas are removed. Information elsewhere on the page or on other pages (also the
   same image on another page – PDF Ninja warns) stays. PDF Ninja does not claim that a document is anonymous.
-* Replaced pages are images: no text selection, larger files.
+* Replaced pages are lossless images and can increase file size. The searchable export adds OCR to those images.
 * Encrypted PDFs cannot be saved; digital signatures become invalid (warning before saving).
-* No OCR, no text editing (P1 features are in the backlog, see `CHANGELOG.md`).
+* OCR targets printed German and English. Chemical notation, handwriting and labels inside graphics may need manual review.
+* No text editing.
+
+## Searchable export
+
+Use **File → Save as searchable PDF** to add an invisible text layer to scanned pages. Existing searchable pages keep
+their text. The recognizer works on the finished pages, including pages after redaction, and keeps the visible PDF intact.
+The German and English models are bundled, so OCR runs locally without a network connection. The export can be cancelled,
+and the status bar reports how many pages received text and how long recognition took.
 
 ## Start
 

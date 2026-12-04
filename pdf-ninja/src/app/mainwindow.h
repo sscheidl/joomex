@@ -53,7 +53,7 @@ private:
     void openWithDialog();
     void insertWithDialog();
     void insertFiles(const QStringList& paths, int row);
-    bool save(bool askForName);
+    bool save(bool askForName, bool searchable = false);
     void rotateSelection(int quarters);
     void duplicateSelection();
     void deleteSelection();
@@ -80,6 +80,7 @@ private:
     QAction* m_insert = nullptr;
     QAction* m_saveAction = nullptr;
     QAction* m_saveAs = nullptr;
+    QAction* m_saveSearchable = nullptr;
     QAction* m_quit = nullptr;
     QAction* m_undo = nullptr;
     QAction* m_redo = nullptr;

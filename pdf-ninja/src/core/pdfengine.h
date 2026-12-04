@@ -61,6 +61,9 @@ public:
     QImage render(int pageIndex, const PageGeometry& geometry, int quarter, const QSize& pixelSize,
                   QStringList* errors);
 
+    /// True if the existing page content exposes text through the PDF engine.
+    bool hasSearchableText(int pageIndex);
+
 private:
     struct Private;
     std::unique_ptr<Private> d;

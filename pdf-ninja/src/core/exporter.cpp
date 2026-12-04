@@ -3,6 +3,7 @@
 #include "exporter.h"
 
 #include "pdfengine.h"
+#include "ocrlayer.h"
 #include "safefile.h"
 
 #include "pdfdocument.h"
@@ -1401,7 +1402,7 @@ ExportResult buildExportDocument(const ExportJob& job, const ExportOptions& opti
 
     const bool anonymizing = job.anonymizing();
     const int masked = int(std::count_if(job.pages.begin(), job.pages.end(), [](const auto& p) { return !p.masks.empty(); }));
-    const int totalSteps = masked + 2;
+    const int totalSteps = masked + 2 + (options.searchable ? int(job.pages.size()) : 0);
     int step = 0;
 
     // 1. Rasterize the pages with masks.
@@ -1550,7 +1551,34 @@ ExportResult buildExportDocument(const ExportJob& job, const ExportOptions& opti
     }
 
     pdf::PDFObjectStorage storage = document.getStorage();
-    *output = std::make_shared<pdf::PDFDocument>(std::move(storage), resultVersion(job), QByteArray());
+    auto exported = std::make_shared<pdf::PDFDocument>(std::move(storage), resultVersion(job), QByteArray());
+    if (options.searchable)
+    {
+        // Check the image-only redaction invariant before any OCR. The recognizer sees only this final document.
+        result.error = verifyWrittenDocument(job, *exported);
+        if (!result.error.isEmpty())
+        {
+            return result;
+        }
+        QElapsedTimer ocrTimer;
+        ocrTimer.start();
+        const auto pageStarted = [&](int index)
+        {
+            if (progress)
+            {
+                progress(masked + 2 + index, totalSteps,
+                         QObject::tr("Recognizing text on page %1 of %2 …").arg(index + 1).arg(job.pages.size()));
+            }
+        };
+        result.error = addOcrLayers(exported, result.statistics.ocrPages, pageStarted, cancel);
+        result.statistics.ocrMilliseconds = ocrTimer.elapsed();
+        if (!result.error.isEmpty())
+        {
+            result.cancelled = cancel && cancel->load();
+            return result;
+        }
+    }
+    *output = std::move(exported);
 
     result.statistics.pages = int(job.pages.size());
     result.statistics.rasterizedPages = masked;
@@ -1563,7 +1591,8 @@ ExportResult buildExportDocument(const ExportJob& job, const ExportOptions& opti
 // Verification of the written file
 // ------------------------------------------------------------------------------------------------------------------
 
-QString verifyWrittenDocument(const ExportJob& job, const pdf::PDFDocument& written)
+static QString verifyWrittenDocumentWithOcr(const ExportJob& job, const pdf::PDFDocument& written,
+                                             const QList<int>& ocrPages, const pdf::PDFDocument& expectedLayers)
 {
     const pdf::PDFCatalog* catalog = written.getCatalog();
     if (catalog->getPageCount() != job.pages.size())
@@ -1590,6 +1619,15 @@ QString verifyWrittenDocument(const ExportJob& job, const pdf::PDFDocument& writ
             return QObject::tr("Check failed: page %1 has a wrong size.").arg(i + 1);
         }
 
+        if (ocrPages.contains(int(i)))
+        {
+            if ((!expected.masks.empty() && !page->getAnnotations().empty()) ||
+                !verifyOcrLayer(expectedLayers, written, int(i)))
+            {
+                return QObject::tr("Check failed: the OCR layer or original content changed on page %1.").arg(i + 1);
+            }
+            continue;
+        }
         if (expected.masks.empty())
         {
             continue;
@@ -1624,6 +1662,11 @@ QString verifyWrittenDocument(const ExportJob& job, const pdf::PDFDocument& writ
         }
     }
     return QString();
+}
+
+QString verifyWrittenDocument(const ExportJob& job, const pdf::PDFDocument& written)
+{
+    return verifyWrittenDocumentWithOcr(job, written, {}, written);
 }
 
 static ExportResult exportPdfUnguarded(const ExportJob& job, const QString& targetPath, const ExportOptions& options,
@@ -1757,7 +1800,7 @@ static ExportResult exportPdfUnguarded(const ExportJob& job, const QString& targ
                 return QObject::tr("Check failed: the new file cannot be opened again (%1).")
                     .arg(reader.getErrorMessage());
             }
-            const QString structure = verifyWrittenDocument(job, reopened);
+            const QString structure = verifyWrittenDocumentWithOcr(job, reopened, result.statistics.ocrPages, *document);
             if (!structure.isEmpty())
             {
                 return structure;

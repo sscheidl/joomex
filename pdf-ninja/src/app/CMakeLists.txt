@@ -7,7 +7,8 @@ configure_file("${PDF_NINJA_PDF4QT_SOURCE_DIR}/LICENSE" "${PDF_NINJA_RESOURCE_RO
 configure_file("${PDF_NINJA_PDF4QT_SOURCE_DIR}/Pdf4QtLibCore/cmaps/LICENSE.txt" "${PDF_NINJA_RESOURCE_ROOT}/licenses/Adobe-CMap-resources-LICENSE.txt" COPYONLY)
 configure_file("${PDF_NINJA_PDF4QT_SOURCE_DIR}/Pdf4QtLibCore/liberation-fonts-ttf/LICENSE" "${PDF_NINJA_RESOURCE_ROOT}/licenses/Liberation-fonts-LICENSE.txt" COPYONLY)
 set(_pdf_ninja_resources THIRD_PARTY_NOTICES.md licenses/PDF-Ninja-LICENSE.txt licenses/PDF4QT-LICENSE.txt
-    licenses/Adobe-CMap-resources-LICENSE.txt licenses/Liberation-fonts-LICENSE.txt)
+    licenses/Adobe-CMap-resources-LICENSE.txt licenses/Liberation-fonts-LICENSE.txt licenses/tessdata-fast-LICENSE.txt)
+configure_file("${PDF_NINJA_OCR_MODELS_DIR}/LICENSE" "${PDF_NINJA_RESOURCE_ROOT}/licenses/tessdata-fast-LICENSE.txt" COPYONLY)
 # Qt under the LGPL-3.0: license texts, Qt's internal third-party notices and where to get the source (licenses/).
 foreach(_file IN ITEMS LGPL-3.0.txt GPL-3.0.txt Qt-third-party-attributions.md SOURCE.txt)
     configure_file("${PROJECT_SOURCE_DIR}/licenses/${_file}" "${PDF_NINJA_RESOURCE_ROOT}/licenses/${_file}" COPYONLY)

@@ -13,7 +13,7 @@ param(
     [Parameter(Mandatory = $true)][string]$OutDir,
     [Parameter(Mandatory = $true)][string]$Pdf4QtDir,
     [string]$VcpkgRoot = $env:VCPKG_ROOT,
-    [string]$Version = '1.0.0'
+    [string]$Version = '1.1.0-dev'
 )
 $ErrorActionPreference = 'Stop'
 $source = Split-Path -Parent $PSScriptRoot
@@ -132,7 +132,7 @@ if ($VcpkgRoot) {
             $failures += "vcpkg list output is not JSON: $($_.Exception.Message)"
         }
         $names = @($vcpkgList | ForEach-Object { $_.package })
-        $missing = @('qtbase', 'qtsvg', 'openssl', 'freetype', 'harfbuzz', 'lcms', 'openjpeg', 'libjpeg-turbo', 'libpng', 'zlib', 'blend2d', 'clipper2') |
+        $missing = @('qtbase', 'qtsvg', 'openssl', 'freetype', 'harfbuzz', 'lcms', 'openjpeg', 'libjpeg-turbo', 'libpng', 'zlib', 'blend2d', 'clipper2', 'tesseract', 'leptonica') |
             Where-Object { $_ -notin $names }
         if ($missing) { $failures += "Dependency inventory incomplete, missing: $($missing -join ', ')" }
         $noLicense = @($names | Where-Object { -not (Test-Path (Join-Path $installRoot "x64-windows-static-release/share/$_/copyright")) })
@@ -161,6 +161,7 @@ New-Item -ItemType Directory -Force -Path $licenses | Out-Null
 Copy-Item (Join-Path $source 'THIRD_PARTY_NOTICES.md') $licenses
 Copy-Item (Join-Path $source 'LICENSE') (Join-Path $licenses 'PDF-Ninja-LICENSE.txt')
 Copy-Item (Join-Path $source 'licenses/*') $licenses   # LGPL/GPL texts, Qt third-party notices, SOURCE.txt
+Copy-Item (Join-Path (CacheValue 'PDF_NINJA_OCR_MODELS_DIR') 'LICENSE') (Join-Path $licenses 'tessdata-fast-LICENSE.txt')
 Copy-Item (Join-Path $Pdf4QtDir 'LICENSE') (Join-Path $licenses 'PDF4QT-LICENSE.txt')
 Copy-Item (Join-Path $Pdf4QtDir 'Pdf4QtLibCore/cmaps/LICENSE.txt') (Join-Path $licenses 'Adobe-CMap-resources-LICENSE.txt')
 Copy-Item (Join-Path $Pdf4QtDir 'Pdf4QtLibCore/liberation-fonts-ttf/LICENSE') (Join-Path $licenses 'Liberation-fonts-LICENSE.txt')

@@ -12,6 +12,7 @@
 #include "pdfrenderer.h"
 #include "pdfsecurityhandler.h"
 #include "pdftextlayout.h"
+#include "pdftextlayoutgenerator.h"
 #include "pdfcolorspaces.h"
 #include "pdfconstants.h"
 
@@ -228,6 +229,18 @@ void PageDrawContext::draw(QPainter* painter, int pageIndex, const QTransform& u
             }
         }
     }
+}
+
+bool PageDrawContext::hasSearchableText(int pageIndex)
+{
+    std::lock_guard<std::mutex> lock(m_mutex);
+    const auto* page = d->document->getCatalog()->getPage(size_t(pageIndex));
+    const auto cms = d->cmsManager.getCurrentCMS();
+    pdf::PDFTextLayoutGenerator generator(Private::features(), page, d->document.get(), &d->fontCache,
+                                           &d->iccProfileCache, cms.data(), &d->optionalContent, QTransform(),
+                                           pdf::PDFMeshQualitySettings());
+    generator.processContents();
+    return !generator.createTextLayout().getTextBlocks().empty();
 }
 
 QImage PageDrawContext::render(int pageIndex, const PageGeometry& geometry, int quarter, const QSize& pixelSize,

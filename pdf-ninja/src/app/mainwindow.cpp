@@ -182,6 +182,8 @@ void MainWindow::createActions()
     m_insert = make(tr("&Insert pages from PDF …"), QIcon::ThemeIcon::ListAdd, QKeySequence(), [this] { insertWithDialog(); });
     m_saveAction = make(tr("&Save"), QIcon::ThemeIcon::DocumentSave, QKeySequence::Save, [this] { save(false); });
     m_saveAs = make(tr("Save &as …"), QIcon::ThemeIcon::DocumentSaveAs, QKeySequence(tr("Ctrl+Shift+S")), [this] { save(true); });
+    m_saveSearchable = make(tr("Save as searchable PDF …"), QIcon::ThemeIcon::DocumentSaveAs, QKeySequence(),
+                            [this] { save(true, true); });
     m_quit = make(tr("E&xit"), QIcon::ThemeIcon::ApplicationExit, QKeySequence::Quit, [this] { close(); });
     m_undo = make(tr("&Undo"), QIcon::ThemeIcon::EditUndo, QKeySequence::Undo, [this] { m_document.undo(); });
     m_redo = make(tr("&Redo"), QIcon::ThemeIcon::EditRedo, QKeySequence(tr("Ctrl+Y")), [this] { m_document.redo(); });
@@ -215,6 +217,7 @@ void MainWindow::createMenusAndToolBar()
     file->addSeparator();
     file->addAction(m_saveAction);
     file->addAction(m_saveAs);
+    file->addAction(m_saveSearchable);
     file->addSeparator();
     file->addAction(m_quit);
 
@@ -298,6 +301,7 @@ void MainWindow::updateActions()
     m_insert->setEnabled(hasDocument && !m_busy);
     m_saveAction->setEnabled(hasDocument && !m_busy);
     m_saveAs->setEnabled(hasDocument && !m_busy);
+    m_saveSearchable->setEnabled(hasDocument && !m_busy);
     m_open->setEnabled(!m_busy);
     m_undo->setEnabled(m_document.canUndo() && !m_busy);
     m_redo->setEnabled(m_document.canRedo() && !m_busy);
@@ -522,7 +526,7 @@ bool MainWindow::maybeSave()
     return answer == QMessageBox::Discard;
 }
 
-bool MainWindow::save(bool askForName)
+bool MainWindow::save(bool askForName, bool searchable)
 {
     if (m_document.pageCount() == 0 || m_busy)
     {
@@ -547,7 +551,14 @@ bool MainWindow::save(bool askForName)
     }
     else
     {
-        target = QFileDialog::getSaveFileName(this, tr("Save as"), suggestedName(), tr("PDF files (*.pdf)"));
+        QString suggested = suggestedName();
+        if (searchable)
+        {
+            suggested.chop(4); // the suffix added by suggestedName()
+            suggested += QStringLiteral("_searchable.pdf");
+        }
+        target = QFileDialog::getSaveFileName(this, searchable ? tr("Save as searchable PDF") : tr("Save as"),
+                                              suggested, tr("PDF files (*.pdf)"));
         if (target.isEmpty())
         {
             return false;
@@ -593,6 +604,7 @@ bool MainWindow::save(bool askForName)
     // reported (above) and errors after it. Graphics shared with unmasked pages are accepted: what is visible on those
     // pages stays as shown in the view.
     ExportOptions options;
+    options.searchable = searchable;
     options.acceptSharedResources = true;
     // Only the target the user confirmed may be replaced: it existed then and is still the same file (checked
     // again right before the move); a file that appears later is not overwritten.
@@ -687,6 +699,11 @@ bool MainWindow::save(bool askForName)
     if (result.statistics.rasterizedPages)
     {
         message += plural(result.statistics.rasterizedPages, tr(" – 1 page redacted."), tr(" – %1 pages redacted."));
+    }
+    if (searchable)
+    {
+        message += tr(" – OCR added text to %1 page(s) in %2 s.")
+                       .arg(result.statistics.ocrPages.size()).arg(result.statistics.ocrMilliseconds / 1000.0, 0, 'f', 1);
     }
     statusBar()->showMessage(message, 10000);
     if (!result.warnings.isEmpty())

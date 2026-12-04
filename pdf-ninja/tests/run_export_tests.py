@@ -739,6 +739,41 @@ def t_m07c():
     return 'pages from two files without redaction: hidden layer stays hidden, page renders identically'
 
 
+def t_ocr():
+    require('pdftotext', 'pdftoppm')
+    pdf = make_fixtures.PDF()
+    catalog, page_tree = pdf.reserve(), pdf.reserve()
+    font = make_fixtures.helvetica(pdf)
+    content = pdf.add(pdf.stream(b'', b'BT /F1 28 Tf 40 310 Td (Chemie und S\xe4uren) Tj ET\n'
+                                     b'BT /F1 28 Tf 40 250 Td (VERTRAULICH) Tj ET'))
+    page = pdf.add(f'<< /Type /Page /Parent {page_tree} 0 R /MediaBox [0 0 400 400] '
+                   f'/Resources << /Font << /F1 {font} 0 R >> >> /Contents {content} 0 R >>'.encode())
+    make_fixtures.page_tree(pdf, [page], page_tree)
+    pdf.set(catalog, f'<< /Type /Catalog /Pages {page_tree} 0 R >>'.encode())
+    source = FX / 'ocr-native.pdf'
+    source.write_bytes(pdf.serialize(catalog))
+
+    normal_page = {'source': 0, 'page': 0}
+    masked_page = {**normal_page, 'masks': [[30, 230, 290, 280]]}
+    baseline, raster = export('ocr-baseline', [source.name], [masked_page])
+    assert baseline['ok'] and not text(raster).strip(), baseline
+
+    result, output = export('ocr-masked', [source.name], [masked_page], ocr=True)
+    assert result['ok'] and result['ocrPages'] == 1, result
+    assert 'Chemie und Säuren' in text(output) and 'VERTRAULICH' not in text(output), text(output)
+    assert render(raster, 1, 100, 'before-ocr') == render(output, 1, 100, 'after-ocr'), 'OCR changed visible pixels'
+
+    mixed, output = export('ocr-mixed', [raster, source.name],
+                           [normal_page, {'source': 1, 'page': 0}], ocr=True)
+    assert mixed['ok'] and mixed['ocrPages'] == 1, mixed
+    assert 'Chemie und Säuren' in text(output, 1)
+    assert text(output, 2) == text(source)
+    repeated, _ = export('ocr-repeat', [output], [normal_page], ocr=True)
+    assert repeated['ok'] and repeated['ocrPages'] == 0, repeated
+    return (f"German text recovered in {mixed['ocrMilliseconds']} ms for one synthetic scan, "
+            "redaction preserved, pixels unchanged, existing text retained and OCR not duplicated")
+
+
 def main() -> int:
     global TOOL, WORK, FX, MANIFEST
     parser = argparse.ArgumentParser()
@@ -756,6 +791,7 @@ def main() -> int:
     MANIFEST = json.loads((FX / 'fixtures.json').read_text())
 
     record('R01', 'scan with visible marker', t_r01)
+    record('O01', 'German OCR, redaction and preservation of existing text', t_ocr)
     record('R02', 'scan with invisible OCR text layer', t_r02)
     record('R03', 'native page: text, vectors, form XObject, annotations, field; document data (R07)', t_r03_r07)
     record('R03b', 'export without masks keeps document data', t_r03_normal)
