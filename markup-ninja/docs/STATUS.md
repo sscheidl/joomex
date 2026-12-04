@@ -1,6 +1,6 @@
 # Status
 
-**Current candidate:** 1.0.0-beta.8 (branch `claude/tender-cori-dzubzv`, not merged). Assisted insertions (pictures, new links, tables, line breaks, pictures and links from the editor's clipboard) no longer put markup outside the `<body>` of the code (issue #52, see Corrections). It builds on 1.0.0-beta.7, in which the page view keeps source-mapped content editable when the browser relocates malformed markup, and it can cut, copy and paste whole links and pictures. The 1.0.0-beta.6 migration remains a separate change. See [module origins](MODULE_ORIGINS.md).
+**Current candidate:** 1.0.0-beta.8 (PR #54, measured on Windows 2026-12-04; merged without an independent review by the owner's decision, Codex reviews afterwards). Assisted insertions (pictures, new links, tables, line breaks, pictures and links from the editor's clipboard) no longer put markup outside the `<body>` of the code (issue #52, see Corrections). It builds on 1.0.0-beta.7, in which the page view keeps source-mapped content editable when the browser relocates malformed markup, and it can cut, copy and paste whole links and pictures. The 1.0.0-beta.6 migration remains a separate change. See [module origins](MODULE_ORIGINS.md).
 
 **Published pre-release:** [1.0.0-beta.5](https://github.com/sscheidl/joomex/releases/tag/markup-ninja-v1.0.0-beta.5), 2026-11-30, source commit `acea46ab99f09bb9adbdb22be9eaa876079991d6` with the three fixes in PR #41. The release page records the Windows verification and executable hash.
 
@@ -95,7 +95,20 @@ On that computer Codex found `HKCU\Control Panel\Desktop\AutoEndTasks` = 1. With
   * The same 124 tests in a disposable checkout of the commit with `html-school-editor/` removed: 123 pass, W9 as above (AGENTS.md independence check).
   * Publication check with the generic rules only: 509 files, 0 findings. The private deny-list is not available here.
   * Not affected and not run: the portable core (`src/core/`, unchanged).
-* **NOT MEASURED:** the Windows Release and test builds, the native WebView2 check of the classroom scenario (open a page, "Bild einfügen" without a click, then edit in the page), the exe hash, the publication check with the private deny-list. The exact executable of the classroom observation is still not verified (issue #52). Independent review and native regression validation: Codex (issue #52).
+* **MEASURED 2026-12-04 on Windows** (Windows 11 26300, Visual Studio 2022 Build Tools, WebView2 runtime 158.0.4370.61, Node 24.22.1, Playwright 1.62.1 with Chromium 151.0.7922.34; Claude, on PR #54):
+  * Release and test builds (`HSE_TEST_HOOKS=ON`) without compiler warnings (MSB8029 only); core 129 checks pass.
+  * Interface: 124 tests, **124 pass** (W9 passes here; its failure in the Linux container is that Chromium's).
+  * Release exe `MarkupNinja.exe`, 1,344,512 bytes, SHA-256 `45c3d14712eab5ad08741d68938dd507fb143b03e2e37849d0468b6ec4b201b8`; test build SHA-256 `1352f15150c49066591cabbf562425fc7bce87c2928ff8fc422c2d8414d6685e`. The builds are not reproducible.
+  * Publication check with the private deny-list (41 terms): 509 files, 0 findings.
+  * Native checks on the test build (window 1366 × 800 at 120 %, input only through DevTools and window messages, the real system file dialog):
+    * **Classroom scenario:** a page opened and never clicked, "Bild einfügen" from the header, `bilder/katze.png` chosen, size step empty: `  <img src="bilder/katze.png" alt="">` on its own line right before `</body>`, nothing before `<html>`, the hint „Bild am Ende deiner Seite eingefügt …“. Undo took it out in one step, redo put it back. The page stayed editable (`CSS1Compat`); a letter typed in the heading and Ctrl+S wrote the file with CRLF, the picture inside the body.
+    * An empty body: the picture indented one step inside `<body>` … `</body>`. A page without body tags: the picture at the end of the text.
+    * Two `<body>` elements: no system dialog within 5 s, the warning „Nichts eingefügt: …“, the code unchanged.
+    * The code caret inside `<title>`: the picture at the end of the body. A code caret inside a paragraph of the body: the picture exactly there.
+    * The page's "Tabelle einfügen" and "Zeilenumbruch" without a place in the page: a 3 × 2 table, or `<br>`, at the end of the body with the hint; undo took the table out.
+    * Typing in the code while the chosen picture was checked (`HSE_TEST_PICK_DELAY_MS=6000`): after the size step „Bild nicht eingefügt“, no picture in the code, the typed text kept.
+    * beta.7 regressions: a picture typed by hand in front of `<html>` stayed in the code when the page was opened; a click on it in the page and Delete took it out (an empty line remains where its line was), and Ctrl+S wrote that. A picture cut in the page with Ctrl+X and pasted with Ctrl+V through the **real Windows clipboard** into another paragraph landed at the caret with its attributes (the clipboard's text was saved before and put back after).
+* **NOT MEASURED:** the exact executable of the classroom observation (issue #52); school computers and network drives; 100 % and 125 % scaling in the real window; pasting from other programs. **Independent review:** none yet; the owner decided on 2026-12-04 to merge without it, and Codex reviews afterwards (issue #52).
 
 ### 1.0.0-beta.5 (2026-11-30): links, from the classroom feedback of 2026-11-30 (grade 7)
 
