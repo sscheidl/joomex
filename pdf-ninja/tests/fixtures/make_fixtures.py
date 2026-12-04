@@ -234,6 +234,40 @@ def make_scans(out: Path, name: str, pages: int, ocr: bool, manifest: dict) -> N
     manifest[name] = {'pages': entries}
 
 
+OCR_UI_HEADER = 'Gymnasium Musterstadt Arbeitsblatt Biologie 7'   # 41 characters without spaces
+
+
+def make_ocr_ui(out: Path, manifest: dict) -> None:
+    """Scans for the searchable export through the interface (smoke test, interface tests): page 1 holds scanned words
+    and a name to redact, page 2 scanned words below a digital header of 41 characters, so OCR leaves page 2 out and
+    reports it (review finding M2). The pixel font at scale 3 is read reliably by the bundled models."""
+    assert sum(not c.isspace() for c in OCR_UI_HEADER) == 41
+    w, h = round(A4[0] / 72 * 150), round(A4[1] / 72 * 150)
+    pdf = PDF()
+    catalog, pages_ref = pdf.reserve(), pdf.reserve()
+    font = helvetica(pdf)
+    lines = [['BIOLOGIE DER ZELLEN', 'MITOCHONDRIEN UND RIBOSOMEN', 'TEST_NAME_9A_XYZ'],
+             ['PHOTOSYNTHESE UND CHLOROPHYLL']]
+    kids, entries = [], []
+    for page, words in enumerate(lines):
+        img = Gray(w, h)
+        boxes = {text: px_box_to_user(img.text(150, 300 + 150 * i, text, 3), w, h, *A4) for i, text in enumerate(words)}
+        image = pdf.add(PDF.stream(f'/Type /XObject /Subtype /Image /Width {w} /Height {h} /ColorSpace /DeviceGray '
+                                   f'/BitsPerComponent 8'.encode(), img.data()))
+        content = f'q {A4[0]} 0 0 {A4[1]} 0 0 cm /Im0 Do Q\n'
+        if page == 1:
+            content += f'BT /F1 8 Tf 40 815 Td {pdf_string(OCR_UI_HEADER).decode("latin-1")} Tj ET\n'
+        contents = pdf.add(PDF.stream(b'', content.encode('latin-1')))
+        kids.append(pdf.add(f'<< /Type /Page /Parent {pages_ref} 0 R /MediaBox [0 0 {A4[0]} {A4[1]}] /Resources << '
+                            f'/XObject << /Im0 {image} 0 R >> /Font << /F1 {font} 0 R >> >> /Contents {contents} 0 R >>'
+                            .encode()))
+        entries.append({'markers': boxes})
+    page_tree(pdf, kids, pages_ref)
+    pdf.set(catalog, f'<< /Type /Catalog /Pages {pages_ref} 0 R >>'.encode())
+    (out / 'ocr-ui.pdf').write_bytes(pdf.serialize(catalog))
+    manifest['ocr-ui.pdf'] = {'pages': entries, 'header': OCR_UI_HEADER}
+
+
 def make_native(out: Path, manifest: dict) -> None:
     """Native PDF: text, vectors, a form XObject, annotations, a form field, outline, named destinations, document
     information, XMP metadata, an embedded file and an older revision (incremental update)."""
@@ -769,6 +803,7 @@ def main() -> int:
     make_scans(out, 'scan.pdf', 3, ocr=False, manifest=manifest)
     make_scans(out, 'scan-ocr.pdf', 2, ocr=True, manifest=manifest)
     make_native(out, manifest)
+    make_ocr_ui(out, manifest)
     make_geometry(out, manifest)
     make_shared(out, manifest)
     make_review(out, manifest)

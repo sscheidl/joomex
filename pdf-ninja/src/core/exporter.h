@@ -3,6 +3,7 @@
 #pragma once
 
 #include "documentmodel.h"
+#include "ocrlayer.h"
 #include "rasterpage.h"
 
 #include <QHash>
@@ -55,6 +56,9 @@ struct ExportOptions
 {
     RasterSettings raster;
     bool searchable = false;       ///< add local OCR text on pages without searchable text
+    /// With \p searchable: pages (indices in the job) to recognize although they have 40 or more characters of text
+    /// of their own. Only pages with images; words over the existing text are still dropped (review finding M2).
+    QList<int> ocrForcePages;
     bool acceptSharedResources = false;
     bool allowOverwrite = false;   ///< the user confirmed replacing an existing target file
     /// Files that are never replaced, whatever else is set: every original opened or inserted in this session, also
@@ -79,7 +83,12 @@ struct ExportStatistics
     qint64 milliseconds = 0;
     QList<int> dpis;
     QList<int> ocrPages;            ///< zero-based indices of pages that received a text layer
-    QHash<int, QString> ocrText;    ///< characters written into each text layer, for the check after writing
+    /// The words handed to the layer writer, per page and in order; the check after writing compares the written
+    /// layer with them (review finding M1).
+    QHash<int, std::vector<OcrWordRecord>> ocrWords;
+    QList<OcrSkippedPage> ocrSkipped; ///< pages with images not recognized because of their own text (finding M2)
+    int ocrCurrentLayers = 0;         ///< pages whose earlier PDF Ninja layer still matched and was kept
+    int ocrStaleLayers = 0;           ///< pages whose earlier PDF Ninja layer no longer matched (finding M5)
     qint64 ocrMilliseconds = 0;
 };
 
@@ -105,8 +114,9 @@ ExportResult exportPdf(const ExportJob& job, const QString& targetPath, const Ex
                        const ExportProgress& progress, const std::atomic_bool* cancel);
 
 /// Checks the re-opened file against the job (page count, orientation, size, structure of rasterized pages). \p ocr
-/// names the pages with a new text layer and the recognized characters; a redacted page with a layer is then checked
-/// on \p written alone (one image, the generated content stream, the invisible layer, only recognized characters).
+/// names the pages with a new text layer and the words handed to the writer. Every layer's data must hold exactly
+/// these words with their positions; a redacted page with a layer is checked on \p written alone (one image, the
+/// generated content stream, the invisible layer, and exactly these words in order, each at its place).
 QString verifyWrittenDocument(const ExportJob& job, const pdf::PDFDocument& written,
                               const ExportStatistics& ocr = ExportStatistics());
 

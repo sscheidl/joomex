@@ -22,6 +22,7 @@
 #include <QElapsedTimer>
 #include <QFileInfo>
 #include <QIODevice>
+#include <QPolygonF>
 
 #include <algorithm>
 #include <cmath>
@@ -1571,8 +1572,13 @@ ExportResult buildExportDocument(const ExportJob& job, const ExportOptions& opti
                          QObject::tr("Recognizing text on page %1 of %2 …").arg(index + 1).arg(job.pages.size()));
             }
         };
-        result.error = addOcrLayers(exported, result.statistics.ocrPages, result.statistics.ocrText, pageStarted,
-                                    cancel);
+        OcrRun run;
+        result.error = addOcrLayers(exported, options.ocrForcePages, run, pageStarted, cancel);
+        result.statistics.ocrPages = run.recognizedPages;
+        result.statistics.ocrWords = std::move(run.words);
+        result.statistics.ocrSkipped = run.skippedPages;
+        result.statistics.ocrCurrentLayers = run.currentLayerPages;
+        result.statistics.ocrStaleLayers = run.staleLayerPages;
         result.statistics.ocrMilliseconds = ocrTimer.elapsed();
         if (!result.error.isEmpty())
         {
@@ -1648,35 +1654,88 @@ static bool showsOnlyInvisibleText(const QByteArray& content)
     }
 }
 
-/// Characters for the comparison of the written text layer with the recognized words: no white space, compatibility
-/// forms folded (the engine may extract a ligature the recognizer returned as two letters, or the other way round).
-static QString comparableCharacters(const QString& text)
+// Comparison of a written text layer with the words handed to the writer (review finding M1). Permitted differences,
+// and nothing else:
+//  * text: the characters are compared as UTF-16 code units, exactly and in order, without Unicode normalization;
+//    white space the engine extracts between words is ignored (the writer may separate words by spacing);
+//  * position in the content: the text origin of every character lies in the bounding box of its word's quad,
+//    widened by 0.5 pt (the writer puts the origin on the bottom edge or on the baseline inside the quad);
+//  * private data (/PieceInfo): the same words in the same order, each quad point within 0.01 pt.
+static constexpr qreal ocrOriginTolerance = 0.5;
+static constexpr qreal ocrQuadTolerance = 0.01;
+
+/// The layer data in /PieceInfo of the written page hold exactly the expected words with their quads.
+static bool layerDataMatches(const pdf::PDFDocument& written, int index, const std::vector<OcrWordRecord>& expected)
 {
-    QString result;
-    for (const QChar character : text.normalized(QString::NormalizationForm_KC))
+    const std::optional<pdf::PDFOCRPageResult> layer = pdf::PDFOCRTextLayerWriter::readLayer(&written, index);
+    if (!layer)
     {
-        if (!character.isSpace())
+        return false;
+    }
+    const std::vector<const pdf::PDFOCRWord*> words = layer->getWords();
+    if (words.size() != expected.size())
+    {
+        return false;
+    }
+    for (size_t i = 0; i < words.size(); ++i)
+    {
+        if (words[i]->text != expected[i].text)
         {
-            result.append(character);
+            return false;
+        }
+        for (size_t corner = 0; corner < 4; ++corner)
+        {
+            const QPointF delta = words[i]->quad.points[corner] - expected[i].quad[corner];
+            if (!(std::abs(delta.x()) <= ocrQuadTolerance && std::abs(delta.y()) <= ocrQuadTolerance))
+            {
+                return false;
+            }
         }
     }
-    std::sort(result.begin(), result.end());
-    return result;
+    return true;
 }
 
-/// True if every character of \p written (sorted) also occurs in \p recognized (sorted), counted with repetitions.
-static bool isSubMultiset(const QString& written, const QString& recognized)
+/// The characters the content of the page shows are exactly the expected words, in order, each at its word.
+static bool shownTextMatches(const std::vector<PageDrawContext::ShownCharacter>& shown,
+                             const std::vector<OcrWordRecord>& expected)
 {
-    return std::includes(recognized.begin(), recognized.end(), written.begin(), written.end());
+    size_t next = 0;
+    for (const OcrWordRecord& word : expected)
+    {
+        QPolygonF polygon;
+        for (const QPointF& point : word.quad)
+        {
+            polygon << point;
+        }
+        const QRectF area = polygon.boundingRect().adjusted(-ocrOriginTolerance, -ocrOriginTolerance,
+                                                             ocrOriginTolerance, ocrOriginTolerance);
+        for (const QChar character : word.text)
+        {
+            while (next < shown.size() && shown[next].character.isSpace())
+            {
+                ++next;
+            }
+            if (next == shown.size() || shown[next].character != character || !area.contains(shown[next].origin))
+            {
+                return false;
+            }
+            ++next;
+        }
+    }
+    while (next < shown.size() && shown[next].character.isSpace())
+    {
+        ++next;
+    }
+    return next == shown.size();
 }
 
 /// A redacted page with a text layer, checked on the written file alone: the same rule as for a redacted page without
 /// OCR (one image and the generated content stream), plus exactly the text layer. The layer may show text only in
-/// rendering mode 3, the page has no other text, and every character the engine extracts was recognized on the
-/// redacted image. The document in memory is not used: a fault in the layer writer or the serializer that put more
-/// on the page would also be in it.
+/// rendering mode 3, and the page shows exactly the words handed to the writer – same characters, same order, each at
+/// its place – while the layer data repeat them with their quads. The document in memory is not used: a fault in
+/// the layer writer or the serializer that put more or other text on the page would also be in it.
 static bool verifyRedactedOcrPage(const pdf::PDFDocument& written, PageDrawContext& writtenContext, int index,
-                                  const QByteArray& rasterContent, const QString& recognizedText)
+                                  const QByteArray& rasterContent, const std::vector<OcrWordRecord>& expectedWords)
 {
     const pdf::PDFObjectStorage& storage = written.getStorage();
     const pdf::PDFPage* page = written.getCatalog()->getPage(size_t(index));
@@ -1731,12 +1790,13 @@ static bool verifyRedactedOcrPage(const pdf::PDFDocument& written, PageDrawConte
         return false;
     }
 
-    // The engine's view: no text besides the own layer, and no character that was not recognized.
+    // The engine's view: no text besides the own layer, and exactly the expected words.
     if (!writtenContext.analyzeExistingText(index).textRectangles.empty())
     {
         return false;
     }
-    return isSubMultiset(comparableCharacters(writtenContext.extractText(index)), comparableCharacters(recognizedText));
+    return shownTextMatches(writtenContext.shownCharacters(index), expectedWords) &&
+           layerDataMatches(written, index, expectedWords);
 }
 
 static QString verifyWrittenDocumentWithOcr(const ExportJob& job, const pdf::PDFDocument& written,
@@ -1772,7 +1832,8 @@ static QString verifyWrittenDocumentWithOcr(const ExportJob& job, const pdf::PDF
 
         if (ocrPages.contains(int(i)))
         {
-            if (!verifyOcrLayer(expectedLayers, written, int(i)))
+            if (!verifyOcrLayer(expectedLayers, written, int(i)) ||
+                !layerDataMatches(written, int(i), ocr.ocrWords.value(int(i))))
             {
                 return QObject::tr("Check failed: the OCR layer or original content changed on page %1.").arg(i + 1);
             }
@@ -1786,7 +1847,7 @@ static QString verifyWrittenDocumentWithOcr(const ExportJob& job, const pdf::PDF
                     std::shared_ptr<const pdf::PDFDocument>(&written, [](const pdf::PDFDocument*) {}));
             }
             if (!verifyRedactedOcrPage(written, *writtenContext, int(i), rasterContentStream(source.displaySize(0)),
-                                       ocr.ocrText.value(int(i))))
+                                       ocr.ocrWords.value(int(i))))
             {
                 return QObject::tr("Check failed: redacted page %1 contains more than the new image and its recognized text.")
                     .arg(i + 1);

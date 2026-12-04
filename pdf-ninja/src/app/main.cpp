@@ -61,9 +61,81 @@ static double peakMemoryMB()
     return -1.0;
 }
 
-/// --smoke-test <file.pdf> <output folder>: starts the application, opens the file, waits until the first page is
-/// drawn, saves a screenshot of the window and a JSON report, and exits. Used by the Windows CI (B02/B03).
-static int smokeTest(QApplication& app, const QString& pdf, const QString& outputFolder, QElapsedTimer& sinceStart)
+/// The searchable export through the main window (review finding L2): opens \p pdf, redacts \p mask on page 1, saves
+/// with OCR as smoke-searchable.pdf in \p outputFolder, answers yes to the question about scan pages left out
+/// because of their own text, and reads the written file back with the engine (the build machine has no PDF tools).
+static QJsonObject smokeSearchableSave(const QString& pdf, const QString& mask, const QString& outputFolder)
+{
+    QJsonObject report;
+    MainWindow window;
+    window.show();
+    const bool opened = window.openFile(pdf);
+    report.insert("opened", opened);
+    const QStringList c = mask.split(QLatin1Char(','));
+    bool maskAdded = false;
+    if (opened && c.size() == 4)
+    {
+        const QRectF rect = QRectF(QPointF(c[0].toDouble(), c[1].toDouble()), QPointF(c[2].toDouble(), c[3].toDouble()))
+                                .normalized();
+        maskAdded = window.document()->addMask(window.document()->pages().front().uid, rect) != 0;
+    }
+    report.insert("maskAdded", maskAdded);
+    QDir().mkpath(outputFolder);
+    const QString target = QDir(outputFolder).filePath(QStringLiteral("smoke-searchable.pdf"));
+    QFile::remove(target);
+    window.setTestHooks({ target, true });
+    QElapsedTimer timer;
+    timer.start();
+    const bool saved = maskAdded && window.saveDocument(true, true);
+    report.insert("saved", saved);
+    report.insert("milliseconds", double(timer.elapsed()));
+    QJsonArray exports;
+    for (const ExportResult& result : window.lastExportResults())
+    {
+        QJsonArray pages;
+        for (int page : result.statistics.ocrPages)
+        {
+            pages.append(page);
+        }
+        exports.append(QJsonObject{ { "ok", result.ok },
+                                    { "error", result.error },
+                                    { "rasterized", result.statistics.rasterizedPages },
+                                    { "ocrPages", pages },
+                                    { "ocrSkipped", int(result.statistics.ocrSkipped.size()) } });
+    }
+    report.insert("exports", exports);
+    QJsonArray offered;
+    for (const OcrSkippedPage& page : window.lastOfferedOcrPages())
+    {
+        offered.append(QJsonObject{ { "page", page.page }, { "visibleCharacters", page.visibleCharacters },
+                                    { "invisibleCharacters", page.invisibleCharacters } });
+    }
+    report.insert("offeredPages", offered);
+    window.document()->markSaved();
+
+    QJsonArray text;
+    if (saved)
+    {
+        LoadResult written = loadPdfFile(target, [](QString*) { return false; });
+        if (written.status == LoadResult::Status::Ok)
+        {
+            PageDrawContext context(written.source.document);
+            for (int i = 0; i < int(written.source.pages.size()); ++i)
+            {
+                text.append(context.extractText(i));
+            }
+        }
+    }
+    report.insert("text", text);
+    return report;
+}
+
+/// --smoke-test <file.pdf> <output folder> [<scan.pdf> <x0,y0,x1,y1>]: starts the application, opens the file, waits
+/// until the first page is drawn, saves a screenshot of the window and a JSON report, and exits. With a scan and a
+/// rectangle (default user space of its page 1), also a searchable export with that rectangle redacted. Used by the
+/// Windows CI (B02/B03).
+static int smokeTest(QApplication& app, const QString& pdf, const QString& outputFolder, QElapsedTimer& sinceStart,
+                     const QString& ocrPdf, const QString& ocrMask)
 {
     MainWindow window;
     window.show();
@@ -122,6 +194,13 @@ static int smokeTest(QApplication& app, const QString& pdf, const QString& outpu
         about->grab().save(QDir(outputFolder).filePath(QStringLiteral("smoke-about.png")));
     }
     report.insert("windowIcon", !QApplication::windowIcon().isNull());
+    bool ocrOk = true;
+    if (!ocrPdf.isEmpty())
+    {
+        const QJsonObject ocr = smokeSearchableSave(ocrPdf, ocrMask, outputFolder);
+        report.insert("searchableSave", ocr);
+        ocrOk = ocr.value("saved").toBool();
+    }
     QFile file(QDir(outputFolder).filePath(QStringLiteral("smoke.json")));
     const QByteArray json = QJsonDocument(report).toJson();
     const bool reportWritten = file.open(QIODevice::WriteOnly) && file.write(json) == json.size() && file.flush();
@@ -130,7 +209,7 @@ static int smokeTest(QApplication& app, const QString& pdf, const QString& outpu
     {
         return 3;
     }
-    return (opened && rendered) ? 0 : 1;
+    return (opened && rendered && ocrOk) ? 0 : 1;
 }
 
 int main(int argc, char* argv[])
@@ -153,9 +232,9 @@ int main(int argc, char* argv[])
 #endif
 
     const QStringList args = app.arguments();
-    if (args.size() == 4 && args[1] == QLatin1String("--smoke-test"))
+    if ((args.size() == 4 || args.size() == 6) && args[1] == QLatin1String("--smoke-test"))
     {
-        return smokeTest(app, args[2], args[3], sinceStart);
+        return smokeTest(app, args[2], args[3], sinceStart, args.value(4), args.value(5));
     }
 
     MainWindow window;

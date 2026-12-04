@@ -526,7 +526,73 @@ bool MainWindow::maybeSave()
     return answer == QMessageBox::Discard;
 }
 
-bool MainWindow::save(bool askForName, bool searchable)
+bool MainWindow::save(bool askForName, bool searchable, const QList<int>& ocrForcePages)
+{
+    m_lastExports.clear();
+    m_lastOffered.clear();
+    bool reloaded = false;
+    if (!exportOnce(askForName, searchable, ocrForcePages, &reloaded))
+    {
+        return false;
+    }
+    // Scan pages that OCR left out because of their own text are reported, and can be recognized on request (review
+    // finding M2). Only when the saved file is the current document, so the page numbers are those of the file.
+    const ExportResult& result = m_lastExports.constLast();
+    if (searchable && reloaded && !result.statistics.ocrSkipped.isEmpty())
+    {
+        offerSkippedOcrPages(result.statistics.ocrSkipped);
+    }
+    return true;
+}
+
+void MainWindow::offerSkippedOcrPages(const QList<OcrSkippedPage>& skipped)
+{
+    m_lastOffered = skipped;
+    constexpr int shown = 12;
+    QStringList lines;
+    QList<int> pages;
+    for (const OcrSkippedPage& page : skipped)
+    {
+        pages << page.page;
+        if (lines.size() < shown)
+        {
+            lines << (page.visibleCharacters >= 40
+                          ? tr("Page %1: %2 characters of visible text").arg(page.page + 1).arg(page.visibleCharacters)
+                          : tr("Page %1: %2 characters of invisible text, for example from another OCR program")
+                                .arg(page.page + 1).arg(page.invisibleCharacters));
+        }
+    }
+    if (skipped.size() > shown)
+    {
+        lines << tr("… and %1 more pages").arg(skipped.size() - shown);
+    }
+    bool recognize = false;
+    if (m_testHooks.recognizeSkippedPages)
+    {
+        recognize = *m_testHooks.recognizeSkippedPages;
+    }
+    else
+    {
+        QMessageBox box(QMessageBox::Information, tr("Some pages were not recognized"),
+                        tr("OCR left out these pages. They contain images, but also 40 or more characters of text, so "
+                           "they may already be searchable:\n\n%1\n\nIf that text covers only part of a page – a header, "
+                           "a stamp, a page number – the scanned text on the rest of the page is not searchable yet. "
+                           "Recognize these pages too? Words over the existing text are not added a second time, and "
+                           "\"%2\" is saved again.")
+                            .arg(lines.join(QLatin1Char('\n')), QFileInfo(m_sessionOutput).fileName()),
+                        QMessageBox::Close, this);
+        QPushButton* yes = box.addButton(tr("Recognize these pages too"), QMessageBox::AcceptRole);
+        box.setDefaultButton(QMessageBox::Close);
+        box.exec();
+        recognize = box.clickedButton() == yes;
+    }
+    if (recognize)
+    {
+        exportOnce(false, true, pages, nullptr);
+    }
+}
+
+bool MainWindow::exportOnce(bool askForName, bool searchable, const QList<int>& ocrForcePages, bool* reloaded)
 {
     if (m_document.pageCount() == 0 || m_busy)
     {
@@ -557,8 +623,10 @@ bool MainWindow::save(bool askForName, bool searchable)
             suggested.chop(4); // the suffix added by suggestedName()
             suggested += QStringLiteral("_searchable.pdf");
         }
-        target = QFileDialog::getSaveFileName(this, searchable ? tr("Save as searchable PDF") : tr("Save as"),
-                                              suggested, tr("PDF files (*.pdf)"));
+        target = !m_testHooks.saveTarget.isEmpty()
+                     ? m_testHooks.saveTarget
+                     : QFileDialog::getSaveFileName(this, searchable ? tr("Save as searchable PDF") : tr("Save as"),
+                                                    suggested, tr("PDF files (*.pdf)"));
         if (target.isEmpty())
         {
             return false;
@@ -605,6 +673,7 @@ bool MainWindow::save(bool askForName, bool searchable)
     // pages stays as shown in the view.
     ExportOptions options;
     options.searchable = searchable;
+    options.ocrForcePages = ocrForcePages;
     options.acceptSharedResources = true;
     // Only the target the user confirmed may be replaced: it existed then and is still the same file (checked
     // again right before the move); a file that appears later is not overwritten.
@@ -658,6 +727,7 @@ bool MainWindow::save(bool askForName, bool searchable)
     progress.show();
     loop.exec();
     const ExportResult result = watcher.result();
+    m_lastExports.append(result);
     progress.close();
     m_busy = false;
     updateActions();
@@ -687,6 +757,10 @@ bool MainWindow::save(bool askForName, bool searchable)
     }
     m_currentPath = QFileInfo(target).absoluteFilePath();
     m_sessionOutput = m_currentPath;
+    if (reloaded)
+    {
+        *reloaded = true;
+    }
     if (row < m_document.pageCount())
     {
         m_thumbnails->setCurrentUid(m_document.pages()[size_t(row)].uid);
@@ -704,6 +778,12 @@ bool MainWindow::save(bool askForName, bool searchable)
     {
         message += tr(" – OCR added text to %1 page(s) in %2 s.")
                        .arg(result.statistics.ocrPages.size()).arg(result.statistics.ocrMilliseconds / 1000.0, 0, 'f', 1);
+        if (!result.statistics.ocrSkipped.isEmpty())
+        {
+            message += plural(int(result.statistics.ocrSkipped.size()),
+                              tr(" 1 page with images was left out because of its own text."),
+                              tr(" %1 pages with images were left out because of their own text."));
+        }
     }
     statusBar()->showMessage(message, 10000);
     if (!result.warnings.isEmpty())

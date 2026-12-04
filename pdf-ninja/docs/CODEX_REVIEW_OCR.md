@@ -63,6 +63,26 @@
     export; L3 all words of a page go into one text block (reading order for screen readers and copy/paste); a single
     measurement of 191 s OCR time for one page that could not be reproduced.
 
+## 1a. Re-review after the Codex report of 2026-12-04 (PR #51)
+
+The report reviewed `267f7aa`; `3a3c560` fixed the notices (M3/L1). The fix commit after it addresses the four open
+Medium findings and L2. Re-check each with your own reproduction (the generator of PR #51,
+`tests/review/codex_ocr_fixtures.py`, is a good start) and look for new faults the fixes may have introduced:
+
+* **M1** – `verifyRedactedOcrPage` and, for every page with a new layer, `layerDataMatches` (`exporter.cpp`). The
+  expected words are recorded in `makePageRequest` (`ocrlayer.cpp`) exactly as they are passed to
+  `PDFOCRTextLayerWriter`. Normalization: UTF-16 code units, no Unicode normalization, white space between words
+  ignored; text origin inside the word quad ± 0.5 pt; `/PieceInfo` quads ± 0.01 pt.
+* **M2** – `OcrRun::skippedPages` (`ocrlayer.cpp`), `MainWindow::offerSkippedOcrPages` and the second export with
+  `ExportOptions::ocrForcePages`. Tests O04 (39/40/41 characters) and the interface test
+  `searchableSaveRedactsReportsAndRecognizesSkippedPages`.
+* **M5** – `PageDrawContext::analyzeExistingText` (`ownLayerCurrent`/`ownLayerStale` from `readLayerInfo` and its
+  fingerprint) and the stale branch in `addOcrLayers`; test O05. Are there edits that leave the fingerprint unchanged
+  but change what is visible (annotations, optional content, a changed image stream behind the same reference)?
+* **M4** – the `SOURCE.txt` written by `scripts/make-source-archive.ps1`, `licenses/SOURCE.txt`,
+  `docs/BUILD_WINDOWS.md` section D. Is the relinking procedure correct as written?
+* **L2** – `--smoke-test` with a scan and a rectangle (`src/app/main.cpp`), the checks in `scripts/ci-package.ps1`.
+
 ## Phase A – code review and own tests
 
 Map of the code: `docs/ARCHITECTURE.md`. Build and tests: `docs/BUILD_WINDOWS.md`; `ctest`,
@@ -85,8 +105,9 @@ Read `src/core/exporter.cpp` (`buildExportDocument`, `verifyWrittenDocumentWithO
    with a rendering mode set before `BT` or restored by `Q`, with `TJ` arrays, with characters the engine extracts
    differently from the recognizer (ligatures, surrogate pairs, combining marks), with a forged `/PieceInfo`. Repeat
    the mutation test of the internal review: insert text after the OCR step in a scratch copy and confirm the export
-   is refused. Is the subset comparison of characters (`comparableCharacters`, `isSubMultiset`) strong enough, or can
-   a reordered set of recognized characters spell something that was redacted?
+   is refused. Since the fix of the Codex finding M1 the check compares the written page with the ordered words
+   handed to the writer (`shownTextMatches`, `layerDataMatches` in `exporter.cpp`); the allowed normalization is
+   written above `ocrOriginTolerance`. Is it strict enough, and is anything legitimate refused?
 4. **Interaction with the anonymization clean-up:** `anonymizeAssembledDocument`, XObject pruning, the restored
    optional content (`restoreOptionalContent`) and the leak check run before OCR. Does the OCR step re-introduce
    anything they removed (metadata, `/OCProperties`, conformance declarations – see

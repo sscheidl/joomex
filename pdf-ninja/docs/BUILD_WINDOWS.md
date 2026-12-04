@@ -97,3 +97,46 @@ The OCR build embeds the pinned German and English models. CMake downloads and v
 For an offline configure, place `deu.traineddata`, `eng.traineddata` and `LICENSE` from the revision listed in
 `cmake/OcrModels.cmake` into the build directory's `ocr-models` folder, or set `PDF_NINJA_OCR_MODELS_DIR` to a
 directory containing those files. The executable runs OCR with its embedded models.
+
+## D. Source archive, inputs fetched by the build, rebuilding with a modified Qt
+
+Every CI build makes `PDF-Ninja-<version>-corresponding-source.zip` (`scripts/make-source-archive.ps1`). It holds
+the PDF Ninja source, the part of PDF4QT that is built (`Pdf4QtLibCore`, `config.h.cmake`, `LICENSE`, the overlay
+ports for blend2d, asmjit and Clipper2), the unmodified Qt source archives (qtbase, qtsvg; SHA-512 checked against the
+vcpkg ports), the vcpkg port files and patches applied to Qt, and `SOURCE.txt`. **The archive is not
+self-contained** (review finding M4 of the OCR review). The build also fetches, at pinned versions:
+
+| Input | Pinned by | Checked by |
+|---|---|---|
+| vcpkg (repository and tool binary) | commit `84297877…` = `builtin-baseline` in `vcpkg.json` | git commit; the tool binary is fixed by the commit |
+| other libraries: OpenSSL, FreeType, HarfBuzz, libjpeg-turbo, libpng, zlib, Little CMS, OpenJPEG, Tesseract 5.5.4, Leptonica 1.87.0, giflib, libwebp, LibTIFF, liblzma and the rest of their dependencies | the vcpkg ports at the baseline commit; full list with versions in `build-manifest.json` (`dependencies`) | vcpkg compares each download with the SHA-512 in the port file (`ports/<name>/portfile.cmake` at that commit) and stops on a mismatch |
+| OCR models `deu.traineddata`, `eng.traineddata` and their `LICENSE` | tessdata_fast revision and SHA-256 in `cmake/OcrModels.cmake` | CMake checks the SHA-256 on every configure and stops on a mismatch |
+
+`SOURCE.txt` in the archive lists these inputs with the exact commit, versions, URLs and checksums of that build. To
+check a model by hand: `Get-FileHash -Algorithm SHA256 deu.traineddata` and compare with `cmake/OcrModels.cmake`. To
+check a library source: look up its SHA-512 in `git -C <vcpkg> show 84297877a7c1a155661ea562462f1b72fab080d1:ports/<name>/portfile.cmake`
+(or the port's other `.cmake` files) and compare with `Get-FileHash -Algorithm SHA512` of the file in `<vcpkg>\downloads`.
+
+Offline: copy the library source archives into `<vcpkg>\downloads` (vcpkg uses a file there when its SHA-512
+matches), put the three model files into a folder and configure with `-DPDF_NINJA_OCR_MODELS_DIR=<folder>`.
+
+Rebuilding with a modified Qt (LGPL-3.0, section 4 d 0):
+
+1. Unpack the source archive. Clone vcpkg, check out the commit from `vcpkg/BASELINE.txt` and run
+   `bootstrap-vcpkg.bat`.
+2. Copy `vcpkg/ports/qtbase` (and `qtsvg`, if you change it) from the archive into a folder of your own, for example
+   `D:\my-ports`. Save your change to the Qt source as a patch file in that port folder and add the file name to the
+   patch list at the top of its `portfile.cmake` (`set(${PORT}_PATCHES …)`). vcpkg downloads the unmodified Qt archive
+   from the URL in `port.data.cmake`; to avoid the download, copy the archive from `qt/` into `<vcpkg>\downloads`.
+3. In the Visual Studio x64 developer environment, in the archive's `pdf-ninja` folder:
+
+   ```powershell
+   $env:PDF4QT_SOURCE_DIR = '<archive>\pdf4qt'
+   $env:VCPKG_ROOT = '<vcpkg checkout>'
+   cmake --preset windows-release -DVCPKG_OVERLAY_PORTS="D:/my-ports;<archive>/pdf4qt/vcpkg/overlays/general"
+   cmake --build --preset windows-release
+   ```
+
+   Your ports come first, so they replace the ports of the baseline. vcpkg builds the changed Qt ports and the ports
+   that depend on them; `build\windows-release\src\app\PDF-Ninja.exe` is then linked statically with the modified
+   Qt. `PDF-Ninja.exe --smoke-test <file.pdf> <folder>` writes the Qt version it runs with to `<folder>\smoke.json`.

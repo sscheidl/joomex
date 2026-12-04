@@ -3,9 +3,12 @@
 #pragma once
 
 #include "documentmodel.h"
+#include "exporter.h"
 #include "renderservice.h"
 
 #include <QMainWindow>
+
+#include <optional>
 
 class QAction;
 class QLabel;
@@ -36,6 +39,21 @@ public:
     /// The About dialog (name, version, license note, button for the license texts); the caller owns it.
     QDialog* createAboutDialog();
 
+    /// For the smoke test and the interface tests, which cannot answer dialogs: a fixed target instead of the file
+    /// dialog, and the answer to the question about scan pages that OCR left out. Empty or unset: ask the user.
+    struct TestHooks
+    {
+        QString saveTarget;
+        std::optional<bool> recognizeSkippedPages;
+    };
+    void setTestHooks(const TestHooks& hooks) { m_testHooks = hooks; }
+    /// The same as the menu commands Save as (\p askForName) and Save as searchable PDF (\p searchable).
+    bool saveDocument(bool askForName, bool searchable) { return save(askForName, searchable); }
+    /// Results of the exports started by the last save command, in order (a second one when skipped scan pages were
+    /// recognized afterwards), and the pages the question about skipped pages listed.
+    const QList<ExportResult>& lastExportResults() const { return m_lastExports; }
+    const QList<OcrSkippedPage>& lastOfferedOcrPages() const { return m_lastOffered; }
+
 protected:
     void closeEvent(QCloseEvent* event) override;
     void dragEnterEvent(QDragEnterEvent* event) override;
@@ -53,7 +71,9 @@ private:
     void openWithDialog();
     void insertWithDialog();
     void insertFiles(const QStringList& paths, int row);
-    bool save(bool askForName, bool searchable = false);
+    bool save(bool askForName, bool searchable = false, const QList<int>& ocrForcePages = {});
+    bool exportOnce(bool askForName, bool searchable, const QList<int>& ocrForcePages, bool* reloaded);
+    void offerSkippedOcrPages(const QList<OcrSkippedPage>& skipped);
     void rotateSelection(int quarters);
     void duplicateSelection();
     void deleteSelection();
@@ -75,6 +95,9 @@ private:
     QString m_sessionOutput;    ///< file written by PDF Ninja in this session (may be saved over)
     QStringList m_originals;    ///< every file opened or inserted in this session; never overwritten
     bool m_busy = false;
+    TestHooks m_testHooks;
+    QList<ExportResult> m_lastExports;
+    QList<OcrSkippedPage> m_lastOffered;
 
     QAction* m_open = nullptr;
     QAction* m_insert = nullptr;

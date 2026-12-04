@@ -46,8 +46,12 @@ of each version carries the EXE, that archive, the licence texts and `SHA256SUMS
 Use **File → Save as searchable PDF** to add an invisible text layer to scanned pages. Existing searchable pages keep
 their text. A scan with a little digital text of its own (a page number, a header, a stamp; fewer than 40 characters) is
 recognized; the recognized words over that digital text are left out, so nothing is found twice. A page with 40 or more
-characters of text of its own counts as searchable and is not recognized. The recognizer works on the finished pages,
-including pages after redaction, and keeps the visible PDF intact.
+characters of text of its own counts as searchable and is not recognized. If such a page contains images, PDF Ninja
+lists it after saving, with the number of characters, and offers **Recognize these pages too**: the file is saved
+again, and the scanned text on those pages becomes searchable while the words over the existing text are still left
+out. A text layer PDF Ninja added earlier is kept only while the page is unchanged; if the page was edited since (for
+example another scan pasted on it), the page is recognized again and the old layer replaced. The recognizer works on
+the finished pages, including pages after redaction, and keeps the visible PDF intact.
 The German and English models are bundled, so OCR runs locally without a network connection. The export can be cancelled,
 and the status bar reports how many pages received text and how long recognition took.
 

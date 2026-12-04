@@ -54,12 +54,13 @@ if ($dumpbin) {
 }
 
 # ---- 2. Isolated smoke test ----
-function Invoke-Smoke([string]$ExePath, [string]$Pdf, [string]$Out, [string]$WorkDir) {
+function Invoke-Smoke([string]$ExePath, [string]$Pdf, [string]$Out, [string]$WorkDir, [string[]]$Extra = @()) {
     New-Item -ItemType Directory -Force -Path $Out | Out-Null
     $watch = [System.Diagnostics.Stopwatch]::StartNew()
     $result = [ordered]@{ exitCode = $null; wallMs = $null; report = $null; error = $null }
     try {
-        $p = Start-Process -FilePath $ExePath -ArgumentList @('--smoke-test', "`"$Pdf`"", "`"$Out`"") -WorkingDirectory $WorkDir -PassThru
+        $arguments = @('--smoke-test', "`"$Pdf`"", "`"$Out`"") + @($Extra | ForEach-Object { "`"$_`"" })
+        $p = Start-Process -FilePath $ExePath -ArgumentList $arguments -WorkingDirectory $WorkDir -PassThru
         if (-not $p.WaitForExit(300000)) { $p.Kill(); $result.error = 'no exit within 300 s' }
         $result.exitCode = $p.ExitCode
     } catch {
@@ -80,15 +81,41 @@ New-Item -ItemType Directory -Force -Path $dataDir | Out-Null
 & python (Join-Path $source 'tests/fixtures/make_fixtures.py') (Join-Path $dataDir 'fixtures') | Out-Null
 $pdf = Join-Path $dataDir 'Klassenarbeit Muster ä.pdf'
 Copy-Item (Join-Path $dataDir 'fixtures/scan-ocr.pdf') $pdf
+# Searchable export through the main window (review findings L2 and M2): page 1 of the scan with the name redacted,
+# page 2 below a digital header of 41 characters, recognized after the question about skipped pages.
+$ocrPdf = Join-Path $dataDir 'Arbeitsblatt Scan ü.pdf'
+Copy-Item (Join-Path $dataDir 'fixtures/ocr-ui.pdf') $ocrPdf
+$ocrFixture = (Get-Content (Join-Path $dataDir 'fixtures/fixtures.json') -Raw | ConvertFrom-Json).'ocr-ui.pdf'
+$ocrMask = ($ocrFixture.pages[0].markers.TEST_NAME_9A_XYZ | ForEach-Object { $_.ToString([cultureinfo]::InvariantCulture) }) -join ','
 # Read-only program folder: deny writing and deleting for the current user (also for an administrator account).
 # Only specific rights: the simple right "W" also contains SYNCHRONIZE and READ_CONTROL, and denying those makes the
 # EXE impossible to start.
 & icacls $isolated /deny "$($env:USERNAME):(OI)(CI)(WD,AD,WEA,WA,DE,DC)" | Out-Null
-$smoke = Invoke-Smoke (Join-Path $isolated 'PDF-Ninja.exe') $pdf (Join-Path $reports 'smoke-isolated') $dataDir
+$smoke = Invoke-Smoke (Join-Path $isolated 'PDF-Ninja.exe') $pdf (Join-Path $reports 'smoke-isolated') $dataDir @($ocrPdf, $ocrMask)
 & icacls $isolated /remove:d "$($env:USERNAME)" | Out-Null
 $extra = Get-ChildItem -Force $isolated | Where-Object { $_.Name -ne 'PDF-Ninja.exe' }
 if ($smoke.exitCode -ne 0 -or -not $smoke.report -or -not $smoke.report.rendered) { $failures += "Isolated smoke test failed (exit $($smoke.exitCode); $($smoke.error))" }
 if ($extra) { $failures += "Files created next to the EXE: $($extra.Name -join ', ')" }
+$ocr = if ($smoke.report) { $smoke.report.searchableSave } else { $null }
+$ocrProblems = @()
+if (-not $ocr -or -not $ocr.saved) {
+    $ocrProblems += 'not saved'
+} else {
+    $exports = @($ocr.exports)
+    $offered = @($ocr.offeredPages)
+    $text = @($ocr.text)
+    if ($exports.Count -ne 2 -or -not $exports[0].ok -or -not $exports[1].ok) { $ocrProblems += "exports: $($exports | ConvertTo-Json -Compress -Depth 4)" }
+    elseif ($exports[0].rasterized -ne 1 -or "$(@($exports[0].ocrPages))" -ne '0' -or "$(@($exports[1].ocrPages))" -ne '1') { $ocrProblems += "pages: $($exports | ConvertTo-Json -Compress -Depth 4)" }
+    if ($offered.Count -ne 1 -or $offered[0].page -ne 1 -or $offered[0].visibleCharacters -ne 41) { $ocrProblems += "skipped pages offered: $($offered | ConvertTo-Json -Compress)" }
+    if ($text.Count -ne 2) { $ocrProblems += "$($text.Count) pages read back" }
+    else {
+        if (-not ($text[0].Contains('MITOCHONDRIEN') -and $text[0].Contains('RIBOSOMEN'))) { $ocrProblems += 'page 1 not searchable' }
+        if ($text[0].Contains('TEST_NAME') -or $text[0].Contains('XYZ')) { $ocrProblems += 'redacted name found on page 1' }
+        if (-not $text[1].Contains('CHLOROPHYLL')) { $ocrProblems += 'skipped page 2 not recognized after the question' }
+        if (([regex]::Matches($text[1], 'Arbeitsblatt')).Count -ne 1) { $ocrProblems += 'header of page 2 not exactly once' }
+    }
+}
+if ($ocrProblems) { $failures += "Searchable save through the window failed: $($ocrProblems -join '; ')" }
 $exeFull = (Resolve-Path (Join-Path $isolated 'PDF-Ninja.exe')).Path
 $windir = $env:WINDIR.TrimEnd('\') + '\'
 $nonSystem = @()
@@ -188,6 +215,10 @@ foreach ($run in @(@{ name = 'isolated'; r = $smoke }, @{ name = 'UNC'; r = $unc
     $r = $run.r
     if ($r.report) {
         Write-Host "Smoke $($run.name): exit $($r.exitCode), opened=$($r.report.opened) rendered=$($r.report.rendered) windowIcon=$($r.report.windowIcon) wall=$($r.wallMs) ms firstPage=$($r.report.firstPageMs) ms peak=$($r.report.peakWorkingSetMB) MB, $(@($r.report.modules).Count) modules, application $($r.report.applicationPath), working directory $($r.report.workingDirectory)"
+        if ($r.report.searchableSave) {
+            $o = $r.report.searchableSave
+            Write-Host "  Searchable save: saved=$($o.saved) in $($o.milliseconds) ms, exports $((@($o.exports) | ForEach-Object { "ok=$($_.ok) OCR pages [$(@($_.ocrPages) -join ',')]" }) -join ' / '), skipped pages offered $(@($o.offeredPages).Count)"
+        }
     } else {
         Write-Host "Smoke $($run.name): exit $($r.exitCode), no report; $($r.error) $($r.note)"
     }

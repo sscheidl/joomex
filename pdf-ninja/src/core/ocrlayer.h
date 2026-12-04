@@ -3,9 +3,11 @@
 #pragma once
 
 #include <QHash>
+#include <QPointF>
 #include <QList>
 #include <QString>
 
+#include <array>
 #include <atomic>
 #include <functional>
 #include <memory>
@@ -18,11 +20,37 @@ class PDFDocument;
 namespace pdfninja
 {
 
-/// Recognize the final page images, skip pages with existing text, and keep the original page graphics.
-/// \p recognizedText receives the characters of the words written on each page, for the check after writing.
-QString addOcrLayers(std::shared_ptr<pdf::PDFDocument>& document, QList<int>& recognizedPages,
-                     QHash<int, QString>& recognizedText, const std::function<void(int)>& pageStarted,
-                     const std::atomic_bool* cancel);
+/// One word as it was handed to the layer writer: the recognized text and its quad in default user space (points in
+/// the order bottom-left, bottom-right, top-right, top-left).
+struct OcrWordRecord
+{
+    QString text;
+    std::array<QPointF, 4> quad{};
+};
+
+/// A page with images that was not recognized because it already has enough text of its own.
+struct OcrSkippedPage
+{
+    int page = 0;                ///< zero-based index in the exported document
+    int visibleCharacters = 0;
+    int invisibleCharacters = 0;
+};
+
+/// What the OCR step did.
+struct OcrRun
+{
+    QList<int> recognizedPages;                       ///< pages that received a new text layer
+    QHash<int, std::vector<OcrWordRecord>> words;     ///< per page: the words written into the layer, in order
+    QList<OcrSkippedPage> skippedPages;               ///< image pages skipped because of their own text
+    int currentLayerPages = 0;                        ///< pages whose PDF Ninja layer still matched: left unchanged
+    int staleLayerPages = 0;                          ///< pages whose PDF Ninja layer no longer matched: recognized again
+};
+
+/// Recognize the final page images and keep the original page graphics. Skipped: pages with a current PDF Ninja
+/// layer, pages with 40 or more characters of their own text (unless listed in \p forcePages and holding images),
+/// and pages without images that show a little text. Words over existing text are dropped.
+QString addOcrLayers(std::shared_ptr<pdf::PDFDocument>& document, const QList<int>& forcePages, OcrRun& run,
+                     const std::function<void(int)>& pageStarted, const std::atomic_bool* cancel);
 
 /// Verify the content and resources of pages with a new OCR layer after writing and reopening.
 bool verifyOcrLayer(const pdf::PDFDocument& expected, const pdf::PDFDocument& written, int index);

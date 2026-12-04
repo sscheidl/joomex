@@ -9,6 +9,7 @@
 #include "pdffont.h"
 #include "pdfocrmodel.h"
 #include "pdfocrpagepreparer.h"
+#include "pdfocrtextlayerwriter.h"
 #include "pdfoptionalcontent.h"
 #include "pdfpagecontentprocessor.h"
 #include "pdfpainter.h"
@@ -243,13 +244,22 @@ PageDrawContext::ExistingText PageDrawContext::analyzeExistingText(int pageIndex
     const pdf::PDFOCRPageAnalysis analysis = preparer.analyze(pageIndex, nullptr);
 
     // Same threshold as the PDF4QT classification: a page number, a stamp or a single white character on a scan
-    // does not make the scan searchable. Characters of the own layer count as invisible text, which keeps a page
-    // that PDF Ninja made searchable before from being recognized again.
+    // does not make the scan searchable.
     constexpr int usableTextThreshold = 40;
     ExistingText existing;
-    existing.ownOcrLayer = analysis.hasOwnOCRLayer;
+    if (analysis.hasOwnOCRLayer)
+    {
+        // The analysis reports layer metadata even when the page was edited later (review finding M5): only a
+        // layer whose objects are verified and whose page fingerprint still matches counts as current.
+        const auto layer = pdf::PDFOCRTextLayerWriter::readLayerInfo(d->document.get(), pageIndex);
+        existing.ownLayerCurrent = layer.isPresent && layer.isContentOwn && layer.isFontOwn && layer.isDataOwn &&
+                                   layer.fingerprintMatches;
+        existing.ownLayerStale = !existing.ownLayerCurrent;
+    }
     existing.searchable = analysis.hasVisibleText || analysis.invisibleCharacterCount >= usableTextThreshold;
     existing.hasImages = analysis.hasImages;
+    existing.visibleCharacters = analysis.visibleCharacterCount;
+    existing.invisibleCharacters = analysis.invisibleCharacterCount;
     existing.textRectangles = analysis.textRectangles;
     return existing;
 }
@@ -264,13 +274,24 @@ class CharacterCollector : public pdf::PDFPageContentProcessor
 public:
     using pdf::PDFPageContentProcessor::PDFPageContentProcessor;
 
-    QString text;
+    std::vector<PageDrawContext::ShownCharacter> characters;
 
 protected:
     void performOutputCharacter(const pdf::PDFTextCharacterInfo& info) override
     {
+        PageDrawContext::ShownCharacter shown;
         // A code without a Unicode mapping is kept as U+FFFD, so it can never match a recognized character.
-        text.append(info.character.isNull() ? QChar(QChar::ReplacementCharacter) : info.character);
+        shown.character = info.character.isNull() ? QChar(QChar::ReplacementCharacter) : info.character;
+        shown.origin = info.matrix.map(QPointF(0.0, 0.0));
+        QRectF box = info.outline ? info.outline->getBoundingRect() : QRectF();
+        if (box.isEmpty())
+        {
+            box = QRectF(0.0, 0.0, info.advance, info.fontSize);
+        }
+        shown.rect = info.matrix.mapRect(box);
+        const pdf::TextRenderingMode mode = getGraphicState()->getTextRenderingMode();
+        shown.invisible = mode == pdf::TextRenderingMode::Invisible || mode == pdf::TextRenderingMode::Clip;
+        characters.push_back(shown);
     }
 
     bool isContentKindSuppressed(ContentKind kind) const override
@@ -281,7 +302,7 @@ protected:
 };
 } // namespace
 
-QString PageDrawContext::extractText(int pageIndex)
+std::vector<PageDrawContext::ShownCharacter> PageDrawContext::shownCharacters(int pageIndex)
 {
     std::lock_guard<std::mutex> lock(m_mutex);
     const auto* page = d->document->getCatalog()->getPage(size_t(pageIndex));
@@ -289,7 +310,17 @@ QString PageDrawContext::extractText(int pageIndex)
     CharacterCollector collector(page, d->document.get(), &d->fontCache, &d->iccProfileCache, cms.data(),
                                  &d->optionalContent, QTransform(), pdf::PDFMeshQualitySettings());
     collector.processContents();
-    return collector.text;
+    return std::move(collector.characters);
+}
+
+QString PageDrawContext::extractText(int pageIndex)
+{
+    QString text;
+    for (const ShownCharacter& shown : shownCharacters(pageIndex))
+    {
+        text.append(shown.character);
+    }
+    return text;
 }
 
 QImage PageDrawContext::render(int pageIndex, const PageGeometry& geometry, int quarter, const QSize& pixelSize,

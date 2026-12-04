@@ -11,6 +11,7 @@
 #include "pdfpage.h"
 
 #include <algorithm>
+#include <set>
 #include <cmath>
 
 namespace pdfninja
@@ -32,8 +33,11 @@ static bool overlapsExistingText(const QRectF& word, const std::vector<QRectF>& 
     return false;
 }
 
+// Builds the writer request and records exactly the words that go into it. Words the writer would leave out (no
+// text, a degenerate box) are not passed, so the recorded sequence is the expected content of the layer.
 static pdf::PDFOCRTextLayerWriter::PageRequest makePageRequest(int index, const QTransform& toPage,
-                                                              const std::vector<OcrWord>& words)
+                                                              const std::vector<OcrWord>& words,
+                                                              std::vector<OcrWordRecord>& recorded)
 {
     using namespace pdf;
 
@@ -42,17 +46,27 @@ static pdf::PDFOCRTextLayerWriter::PageRequest makePageRequest(int index, const 
     page.state = PDFOCRPageState::Done;
     PDFOCRBlock& block = page.blocks.emplace_back();
 
+    bool lineBreakPending = false;
     for (const OcrWord& word : words)
     {
-        if (block.lines.empty() || word.startsLine)
+        const QRectF box(word.bounds);
+        const PDFOCRQuad quad =
+            PDFOCRQuad{ { box.bottomLeft(), box.bottomRight(), box.topRight(), box.topLeft() } }.transformed(toPage);
+        PDFOCRWord candidate;
+        candidate.text = word.text;
+        candidate.quad = quad;
+        if (!candidate.isUsable() || !(quad.width() > 0.0) || !(quad.height() > 0.0))
+        {
+            lineBreakPending = lineBreakPending || word.startsLine;
+            continue;
+        }
+        if (block.lines.empty() || word.startsLine || lineBreakPending)
         {
             block.lines.emplace_back();
         }
-        const QRectF box(word.bounds);
-        const PDFOCRQuad quad{ { box.bottomLeft(), box.bottomRight(), box.topRight(), box.topLeft() } };
-        PDFOCRWord& recognized = block.lines.back().words.emplace_back();
-        recognized.text = word.text;
-        recognized.quad = quad.transformed(toPage);
+        lineBreakPending = false;
+        block.lines.back().words.push_back(std::move(candidate));
+        recorded.push_back({ word.text, quad.points });
     }
     for (PDFOCRLine& line : block.lines)
     {
@@ -63,10 +77,10 @@ static pdf::PDFOCRTextLayerWriter::PageRequest makePageRequest(int index, const 
     return { index, std::move(page), {} };
 }
 
-QString addOcrLayers(std::shared_ptr<pdf::PDFDocument>& document, QList<int>& recognizedPages,
-                     QHash<int, QString>& recognizedText, const std::function<void(int)>& pageStarted,
-                     const std::atomic_bool* cancel)
+QString addOcrLayers(std::shared_ptr<pdf::PDFDocument>& document, const QList<int>& forcePages, OcrRun& run,
+                     const std::function<void(int)>& pageStarted, const std::atomic_bool* cancel)
 {
+    std::set<int> stalePages;
     PageDrawContext context(document);
     const pdf::PDFCatalog* catalog = document->getCatalog();
     std::vector<pdf::PDFOCRTextLayerWriter::PageRequest> requests;
@@ -78,11 +92,47 @@ QString addOcrLayers(std::shared_ptr<pdf::PDFDocument>& document, QList<int>& re
             return QObject::tr("Cancelled.");
         }
         pageStarted(index);
-        // Skipped: pages made searchable by PDF Ninja before, pages with enough text of their own, and pages without
-        // images whose only content is a little text. A scan with a digital page number, header or stamp is
-        // recognized; the words over that text are dropped below.
-        const PageDrawContext::ExistingText existing = context.analyzeExistingText(index);
-        if (existing.ownOcrLayer || existing.searchable || (!existing.hasImages && !existing.textRectangles.empty()))
+        // Skipped: pages with a current PDF Ninja layer, pages with enough text of their own (reported when they hold
+        // images; recognized when the user asked for them), and pages without images whose only content is a little
+        // text. A scan with a digital page number, header or stamp is recognized; the words over that text are
+        // dropped below. A PDF Ninja layer that no longer matches its page is recognized again and replaced by the
+        // writer (review finding M5).
+        PageDrawContext::ExistingText existing = context.analyzeExistingText(index);
+        if (existing.ownLayerCurrent)
+        {
+            ++run.currentLayerPages;
+            continue;
+        }
+        if (existing.ownLayerStale)
+        {
+            stalePages.insert(index);
+            ++run.staleLayerPages;
+            // If another tool merged the old layer into its own content, the writer cannot remove it: its invisible
+            // text stays and counts as existing text, so it is not written a second time.
+            if (!pdf::PDFOCRTextLayerWriter::readLayerInfo(document.get(), index).isContentOwn)
+            {
+                for (const PageDrawContext::ShownCharacter& shown : context.shownCharacters(index))
+                {
+                    if (shown.invisible && !shown.character.isSpace())
+                    {
+                        existing.textRectangles.push_back(shown.rect);
+                    }
+                }
+            }
+        }
+        else if (existing.searchable)
+        {
+            if (!existing.hasImages)
+            {
+                continue;
+            }
+            if (!forcePages.contains(index))
+            {
+                run.skippedPages.append({ index, existing.visibleCharacters, existing.invisibleCharacters });
+                continue;
+            }
+        }
+        else if (!existing.hasImages && !existing.textRectangles.empty())
         {
             continue;
         }
@@ -134,15 +184,16 @@ QString addOcrLayers(std::shared_ptr<pdf::PDFDocument>& document, QList<int>& re
             lineBreakPending = false;
             kept.push_back(std::move(word));
         }
-        if (!kept.empty())
+        std::vector<OcrWordRecord> recorded;
+        auto request = makePageRequest(index, toPage, kept, recorded);
+        // A stale layer gets a request also without words: the writer then removes it instead of leaving old text.
+        if (!recorded.empty() || stalePages.count(index))
         {
-            QString text;
-            for (const OcrWord& word : kept)
+            if (!recorded.empty())
             {
-                text += word.text;
+                run.words.insert(index, std::move(recorded));
             }
-            recognizedText.insert(index, text);
-            requests.push_back(makePageRequest(index, toPage, kept));
+            requests.push_back(std::move(request));
         }
     }
 
@@ -158,7 +209,24 @@ QString addOcrLayers(std::shared_ptr<pdf::PDFDocument>& document, QList<int>& re
         {
             return report.error.message;
         }
-        if (report.writtenPages.size() != requests.size())
+        // Every request with words is written. A stale layer without new words is removed instead, or, when another
+        // tool merged it into its own content, left as that content's text (reported as skipped by the writer).
+        std::set<int> done;
+        for (const auto index : report.writtenPages)
+        {
+            done.insert(int(index));
+        }
+        for (const auto& list : { report.removedPages, report.skippedPages })
+        {
+            for (const auto index : list)
+            {
+                if (stalePages.count(int(index)) && !run.words.contains(int(index)))
+                {
+                    done.insert(int(index));
+                }
+            }
+        }
+        if (done.size() != requests.size() || size_t(run.words.size()) != report.writtenPages.size())
         {
             return QObject::tr("Some recognized pages could not be made searchable.");
         }
@@ -169,7 +237,7 @@ QString addOcrLayers(std::shared_ptr<pdf::PDFDocument>& document, QList<int>& re
         document = std::make_shared<pdf::PDFDocument>(builder.build());
         for (const auto index : report.writtenPages)
         {
-            recognizedPages.append(int(index));
+            run.recognizedPages.append(int(index));
         }
     }
     return {};
