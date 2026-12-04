@@ -92,8 +92,10 @@ On that computer Codex found `HKCU\Control Panel\Desktop\AutoEndTasks` = 1. With
 * **Dialogs:** a valid place chosen before a dialog is checked again when it closes, as before (`run`, `placeValid`). The end of the body is decided when the command starts; when the dialog closes, the markup is inserted only into the same page in the same revision (`sourcePlace`), otherwise nothing changes and the pupil reads „Deine Seite hat sich inzwischen geändert. …“. Each insertion is one undo step.
 * **MEASURED 2026-12-04 without Windows** (Linux container, Node 22.23.5, Playwright 1.63.0 with its headless Chromium 158.0.8127.88):
   * Interface: 124 tests, 123 pass. The 10 tests of `tests/ui/insert-place.test.mjs` are new (4 unit tests of `insertplace.js`, 6 browser tests). Negative control: with `ui/js/main.js` and `ui/js/visual.js` of beta.7 all 6 browser tests fail; with beta.8 all pass. The existing tests on pages without body tags (`<p></p>`) pass with the implied-body rule. The one failure is W9 (`wishes.test.mjs`), as in beta.5: a picture whose file the MOCK does not serve is not visible in this Chromium; it fails in the same way on beta.7 before the change.
+  * The same 124 tests in a disposable checkout of the commit with `html-school-editor/` removed: 123 pass, W9 as above (AGENTS.md independence check).
+  * Publication check with the generic rules only: 509 files, 0 findings. The private deny-list is not available here.
   * Not affected and not run: the portable core (`src/core/`, unchanged).
-* **NOT MEASURED:** the Windows Release and test builds, the native WebView2 check of the classroom scenario (open a page, "Bild einfügen" without a click, then edit in the page), the exe hash, the publication check with the private deny-list. Independent review and native regression validation: Codex (issue #52).
+* **NOT MEASURED:** the Windows Release and test builds, the native WebView2 check of the classroom scenario (open a page, "Bild einfügen" without a click, then edit in the page), the exe hash, the publication check with the private deny-list. The exact executable of the classroom observation is still not verified (issue #52). Independent review and native regression validation: Codex (issue #52).
 
 ### 1.0.0-beta.5 (2026-11-30): links, from the classroom feedback of 2026-11-30 (grade 7)
 
