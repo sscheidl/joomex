@@ -13,7 +13,7 @@ param(
     [Parameter(Mandatory = $true)][string]$OutDir,
     [Parameter(Mandatory = $true)][string]$Pdf4QtDir,
     [Parameter(Mandatory = $true)][string]$VcpkgRoot,
-    [string]$Version = '1.0.0-rc.1'
+    [string]$Version = '1.0.0-rc.2'
 )
 $ErrorActionPreference = 'Stop'
 $source = Split-Path -Parent $PSScriptRoot             # pdf-ninja/
