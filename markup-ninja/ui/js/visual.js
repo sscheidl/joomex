@@ -4,7 +4,7 @@ import { tokenize } from './shared/tokenizer.js';
 import { withTitle } from './shared/format.js';
 import { patchAttrs } from './shared/util.js';
 import { createPageClipboard } from './clipboard.js';
-import { AT_BODY_END, NO_BODY, bodyBounds, bodyEndInsert, linkTag, pictureTag, tableMarkup, validPlace } from './insertplace.js';
+import { AT_BODY_END, NO_BODY, PROBE, bodyBounds, bodyEndFor, fits, linkTag, pictureTag, tableMarkup } from './insertplace.js';
 import {
   blockOf, caretState, changeLink, closestTag, dropEmptyLists, getRange, insertImage, insertLink, insertPlainText, insertTable,
   isEditableAt, linkAround, linkProblem, opensNewTab, removeLinks, setAlign, setBlock, setColor, stepCell, tableAt, toggleInline, toggleList, changeImage,
@@ -172,15 +172,21 @@ export function createVisualEditor(els, editor, actions) {
 
   // The end of the body as the place of a new object when the page has no valid place (issue #52): a function
   // that writes markup right before </body> of the code, as one undo step; false if the code has no unambiguous
-  // body (the pupil is told); null if the page is not shown as it is in the code. The page and its revision are
-  // taken now: a dialog that returns after the code or the page changed inserts nothing.
-  function bodyEnd() {
+  // body or the markup does not fit at its end (1.0.0: an element of the pupil is still open there; the pupil is
+  // told); null if the page is not shown as it is in the code. `probe`: a stand-in for the markup (PROBE), checked
+  // before a dialog opens. The page and its revision are taken now: a dialog that returns after the code or the
+  // page changed inserts nothing.
+  function bodyEnd(probe) {
     if (!shownCurrent()) return null;
-    if (!bodyBounds(view.src)) { actions.message(NO_BODY, true); return false; }
+    const bounds = bodyBounds(view.src);
+    if (!bounds) { actions.message(NO_BODY, true); return false; }
+    const check = probe && bodyEndFor(view.src, bounds, probe);
+    if (check?.refused) { actions.message(check.refused, true); return false; }
     const place = sourcePlace();
     return (markup, caret = markup.length) => {
-      const bounds = bodyBounds(place.source);
-      const ins = bounds && bodyEndInsert(place.source, bounds, markup);
+      const now = bodyBounds(place.source);
+      const ins = now && bodyEndFor(place.source, now, markup);
+      if (ins?.refused) { actions.message(ins.refused, true); return false; }
       if (!ins || !place.replace(ins.at, ins.at, ins.text, ins.at + ins.map(caret))) { actions.message(CHANGED, true); return false; }
       actions.message(AT_BODY_END);
       return true;
@@ -241,23 +247,25 @@ export function createVisualEditor(els, editor, actions) {
     const selected = range && clipboardElement(range);
     const link = range && closestTag(selected?.element.parentNode || range.startContainer, doc.body, LINK);
     if (item.kind === 'a' && link) return;
-    const at = pastePlace(range, selected);
+    const at = pastePlace(range, selected, item.html);
     if (at) { sourcePlace().replace(at[0], at[1], item.html); return; }
     // No valid place in the body (none chosen, a misplaced picture or link chosen, a selection over several
-    // parts): the end of the body; the misplaced object stays where it is (issue #52).
+    // parts, a place where the object is not valid HTML): the end of the body; the misplaced object stays where
+    // it is (issue #52).
     bodyEnd()?.(item.html);
   }
 
-  // The place [a, b] of the code that a picture or link from the clipboard replaces, or null if the page has no
-  // valid place for it: a chosen picture or link in the content of the body, or a caret or a selection within
-  // one mapped text node, which have unambiguous splice points. If the code has an unambiguous body (insertplace.js),
-  // the place must lie in its content; otherwise only places the page maps to its body as written count.
-  function pastePlace(range, selected) {
+  // The place [a, b] of the code that a picture or link from the clipboard (`html`) replaces, or null if the page
+  // has no valid place for it: a chosen picture or link in the content of the body, or a caret or a selection
+  // within one mapped text node, which have unambiguous splice points. If the code has an unambiguous body
+  // (insertplace.js), the object must fit there (fits: valid HTML in its place, 1.0.0); otherwise only places the
+  // page maps to its body as written count.
+  function pastePlace(range, selected, html) {
     if (!range) return null;
     const bounds = bodyBounds(view.src);
     if (selected) {
       const { start, end } = selected.node;
-      if (bounds) return validPlace(view.src, bounds, start, end) ? [start, end] : null;
+      if (bounds) return fits(view.src, bounds, start, end, html).ok ? [start, end] : null;
       return info.get(selected.element)?.t ? [start, end] : null;
     }
     if (!capture() || (!range.collapsed && (range.startContainer !== range.endContainer || range.startContainer.nodeType !== 3))) return null;
@@ -265,7 +273,7 @@ export function createVisualEditor(els, editor, actions) {
     const a = srcOffsetOf(view, info, range.startContainer, range.startOffset);
     const b = srcOffsetOf(view, info, range.endContainer, range.endOffset);
     if (!Number.isInteger(a) || !Number.isInteger(b) || a < 0 || a > b) return null;
-    return !bounds || validPlace(view.src, bounds, a, b) ? [a, b] : null;
+    return !bounds || fits(view.src, bounds, a, b, html).ok ? [a, b] : null;
   }
 
   function commit(kind, onlyInserts = false) {
@@ -619,7 +627,7 @@ export function createVisualEditor(els, editor, actions) {
   // was rebuilt since): right before </body> of the code (issue #52). A place that was valid when a dialog opened
   // and is no longer valid when it closes is not replaced by this; run() refuses it.
   async function insertAtBodyEnd(command) {
-    const insert = bodyEnd();
+    const insert = bodyEnd(PROBE[command]);
     if (insert === null) { run(() => 'none', null); return; }
     if (!insert) return;
     if (command === 'br') insert('<br>');
