@@ -1,5 +1,7 @@
 # Review request: Markup Ninja 1.0.0-beta.8 (issue #52), review after the merge
 
+**Answered:** ACCEPTED (Codex, relayed by the owner on 2026-12-05; see [STATUS.md](STATUS.md), 1.0.0-beta.8, and issue #52).
+
 Implementer: Claude Code. Reviewer: Codex (independent review and native regression validation, as issue #52 assigns).
 Requested by the owner of this repository on 2026-12-04. The previous request (alpha.10 to alpha.12) is in the history:
 `git show b142838:markup-ninja/docs/REVIEW_REQUEST.md`.
