@@ -1527,11 +1527,34 @@ ExportResult buildExportDocument(const ExportJob& job, const ExportOptions& opti
     ++step;
 
     // 3. Anonymizing exports: clean-up and leak check.
+    OcrPreparation ocrPreparation;
     if (anonymizing)
     {
         if (progress)
         {
             progress(step, totalSteps, QObject::tr("Cleaning and checking the document …"));
+        }
+        if (options.searchable)
+        {
+            ocrPreparation = prepareOcrForAnonymization(document, cancel);
+            if (cancel && cancel->load())
+            {
+                result.cancelled = true;
+                result.error = QObject::tr("Cancelled.");
+                return result;
+            }
+            if (!ocrPreparation.blockedPages.isEmpty())
+            {
+                auto blockedPages = ocrPreparation.blockedPages.values();
+                std::sort(blockedPages.begin(), blockedPages.end());
+                QStringList pages;
+                for (int index : blockedPages)
+                {
+                    pages.append(QString::number(index + 1));
+                }
+                result.warnings << QObject::tr("Outdated OCR text could not be safely replaced on these pages: %1.")
+                                       .arg(pages.join(QStringLiteral(", ")));
+            }
         }
         std::vector<bool> rasterized;
         for (const ExportJob::Page& page : job.pages)
@@ -1573,7 +1596,7 @@ ExportResult buildExportDocument(const ExportJob& job, const ExportOptions& opti
             }
         };
         OcrRun run;
-        result.error = addOcrLayers(exported, options.ocrForcePages, run, pageStarted, cancel);
+        result.error = addOcrLayers(exported, options.ocrForcePages, ocrPreparation, run, pageStarted, cancel);
         result.statistics.ocrPages = run.recognizedPages;
         result.statistics.ocrWords = std::move(run.words);
         result.statistics.ocrSkipped = run.skippedPages;

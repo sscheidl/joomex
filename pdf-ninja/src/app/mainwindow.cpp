@@ -789,8 +789,8 @@ bool MainWindow::exportOnce(bool askForName, bool searchable, const QList<int>& 
     if (!result.warnings.isEmpty())
     {
         QMessageBox::warning(this, tr("Saved – please check"),
-                             tr("The file was saved, but problems were reported while rendering. Please check these "
-                                "pages in the new file:\n\n%1").arg(result.warnings.mid(0, 12).join(QLatin1Char('\n'))));
+                             tr("The file was saved with warnings. Please check these pages in the new file:\n\n%1")
+                                 .arg(result.warnings.mid(0, 12).join(QLatin1Char('\n'))));
     }
     return true;
 }
