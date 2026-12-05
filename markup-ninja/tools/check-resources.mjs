@@ -9,7 +9,7 @@
 //     served file, and any import that is not relative (a package, another host);
 //  4. a local file that a served page or script names (src and href of the pages, url() of the style sheet,
 //     "assets/…" and "js/…" strings of the scripts) and that is not served;
-//  5. a relative import of the tools and tests that leaves this folder;
+//  5. a relative import of the tools and tests that cannot be resolved or leaves this folder by its written or real path;
 //  6. a relative path into the frozen editor's folder (".." then html-school-editor, with / or \) in a source, script, test, manifest or build
 //     file of this folder. Documentation (*.md) may name it as history.
 //
@@ -18,7 +18,7 @@
 // `resource_boundary` on every platform when Node is found.
 import fs from 'node:fs';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const HERE = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const FROZEN = /\.\.(?:[\\/]+\.\.)*[\\/]+html-school-editor\b/;
@@ -61,7 +61,8 @@ function* filesBelow(dir) {
 
 export function checkResources(root = HERE) {
   const problems = [];
-  const realRoot = fs.realpathSync(root);
+  const writtenRoot = path.resolve(root);
+  const realRoot = fs.realpathSync(writtenRoot);
   const manifestFile = path.join(root, 'ui', 'resources.json');
   let files;
   try { files = JSON.parse(fs.readFileSync(manifestFile, 'utf8')).files; } catch (e) { return [`ui/resources.json cannot be read: ${e.message}`]; }
@@ -72,7 +73,7 @@ export function checkResources(root = HERE) {
     if (typeof source !== 'string' || !source) { problems.push(`${key}: no source`); continue; }
     if (!/^\/[A-Za-z0-9._\-/]+$/.test(key) || key.split('/').some((s) => s === '..' || s === '.')) problems.push(`${key}: the served path is not a clean absolute path`);
     const written = path.resolve(root, source);
-    if (path.isAbsolute(source) || !inside(path.resolve(root), written)) { problems.push(`${key}: ${source} lies outside Markup Ninja`); continue; }
+    if (path.isAbsolute(source) || !inside(writtenRoot, written)) { problems.push(`${key}: ${source} lies outside Markup Ninja`); continue; }
     let real;
     try { real = fs.realpathSync(written); } catch { problems.push(`${key}: ${source} is missing`); continue; }
     if (!inside(realRoot, real)) { problems.push(`${key}: ${source} leads outside Markup Ninja (${real})`); continue; }
@@ -106,9 +107,20 @@ export function checkResources(root = HERE) {
     const text = fs.readFileSync(file, 'utf8');
     const top = rel.split(path.sep)[0];
     if ((top === 'tools' || top === 'tests') && (ext === '.mjs' || ext === '.js')) {
+      const importer = pathToFileURL(file);
       for (const spec of importsOf(text)) {
         if (!/^\.\.?\//.test(spec)) continue;
-        if (!inside(path.resolve(root), path.resolve(path.dirname(file), spec))) problems.push(`${rel}: imports "${spec}", which lies outside Markup Ninja`);
+        const label = `${rel}: imports "${spec}"`;
+        try {
+          const written = fileURLToPath(new URL(spec, importer));
+          if (!inside(writtenRoot, written)) {
+            problems.push(`${label}, which lies outside Markup Ninja`);
+            continue;
+          }
+          if (!inside(realRoot, fs.realpathSync(written))) problems.push(`${label}, which leads outside Markup Ninja`);
+        } catch {
+          problems.push(`${label}, which cannot be resolved`);
+        }
       }
     }
     text.split(/\r?\n/).forEach((line, i) => {

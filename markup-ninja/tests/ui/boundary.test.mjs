@@ -6,6 +6,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { ROOT } from '../../tools/stage-ui.mjs';
 import { checkResources } from '../../tools/check-resources.mjs';
 
@@ -66,6 +67,42 @@ test('a dependency put back into the frozen editor is found: manifest, symbolic 
   const d = copyWith((root) => fs.appendFileSync(path.join(root, 'docs', 'STATUS.md'), `\nHistory: ${OLD}/src/js/util.js\n`));
   assert.deepEqual(checkResources(d.root), []);
   for (const x of [a, b, c, d]) fs.rmSync(x.top, { recursive: true, force: true });
+});
+
+test('staging and tool or test imports follow directory links when checking the boundary', async (t) => {
+  const { top, root } = copyWith(() => {});
+  t.after(() => fs.rmSync(top, { recursive: true, force: true }));
+
+  const shared = path.join(root, 'ui', 'js', 'shared');
+  const external = path.join(top, 'html-school-editor', 'src', 'js');
+  const type = process.platform === 'win32' ? 'junction' : 'dir';
+  try {
+    fs.symlinkSync(shared, path.join(root, 'tools', 'local-link'), type);
+    fs.symlinkSync(external, path.join(root, 'tools', 'external-link'), type);
+  } catch (error) {
+    if (process.platform !== 'win32' || !['EPERM', 'EACCES'].includes(error.code)) throw error;
+    t.skip('Windows denied creation of directory links');
+    return;
+  }
+
+  const { stageUi } = await import(pathToFileURL(path.join(root, 'tools', 'stage-ui.mjs')).href);
+  const probe = path.join(root, 'tests', 'ui', 'linked-import.mjs');
+  const served = '/js/shared/util.js';
+  editManifest(root, (files) => { files[served] = 'tools/local-link/util.js'; });
+  fs.writeFileSync(probe, "import '../../tools/local-link/util.js?probe=1';\n");
+  assert.deepEqual(checkResources(root), []);
+  const staged = stageUi(path.join(top, 'staged'));
+  const stagedUtil = path.join(staged, served);
+  const expectedUtil = fs.readFileSync(path.join(shared, 'util.js'));
+  assert.deepEqual(fs.readFileSync(stagedUtil), expectedUtil);
+
+  editManifest(root, (files) => { files[served] = 'tools/external-link/util.js'; });
+  fs.writeFileSync(probe, "import '../../tools/external-link/util.js';\n");
+  assert.throws(() => stageUi(staged), /\/js\/shared\/util\.js leads outside Markup Ninja/);
+  assert.deepEqual(fs.readFileSync(stagedUtil), expectedUtil);
+  const problems = checkResources(root);
+  assert.ok(has(problems, /\/js\/shared\/util\.js: tools\/external-link\/util\.js leads outside Markup Ninja/), problems.join('\n'));
+  assert.ok(has(problems, /linked-import\.mjs: imports "\.\.\/\.\.\/tools\/external-link\/util\.js", which leads outside Markup Ninja/), problems.join('\n'));
 });
 
 test('a served script, page or style sheet that needs a file that is not served is found', () => {
