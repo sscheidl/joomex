@@ -43,6 +43,7 @@ struct OcrRun
     QList<int> recognizedPages;                       ///< pages that received a new text layer
     QHash<int, std::vector<OcrWordRecord>> words;     ///< per page: the words written into the layer, in order
     QList<OcrSkippedPage> skippedPages;               ///< image pages skipped because of their own text
+    QSet<int> unreplaceablePages;                     ///< pages with stale OCR that could not be safely removed
     int currentLayerPages = 0;                        ///< pages whose PDF Ninja layer still matched: left unchanged
     int staleLayerPages = 0;                          ///< pages whose PDF Ninja layer no longer matched
 };

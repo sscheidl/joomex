@@ -120,6 +120,7 @@ QString addOcrLayers(std::shared_ptr<pdf::PDFDocument>& document, const QList<in
                      const std::function<void(int)>& pageStarted, const std::atomic_bool* cancel)
 {
     run.staleLayerPages = int(preparation.refreshPages.size() + preparation.blockedPages.size());
+    run.unreplaceablePages = preparation.blockedPages;
     std::set<int> stalePages;
     PageDrawContext context(document);
     const pdf::PDFCatalog* catalog = document->getCatalog();
@@ -150,20 +151,14 @@ QString addOcrLayers(std::shared_ptr<pdf::PDFDocument>& document, const QList<in
         }
         if (existing.ownLayerStale)
         {
-            stalePages.insert(index);
             ++run.staleLayerPages;
-            // If another tool merged the old layer into its own content, the writer cannot remove it: its invisible
-            // text stays and counts as existing text, so it is not written a second time.
+            // An editor can merge the old layer into page content. Warn instead of adding a second text layer there.
             if (!pdf::PDFOCRTextLayerWriter::readLayerInfo(document.get(), index).isContentOwn)
             {
-                for (const PageDrawContext::ShownCharacter& shown : context.shownCharacters(index))
-                {
-                    if (shown.invisible && !shown.character.isSpace())
-                    {
-                        existing.textRectangles.push_back(shown.rect);
-                    }
-                }
+                run.unreplaceablePages.insert(index);
+                continue;
             }
+            stalePages.insert(index);
         }
         else if (!refreshing && existing.searchable)
         {
@@ -254,21 +249,17 @@ QString addOcrLayers(std::shared_ptr<pdf::PDFDocument>& document, const QList<in
         {
             return report.error.message;
         }
-        // Every request with words is written. A stale layer without new words is removed instead, or, when another
-        // tool merged it into its own content, left as that content's text (reported as skipped by the writer).
+        // Every request with words is written. A removable stale layer without new words is removed instead.
         std::set<int> done;
         for (const auto index : report.writtenPages)
         {
             done.insert(int(index));
         }
-        for (const auto& list : { report.removedPages, report.skippedPages })
+        for (const auto index : report.removedPages)
         {
-            for (const auto index : list)
+            if (stalePages.count(int(index)) && !run.words.contains(int(index)))
             {
-                if (stalePages.count(int(index)) && !run.words.contains(int(index)))
-                {
-                    done.insert(int(index));
-                }
+                done.insert(int(index));
             }
         }
         if (done.size() != requests.size() || size_t(run.words.size()) != report.writtenPages.size())

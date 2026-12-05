@@ -1015,12 +1015,17 @@ def t_ocr_stale_layer():
     flattened = FX / 'ocr-stale-flattened-scan.pdf'
     run(['qpdf', '--coalesce-contents', replaced, flattened])
     assert tool('text', flattened, 0)['ownLayerStale'], flattened
+    alone, alone_output = export('ocr-stale-blocked-alone', [flattened], pages, ocr=True)
+    assert alone['ok'] and alone['ocrStaleLayers'] == 1 and not alone['ocrWords'], alone
+    assert any('Outdated OCR text' in warning and warning.endswith(': 1.') for warning in alone['warnings']), alone
+    assert render(flattened, 1, 72, 'stale-flattened') == render(alone_output, 1, 72, 'stale-alone'), 'pixels changed'
+
     blocked, blocked_output = export('ocr-stale-blocked', [mask_source, flattened], mixed_pages, ocr=True)
     assert blocked['ok'] and blocked['ocrStaleLayers'] == 1 and '1' not in blocked['ocrWords'], blocked
-    assert any('Outdated OCR text' in warning and '2' in warning for warning in blocked['warnings']), blocked
+    assert any('Outdated OCR text' in warning and warning.endswith(': 2.') for warning in blocked['warnings']), blocked
     assert render(flattened, 1, 72, 'stale-flattened') == render(blocked_output, 2, 72, 'stale-blocked'), 'pixels changed'
-    return ('OCR-only refresh retains each visible word once; mixed export refreshes the replaced scan and warns on '
-            'a flattened layer on page 2; retained page pixels are unchanged')
+    return ('OCR-only and mixed exports refresh removable stale OCR and warn on a flattened layer; '
+            'retained page pixels are unchanged')
 
 
 def qdf_update(qdf: bytes, objects: dict[int, bytes]) -> bytes:

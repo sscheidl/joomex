@@ -1543,18 +1543,6 @@ ExportResult buildExportDocument(const ExportJob& job, const ExportOptions& opti
                 result.error = QObject::tr("Cancelled.");
                 return result;
             }
-            if (!ocrPreparation.blockedPages.isEmpty())
-            {
-                auto blockedPages = ocrPreparation.blockedPages.values();
-                std::sort(blockedPages.begin(), blockedPages.end());
-                QStringList pages;
-                for (int index : blockedPages)
-                {
-                    pages.append(QString::number(index + 1));
-                }
-                result.warnings << QObject::tr("Outdated OCR text could not be safely replaced on these pages: %1.")
-                                       .arg(pages.join(QStringLiteral(", ")));
-            }
         }
         std::vector<bool> rasterized;
         for (const ExportJob::Page& page : job.pages)
@@ -1607,6 +1595,18 @@ ExportResult buildExportDocument(const ExportJob& job, const ExportOptions& opti
         {
             result.cancelled = cancel && cancel->load();
             return result;
+        }
+        if (!run.unreplaceablePages.isEmpty())
+        {
+            auto blockedPages = run.unreplaceablePages.values();
+            std::sort(blockedPages.begin(), blockedPages.end());
+            QStringList pages;
+            for (int index : blockedPages)
+            {
+                pages.append(QString::number(index + 1));
+            }
+            result.warnings << QObject::tr("Outdated OCR text could not be safely replaced on these pages: %1.")
+                                   .arg(pages.join(QStringLiteral(", ")));
         }
     }
     *output = std::move(exported);
