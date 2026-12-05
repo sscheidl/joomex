@@ -58,9 +58,12 @@ A test build also accepts the web message `{ type: 'testZoomKey', dir }` from th
 The portable core and the user interface can be tested on any computer:
 
 ```bash
-cmake -S . -B build && cmake --build build && ctest --test-dir build   # core: paths, addresses, JSON
+cmake -S . -B build && cmake --build build && ctest --test-dir build   # core: paths, addresses, JSON; resource boundary
+node tools/check-resources.mjs                                          # resource boundary on its own (no browser)
 node --test --test-concurrency=1 "tests/ui/*.test.mjs"                  # interface in Chromium, with a mock of the core
 ```
+
+Markup Ninja needs nothing outside its folder: not the frozen single-file editor in `html-school-editor/`, whose folder may be missing. CMake stops when `ui/resources.json` names a file outside this folder or a missing file. `ctest` runs `tools/check-resources.mjs` as the test `resource_boundary` when Node is on the path, also on Windows. See ARCHITECTURE.md, "Resource boundary".
 
 From the repository root, the tests of the publication check's exception for the branding pictures (they need Git and Python 3):
 
