@@ -6,14 +6,20 @@ Requested by the owner of this repository on 2026-12-04. The previous request (a
 
 Binding rules: [RULES.md](../../RULES.md), [AGENTS.md](../AGENTS.md). Report only what you observed; mark every result
 MEASURED (date, Windows build, WebView2 runtime version, exe hash) or NOT MEASURED with the reason. If a part cannot be
-done, record it as NOT REVIEWED / NOT MEASURED and complete the others. No release: the owner decides.
+done, record it as NOT REVIEWED / NOT MEASURED and complete the others. No further release: the owner decides.
 
 ## State
 
 * beta.8 is on `main`: [PR #54](https://github.com/sscheidl/joomex/pull/54), merge commit `a751ae0`. The owner decided
   on 2026-12-04 to merge it **without an independent review**; this review follows the merge. The PR holds `7cf3290`
   (the change), `7d7216b` and `7cbc68e` (docs only: STATUS, README, the Windows measurements).
-* Findings therefore go into a follow-up (a new branch and pull request, or an issue), not into PR #54.
+* beta.8 is also **released**: pre-release [markup-ninja-v1.0.0-beta.8](https://github.com/sscheidl/joomex/releases/tag/markup-ninja-v1.0.0-beta.8)
+  (2026-12-04, built from `a751ae0`, by the owner's decision before this review). `MarkupNinja.exe` 1,344,512 bytes,
+  SHA-256 `45c3d14712eab5ad08741d68938dd507fb143b03e2e37849d0468b6ec4b201b8`; the release lists all assets in
+  `SHA256SUMS.txt`. This review therefore covers a published version: check the native cases with that exe (verify
+  its hash first) in addition to your own build, and say which one each result belongs to.
+* Findings therefore go into a follow-up (a new branch and pull request, or an issue), not into PR #54. A correction
+  of the released code needs a new version number (1.0.0-beta.9, RULES.md).
 
 ```bash
 git fetch origin main
