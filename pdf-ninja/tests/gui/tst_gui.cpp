@@ -241,6 +241,68 @@ private slots:
         QVERIFY(view->toolActive()); // first Esc cancels the drawing, the tool stays active
     }
 
+    /// Review findings L2 and M2: the searchable export through the main window with a redacted page. Page 2 is a scan
+    /// below a digital header of 41 characters: OCR leaves it out, the window reports it with the count and, when the
+    /// user agrees, recognizes it in a second save; the header is not added a second time.
+    void searchableSaveRedactsReportsAndRecognizesSkippedPages_data()
+    {
+        QTest::addColumn<bool>("recognize");
+        QTest::newRow("answer close") << false;
+        QTest::newRow("answer recognize") << true;
+    }
+
+    void searchableSaveRedactsReportsAndRecognizesSkippedPages()
+    {
+        QFETCH(bool, recognize);
+        auto w = open("ocr-ui.pdf");
+        QVERIFY(w);
+        QFile manifestFile(fixture("fixtures.json"));
+        QVERIFY(manifestFile.open(QIODevice::ReadOnly));
+        const QJsonArray name = QJsonDocument::fromJson(manifestFile.readAll()).object().value("ocr-ui.pdf").toObject()
+                                    .value("pages").toArray().at(0).toObject().value("markers").toObject()
+                                    .value("TEST_NAME_9A_XYZ").toArray();
+        QCOMPARE(name.size(), 4);
+        const QRectF box = QRectF(QPointF(name[0].toDouble(), name[1].toDouble()),
+                                  QPointF(name[2].toDouble(), name[3].toDouble())).normalized();
+        QVERIFY(w->document()->addMask(w->document()->pages().front().uid, box));
+
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString target = dir.filePath(QStringLiteral("Arbeitsblatt durchsuchbar ä.pdf"));
+        w->setTestHooks({ target, recognize });
+        QVERIFY(w->saveDocument(true, true));
+
+        const QList<ExportResult>& results = w->lastExportResults();
+        QCOMPARE(results.size(), recognize ? 2 : 1);
+        QVERIFY2(results[0].ok, qPrintable(results[0].error));
+        QCOMPARE(results[0].statistics.rasterizedPages, 1);
+        QCOMPARE(results[0].statistics.ocrPages, QList<int>{ 0 });
+        QCOMPARE(w->lastOfferedOcrPages().size(), 1);
+        QCOMPARE(w->lastOfferedOcrPages()[0].page, 1);
+        QCOMPARE(w->lastOfferedOcrPages()[0].visibleCharacters, 41);
+        if (recognize)
+        {
+            QVERIFY2(results[1].ok, qPrintable(results[1].error));
+            QCOMPARE(results[1].statistics.ocrPages, QList<int>{ 1 });
+            QVERIFY(results[1].statistics.ocrSkipped.isEmpty());
+            QCOMPARE(results[1].statistics.ocrCurrentLayers, 1);
+        }
+
+        // The written file, read back with the engine: page 1 searchable without the redacted name, page 2 searchable
+        // only after the second save, its header once.
+        LoadResult written = loadPdfFile(target, [](QString*) { return false; });
+        QCOMPARE(int(written.status), int(LoadResult::Status::Ok));
+        PageDrawContext context(written.source.document);
+        const QString page1 = context.extractText(0);
+        const QString page2 = context.extractText(1);
+        QVERIFY2(page1.contains(QStringLiteral("MITOCHONDRIEN")) && page1.contains(QStringLiteral("RIBOSOMEN")),
+                 qPrintable(page1));
+        QVERIFY2(!page1.contains(QStringLiteral("TEST_NAME")) && !page1.contains(QStringLiteral("XYZ")), qPrintable(page1));
+        QCOMPARE(page2.contains(QStringLiteral("CHLOROPHYLL")), recognize);
+        QCOMPARE(page2.count(QStringLiteral("Arbeitsblatt")), 1);
+        QCOMPARE(w->document()->pageCount(), 2);
+    }
+
     void screenshots()
     {
         const QString folder = qEnvironmentVariable("PDF_NINJA_SCREENSHOTS");

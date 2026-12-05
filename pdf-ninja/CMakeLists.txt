@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.24)
 
-project(PDFNinja VERSION 1.0.0 LANGUAGES CXX)
-set(PDF_NINJA_VERSION_STRING "1.0.0")
+project(PDFNinja VERSION 1.1.0 LANGUAGES CXX)
+set(PDF_NINJA_VERSION_STRING "1.1.0")
 
 # Pinned upstream engine (see docs/UPSTREAM.md). Tag and commit must change together.
 set(PDF_NINJA_PDF4QT_VERSION "1.7.1.0")
@@ -50,6 +50,16 @@ find_package(Qt6 6.9 REQUIRED COMPONENTS Core Gui Widgets Svg Xml Network Concur
 if(PDF_NINJA_BUILD_TESTS)
     find_package(Qt6 6.9 REQUIRED COMPONENTS Test)
 endif()
+
+find_package(Tesseract CONFIG QUIET)
+if(TARGET Tesseract::libtesseract)
+    set(PDF_NINJA_TESSERACT_TARGET Tesseract::libtesseract)
+else()
+    find_package(PkgConfig REQUIRED)
+    pkg_check_modules(TESSERACT REQUIRED IMPORTED_TARGET tesseract>=5)
+    set(PDF_NINJA_TESSERACT_TARGET PkgConfig::TESSERACT)
+endif()
+include(cmake/OcrModels.cmake)
 
 find_package(OpenSSL 3.0 REQUIRED)
 find_package(ZLIB REQUIRED)

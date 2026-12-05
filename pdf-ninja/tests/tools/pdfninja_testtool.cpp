@@ -4,11 +4,16 @@
 //   pdf-ninja-testtool render <file.pdf> <pageIndex> <userQuarter> <width> <out.png>
 //   pdf-ninja-testtool analyze <job.json>
 //   pdf-ninja-testtool export <job.json> <out.pdf>
+//   pdf-ninja-testtool verify <job.json> <file.pdf>     the check after writing, applied to any file
+//   pdf-ninja-testtool text <file.pdf> <pageIndex>      characters the engine extracts, and its view of existing text
 //
 // job.json: { "sources": ["a.pdf", ...],
 //             "pages": [ { "source": 0, "page": 0, "rotate": 1, "masks": [[x0, y0, x1, y1], ...] }, ... ],
-//             "acceptShared": false, "overwrite": false, "minDpi": 300, "maxDpi": 600,
-//             "protected": ["original.pdf", ...], "replaceable": "own-output.pdf" }
+//             "acceptShared": false, "overwrite": false, "ocr": false, "minDpi": 300, "maxDpi": 600,
+//             "protected": ["original.pdf", ...], "replaceable": "own-output.pdf",
+//             "ocrForce": [0, ...],                     (pages to recognize although they have text of their own)
+//             "ocrWords": { "0": [ { "text": "word", "quad": [x0, y0, ..., x3, y3] }, ... ], ... } }
+//                                                       (verify only; as printed by export)
 // Mask coordinates are in the default user space of the source page. "rotate" is added to /Rotate (quarters).
 // SPDX-License-Identifier: MIT
 #include "exporter.h"
@@ -96,6 +101,11 @@ static bool readJob(const QString& path, ExportJob* job, ExportOptions* options,
         }
         job->pages.push_back(std::move(page));
     }
+    options->searchable = root.value("ocr").toBool(false);
+    for (const QJsonValue page : root.value("ocrForce").toArray())
+    {
+        options->ocrForcePages.append(page.toInt());
+    }
     options->acceptSharedResources = root.value("acceptShared").toBool(false);
     options->allowOverwrite = root.value("overwrite").toBool(false);
     for (const QJsonValue& value : root.value("protected").toArray())
@@ -141,6 +151,29 @@ int main(int argc, char* argv[])
                                       { "quarter", g.baseQuarter } });
         }
         out() << QJsonDocument(QJsonObject{ { "pages", pages }, { "encrypted", source.encrypted }, { "signatures", source.signatures } }).toJson(QJsonDocument::Compact) << Qt::endl;
+        return 0;
+    }
+
+    if (command == QLatin1String("text") && args.size() == 4)
+    {
+        SourceDocument source;
+        if (!load(args[2], &source, &error))
+        {
+            return fail(error);
+        }
+        PageDrawContext context(source.document);
+        const int pageIndex = args[3].toInt();
+        const PageDrawContext::ExistingText existing = context.analyzeExistingText(pageIndex);
+        out() << QJsonDocument(QJsonObject{ { "text", context.extractText(pageIndex) },
+                                            { "ownLayerCurrent", existing.ownLayerCurrent },
+                                            { "ownLayerStale", existing.ownLayerStale },
+                                            { "visibleCharacters", existing.visibleCharacters },
+                                            { "invisibleCharacters", existing.invisibleCharacters },
+                                            { "searchable", existing.searchable },
+                                            { "hasImages", existing.hasImages },
+                                            { "textRectangles", int(existing.textRectangles.size()) } })
+                     .toJson(QJsonDocument::Compact)
+              << Qt::endl;
         return 0;
     }
 
@@ -206,15 +239,80 @@ int main(int argc, char* argv[])
         {
             dpis.append(dpi);
         }
+        QJsonObject ocrWords;
+        for (auto it = result.statistics.ocrWords.cbegin(); it != result.statistics.ocrWords.cend(); ++it)
+        {
+            QJsonArray words;
+            for (const OcrWordRecord& word : it.value())
+            {
+                QJsonArray quad;
+                for (const QPointF& point : word.quad)
+                {
+                    quad.append(point.x());
+                    quad.append(point.y());
+                }
+                words.append(QJsonObject{ { "text", word.text }, { "quad", quad } });
+            }
+            ocrWords.insert(QString::number(it.key()), words);
+        }
+        QJsonArray ocrSkipped;
+        for (const OcrSkippedPage& page : result.statistics.ocrSkipped)
+        {
+            ocrSkipped.append(QJsonObject{ { "page", page.page },
+                                           { "visibleCharacters", page.visibleCharacters },
+                                           { "invisibleCharacters", page.invisibleCharacters } });
+        }
         out() << QJsonDocument(QJsonObject{ { "ok", result.ok },
                                             { "error", result.error },
                                             { "warnings", QJsonArray::fromStringList(result.warnings) },
                                             { "pages", result.statistics.pages },
                                             { "rasterized", result.statistics.rasterizedPages },
                                             { "dpis", dpis },
+                                            { "ocrPages", result.statistics.ocrPages.size() },
+                                            { "ocrMilliseconds", double(result.statistics.ocrMilliseconds) },
+                                            { "ocrWords", ocrWords },
+                                            { "ocrSkipped", ocrSkipped },
+                                            { "ocrCurrentLayers", result.statistics.ocrCurrentLayers },
+                                            { "ocrStaleLayers", result.statistics.ocrStaleLayers },
                                             { "fileSize", double(result.statistics.fileSize) },
                                             { "milliseconds", double(result.statistics.milliseconds) } }).toJson(QJsonDocument::Compact) << Qt::endl;
         return result.ok ? 0 : 1;
+    }
+
+    if (command == QLatin1String("verify") && args.size() == 4)
+    {
+        SourceDocument written;
+        if (!load(args[3], &written, &error))
+        {
+            return fail(error);
+        }
+        ExportStatistics ocr;
+        QFile jobFile(args[2]);
+        if (jobFile.open(QIODevice::ReadOnly))
+        {
+            const QJsonObject pages = QJsonDocument::fromJson(jobFile.readAll()).object().value("ocrWords").toObject();
+            for (auto it = pages.begin(); it != pages.end(); ++it)
+            {
+                std::vector<OcrWordRecord> words;
+                for (const QJsonValue value : it.value().toArray())
+                {
+                    const QJsonObject word = value.toObject();
+                    const QJsonArray quad = word.value("quad").toArray();
+                    OcrWordRecord record{ word.value("text").toString(), {} };
+                    for (int corner = 0; corner < 4; ++corner)
+                    {
+                        record.quad[size_t(corner)] = QPointF(quad.at(2 * corner).toDouble(), quad.at(2 * corner + 1).toDouble());
+                    }
+                    words.push_back(record);
+                }
+                ocr.ocrPages.append(it.key().toInt());
+                ocr.ocrWords.insert(it.key().toInt(), std::move(words));
+            }
+        }
+        const QString check = verifyWrittenDocument(job, *written.document, ocr);
+        out() << QJsonDocument(QJsonObject{ { "ok", check.isEmpty() }, { "error", check } }).toJson(QJsonDocument::Compact)
+              << Qt::endl;
+        return check.isEmpty() ? 0 : 1;
     }
 
     return fail(QStringLiteral("unknown command"));

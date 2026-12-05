@@ -1,5 +1,53 @@
 # Changelog
 
+## 1.1.0 – 2026-12-05
+
+* Added optional searchable PDF export with bundled German and English Tesseract models. OCR uses the final page
+  images after redaction and skips pages with searchable text.
+* A little digital text on a scan (page number, header, stamp, a single white character; fewer than 40 characters, the
+  threshold of the PDF4QT page analysis) no longer keeps the whole scan from being recognized. Recognized words over
+  existing text are dropped. Pages made searchable by PDF Ninja before are still skipped (review finding H1).
+* The check after writing covers redacted pages with a text layer again, on the written file alone: one image, the
+  generated content stream, the writer's `q`/`Q` isolation and the layer; the layer shows text only in rendering mode
+  3, the page has no other text, and every extracted character was recognized on the redacted image (finding M1).
+  Before, such pages were only compared with the document in memory.
+* `THIRD_PARTY_NOTICES.md` names the libraries the OCR build links for Leptonica: giflib 6.1.3, libwebp 1.6.0 (with
+  libsharpyuv and libwebpmux), LibTIFF 4.7.2 and liblzma 5.8.4 (review finding L1). `scripts/ci-package.ps1` now
+  fails the build when an installed vcpkg port is not named in the notices (except build helpers, header-only
+  registries, the system OpenGL port and libspng, which is installed but not linked). `docs/LICENSES.md`,
+  `docs/UPSTREAM.md` and `licenses/SOURCE.txt` describe the OCR build: Tesseract, Leptonica and the models are
+  fetched by the build at pinned versions and are not part of the corresponding-source archive.
+* Tests O02 (scan with a little digital text) and O03 (the check refuses visible or invisible text added after the
+  recognition, text in the raster stream and characters that were not recognized). The test tool has a `verify`
+  command for this.
+* Codex review of 2026-12-04 (PR #51), finding M1: the check after writing now compares the written layer with the
+  words handed to the layer writer, not only with a set of characters. On every page with a new layer, the layer data
+  in `/PieceInfo` must hold exactly these words in order, each quad point within 0.01 pt. On a redacted page, the
+  characters the page shows must be exactly the words' characters in the same order (UTF-16 code units, no Unicode
+  normalization; only white space between words is ignored), each with its text origin inside its word's quad
+  ± 0.5 pt. The checks of the image, the content streams and the resources stay.
+* Finding M2: after a searchable save, PDF Ninja lists the pages with images that OCR left out because they have 40
+  or more characters of text of their own (with the count of visible or invisible characters) and offers to
+  recognize them; the file is then saved again with these pages recognized and the words over the existing text left
+  out. The status bar names the number of such pages. Export option `ocrForcePages`.
+* Finding M5: a text layer added by PDF Ninja is skipped only while it still matches its page (PDF4QT fingerprint of
+  the page content). After an edit of the page, the page is recognized again and the writer replaces the old layer;
+  the export reports such pages.
+* Follow-up finding R1: a searchable export that redacts one page refreshes verified stale OCR on other, edited
+  pages. When old OCR text is mixed into other page content and cannot be safely separated, searchable exports
+  with or without redaction warn and name the affected pages. Regression test O05 covers both outcomes.
+* Finding M4: the `SOURCE.txt` written into the corresponding-source archive no longer claims that the archive
+  holds everything for a rebuild. It lists what the build fetches in addition (vcpkg at the baseline commit, the
+  other libraries with their versions, the OCR models with revision, URLs and SHA-256), how each input is verified,
+  and the steps to rebuild with a modified Qt (checked: a rebuild from the archive with a patched qtbase runs with
+  that Qt). `docs/BUILD_WINDOWS.md` has a new section D with the same.
+* Finding L2 of the internal review: the smoke test of the packaging step (`--smoke-test` with a scan and a
+  rectangle) and a new interface test save a searchable PDF through the main window with a redacted page, answer
+  the question about skipped pages, and read the written file back. New fixture `ocr-ui.pdf`.
+* Tests O03 (extended: missing, extra and swapped words, a word 1 pt away, a decomposed umlaut, another character),
+  O04 (headers with 39, 40 and 41 characters over a scan; report and forced recognition) and O05 (an exported scan
+  page edited afterwards by an incremental update). The export runner has `--only` for quick runs.
+
 ## 1.0.0 – 2026-12-04 – stable release
 
 Promotion of 1.0.0-rc.2 to the stable version by the owner's decision of 2026-12-04. No functional change and no new

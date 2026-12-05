@@ -1,6 +1,8 @@
-# License review – PDF Ninja 1.0.0
+# License review – PDF Ninja 1.1.0 (OCR build)
 
-Assessment of 2026-12-03 for the owner's decision (unchanged for 1.0.0: same components). It is a careful reading of the license texts, **not legal advice**.
+Assessment of 2026-12-03 for the owner's decision (unchanged for 1.0.0: same components), extended on 2026-12-04 for
+the OCR build of 1.1.0 (Tesseract, Leptonica and the libraries they bring, the language models). It is a careful
+reading of the license texts, **not legal advice**.
 
 ## Result
 
@@ -26,6 +28,12 @@ complete build scripts, these conditions can be met without giving up MIT. No li
 | Clipper2 | BSL-1.0 | none | none for binaries |
 | Liberation fonts (inside PDF4QT) | SIL OFL 1.1 | none (bundling fonts in software is allowed) | license text; fonts not sold on their own |
 | Adobe CMap resources | BSD-3-Clause | none | notice |
+| Tesseract 5.5.4 | Apache-2.0 | none (compatible with LGPL-3.0) | license text |
+| Tesseract `tessdata_fast` models deu, eng (embedded data) | Apache-2.0 | none | license text (`tessdata-fast-LICENSE.txt`) |
+| Leptonica 1.87.0 | BSD-2-Clause | none | notice |
+| giflib, liblzma (XZ Utils) | MIT, 0BSD | none | notice (0BSD needs none) |
+| libwebp (with libsharpyuv, libwebpmux) | BSD-3-Clause plus Google's patent grant | none | notice; the patent grant ends for whoever sues over a patent in libwebp |
+| LibTIFF | LibTIFF license (BSD-style) | none | copyright and permission notice in the documentation |
 | Microsoft C/C++ runtime (static) | Visual Studio license, distributable code | none | only as part of the application |
 
 The acknowledgements required by FreeType and the IJG are in `THIRD_PARTY_NOTICES.md`.
@@ -37,7 +45,7 @@ The acknowledgements required by FreeType and the IJG are in `THIRD_PARTY_NOTICE
 | 4 a | prominent notice that Qt is used and is under the LGPL | About dialog (first paragraph), `THIRD_PARTY_NOTICES.md`, `licenses/SOURCE.txt` | done |
 | 4 b | copies of the GPL-3.0 and LGPL-3.0 with the EXE | `licenses/LGPL-3.0.txt`, `licenses/GPL-3.0.txt`, embedded in the EXE and in the `licenses/` folder of every build | done |
 | 4 c | Qt copyright notice among the notices shown, and a reference to the license texts | About dialog | done |
-| 4 d 0 | *Minimal Corresponding Source* (Qt source incl. the applied changes) and the *Corresponding Application Code* in a form that allows relinking with a modified Qt | `PDF-Ninja-<version>-corresponding-source.zip` from every CI build: PDF Ninja source, the part of PDF4QT that is built (`Pdf4QtLibCore`, `config.h.cmake`, `LICENSE`, overlay ports; the other upstream files are not part of the EXE and stay at the commit named in `SOURCE.txt`), the original Qt archives (SHA-512 checked), the vcpkg port files and patches applied to Qt, build scripts and instructions; PDF Ninja's MIT license allows the recipient to rebuild | done (CI) |
+| 4 d 0 | *Minimal Corresponding Source* (Qt source incl. the applied changes) and the *Corresponding Application Code* in a form that allows relinking with a modified Qt | `PDF-Ninja-<version>-corresponding-source.zip` from every CI build: PDF Ninja source, the part of PDF4QT that is built (`Pdf4QtLibCore`, `config.h.cmake`, `LICENSE`, overlay ports; the other upstream files are not part of the EXE and stay at the commit named in `SOURCE.txt`), the original Qt archives (SHA-512 checked), the vcpkg port files and patches applied to Qt, build scripts and instructions; PDF Ninja's MIT license allows the recipient to rebuild. The archive is not self-contained: the other libraries and the OCR models are fetched at pinned versions and checked against fixed checksums; its `SOURCE.txt` lists them and describes the rebuild with a modified Qt (`BUILD_WINDOWS.md`, section D) | done (CI) |
 | 4 e | installation information | only needed for "User Products" (devices); not applicable to a program on a PC | not applicable |
 | §6 GPL (via 4 d) | the source must be available in the way the EXE is | pass the source archive on **together with** the EXE (same release, same folder) | rule for each distribution, see below |
 | – | no terms that forbid modification or reverse engineering for debugging such modifications | MIT and no additional terms | done |

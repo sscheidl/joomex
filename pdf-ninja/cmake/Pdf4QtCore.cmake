@@ -26,7 +26,7 @@ foreach(_entry IN LISTS _pdf4qt_entries)
         continue()
     endif()
     # The Adobe Approved Trust List is used only to verify digital signatures, which PDF Ninja does not do.
-    # The OCR catalog refers to model downloads; PDF Ninja does no OCR and has no network functions.
+    # The upstream OCR catalog refers to model downloads; PDF Ninja bundles its own OCR models.
     if(_entry STREQUAL "aatl.qrc" OR _entry STREQUAL "ocr.qrc")
         continue()
     endif()

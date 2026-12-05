@@ -13,6 +13,13 @@ You may modify Qt and rebuild ("relink") PDF Ninja with your modified Qt. Everyt
   - the unmodified Qt source archives (qtbase and qtsvg) of the version used,
   - the vcpkg port files and patches that were applied to Qt, the vcpkg triplet and the build scripts,
   - instructions (BUILD_WINDOWS.md).
+  The archive is not self-contained. The other libraries (all under permissive licenses, among them Tesseract and
+  Leptonica) are not in it; the build fetches them through vcpkg at the pinned baseline named in vcpkg.json, and
+  vcpkg checks each download against the SHA-512 in its port file. The German and English OCR models are not in
+  the archive either; the build downloads them from tesseract-ocr/tessdata_fast at the revision named in
+  cmake/OcrModels.cmake and checks their SHA-256 (Apache-2.0, tessdata-fast-LICENSE.txt). The file SOURCE.txt
+  inside the archive lists each of these inputs with its version, address and checksum, and describes the rebuild
+  with a modified Qt step by step (also in BUILD_WINDOWS.md, section D).
 * The source code of PDF Ninja is also public: https://github.com/sscheidl/joomex (folder pdf-ninja).
 * Qt sources: https://download.qt.io/archive/qt/ (version and checksum in the build manifest).
 

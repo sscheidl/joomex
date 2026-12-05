@@ -9,7 +9,7 @@
 | Commit | `ad154731d1a92c4c0c626ec813b7fa8d69d09e7c` |
 | License | MIT, "Copyright (c) 2018-2026 Jakub Melka and Contributors" (`LICENSE` at that commit) |
 | Used part | `Pdf4QtLibCore` only (198 source entries; the two resource files `aatl.qrc` and `ocr.qrc` are left out) |
-| Not used | Pdf4QtLibWidgets, Pdf4QtLibGui, Editor, Viewer, PageMaster, Diff, LaunchPad, PdfTool, plugins, OCR adapter (Tesseract), installer, text-to-speech |
+| Not used | Pdf4QtLibWidgets, Pdf4QtLibGui, Editor, Viewer, PageMaster, Diff, LaunchPad, PdfTool, plugins, the upstream OCR adapter (`Pdf4QtOcrTesseract`; PDF Ninja drives Tesseract itself), installer, text-to-speech |
 | Fetched by | `CMakeLists.txt` (FetchContent, `GIT_TAG` = commit) or an existing checkout given in `PDF_NINJA_PDF4QT_SOURCE_DIR`; configuration fails if the checkout is at another commit |
 
 Tag and commit are set together in `CMakeLists.txt`, `.github/workflows/pdf-ninja-windows.yml` and
@@ -30,11 +30,12 @@ the static library (`cmaps.qrc`, `fonts.qrc`) are registered explicitly with `Q_
 (`src/core/pdfengine.cpp`). On Linux the static library additionally needs fontconfig (used by `pdffont.cpp`; the
 shared upstream build gets it through Qt), on Windows GDI is used instead.
 
-OCR: the upstream option `PDF4QT_ENABLE_OCR` belongs to the upstream top-level project, which is not used. The OCR
-adapter (`Pdf4QtOcrTesseract`) is not built, Tesseract and Leptonica are not dependencies, no models are shipped.
-The engine-independent OCR classes of the core library (`pdfocr*.cpp`) are compiled because they are part of the core
-source list, but nothing in PDF Ninja calls them. `PDFOCRModelManager` contains download code (Qt Network); it is
-unreachable from the application. Qt Network is linked only because the core library requires it; it is built
+OCR (1.1.0): the upstream option `PDF4QT_ENABLE_OCR` belongs to the upstream top-level project, which is not used,
+and the upstream adapter (`Pdf4QtOcrTesseract`) is not built. PDF Ninja calls Tesseract itself (`src/core/ocrengine.cpp`,
+vcpkg port `tesseract` with Leptonica) and embeds the pinned `tessdata_fast` models (`cmake/OcrModels.cmake`). Of the
+engine-independent OCR classes of the core library it uses `PDFOCRTextLayerWriter` (the invisible text layer) and
+`PDFOCRPagePreparer::analyze` (existing text and images of a page). `PDFOCRModelManager` contains download code
+(Qt Network); it is unreachable from the application, and the upstream model catalog `ocr.qrc` is not compiled in. Qt Network is linked only because the core library requires it; it is built
 without TLS support (`openssl` feature of qtbase off).
 
 ## Analysed classes and functions (at the pinned commit)

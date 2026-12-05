@@ -1,19 +1,20 @@
 # PDF Ninja - corresponding-source archive for a Windows build (LGPL-3.0 section 4 d 0, GPL-3.0 section 6).
 #
-#   pwsh scripts/make-source-archive.ps1 -OutDir out -Pdf4QtDir <checkout> -VcpkgRoot <vcpkg> [-Version 1.0.0]
+#   pwsh scripts/make-source-archive.ps1 -OutDir out -Pdf4QtDir <checkout> -VcpkgRoot <vcpkg> [-Version 1.1.0]
 #
 # Produces <OutDir>/PDF-Ninja-<Version>-corresponding-source.zip with
 #   pdf-ninja/            the source of PDF Ninja at HEAD (plus the CI workflow),
 #   pdf4qt/               the part of the PDF4QT engine at the pinned commit that PDF Ninja builds (see $Pdf4QtPaths),
 #   qt/                   the unmodified Qt source archives (qtbase, qtsvg) named in the vcpkg ports, SHA-512 checked,
 #   vcpkg/                the vcpkg port files and patches of qtbase and qtsvg, the PDF4QT overlay ports, the baseline,
-#   SOURCE.txt            what the archive is and how to rebuild,
+#   SOURCE.txt            what the archive is, what the build fetches in addition and how to verify it, and how to
+#                         rebuild with a modified Qt,
 # and appends its SHA-256 to <OutDir>/SHA256SUMS.txt.
 param(
     [Parameter(Mandatory = $true)][string]$OutDir,
     [Parameter(Mandatory = $true)][string]$Pdf4QtDir,
     [Parameter(Mandatory = $true)][string]$VcpkgRoot,
-    [string]$Version = '1.0.0'
+    [string]$Version = '1.1.0'
 )
 $ErrorActionPreference = 'Stop'
 $source = Split-Path -Parent $PSScriptRoot             # pdf-ninja/
@@ -82,11 +83,36 @@ $vcpkgCommit = (& git -C $VcpkgRoot rev-parse HEAD)
 $pdfNinjaCommit = (& git -C $repo rev-parse HEAD)
 $pdf4qtCommit = (& git -C $Pdf4QtDir rev-parse HEAD)
 $qtList = ($qtFiles | ForEach-Object { "  qt/$($_.file)`n    SHA-512 $($_.sha512)`n    from $($_.url)" }) -join "`n"
+
+# What the build fetches in addition (review finding M4 of the OCR review: the archive is not self-contained).
+$overlayDir = Join-Path $Pdf4QtDir 'vcpkg/overlays/general'
+$manifestJson = Get-Content -Raw (Join-Path $source 'vcpkg.json') | ConvertFrom-Json
+$portLines = foreach ($dependency in $manifestJson.dependencies) {
+    $port = if ($dependency -is [string]) { $dependency } else { $dependency.name }
+    $overlay = Join-Path $overlayDir "$port/vcpkg.json"
+    $portJson = if (Test-Path $overlay) { $overlay } else { Join-Path $VcpkgRoot "ports/$port/vcpkg.json" }
+    $data = Get-Content -Raw $portJson | ConvertFrom-Json
+    $portVersion = @($data.version, $data.'version-semver', $data.'version-date', $data.'version-string') | Where-Object { $_ } | Select-Object -First 1
+    $origin = if (Test-Path $overlay) { 'PDF4QT overlay port, in this archive' } elseif ($port -in @('qtbase', 'qtsvg')) { 'source in qt/, port in vcpkg/ports' } else { 'vcpkg port at the baseline' }
+    '       {0,-14} {1,-12} ({2})' -f $port, $portVersion, $origin
+}
+$ocrCmake = Get-Content -Raw (Join-Path $source 'cmake/OcrModels.cmake')
+$ocrRevision = [regex]::Match($ocrCmake, 'set\(_ocr_revision ([0-9a-f]+)\)').Groups[1].Value
+$ocrModels = [regex]::Matches($ocrCmake, 'pdf_ninja_ocr_model\((\S+) ([0-9a-f]{64})\)')
+if (-not $ocrRevision -or $ocrModels.Count -lt 3) { throw 'Cannot read the pinned OCR models from cmake/OcrModels.cmake' }
+$modelLines = ($ocrModels | ForEach-Object {
+    "       $($_.Groups[1].Value)`n         SHA-256 $($_.Groups[2].Value)`n         https://raw.githubusercontent.com/tesseract-ocr/tessdata_fast/$ocrRevision/$($_.Groups[1].Value)"
+}) -join "`n"
+
 @"
 PDF Ninja $Version - corresponding source
 
-This archive belongs to PDF-Ninja.exe $Version. It contains everything needed to rebuild the executable, also with a
-modified Qt (GNU LGPL-3.0, section 4 d 0):
+This archive belongs to PDF-Ninja.exe $Version (GNU LGPL-3.0, section 4 d 0). It contains the source of PDF Ninja,
+the part of the PDF4QT engine that is built, the Qt sources and the build recipes applied to Qt. It is NOT
+self-contained: the build fetches further inputs at pinned versions (list below), so a rebuild needs network access
+or these inputs prepared in advance. Each of them is checked against a fixed checksum during the build.
+
+Contents
 
   pdf-ninja/   PDF Ninja source, MIT (commit $pdfNinjaCommit of https://github.com/sscheidl/joomex);
                build instructions: pdf-ninja/docs/BUILD_WINDOWS.md; CI workflow: pdf-ninja/ci/
@@ -95,10 +121,43 @@ modified Qt (GNU LGPL-3.0, section 4 d 0):
                the executable)
 $qtList
   vcpkg/       vcpkg port files and patches of qtbase and qtsvg as applied to the Qt sources above, the PDF4QT overlay
-               ports, and the vcpkg baseline commit
+               ports, and the vcpkg baseline commit (BASELINE.txt)
 
-To build with a modified Qt: put the modified Qt source into a vcpkg overlay port (or use your own Qt build as
-CMAKE_PREFIX_PATH with the same static configuration) and follow pdf-ninja/docs/BUILD_WINDOWS.md.
+Fetched by the build, not in this archive
+
+  1. vcpkg itself at commit $vcpkgCommit (https://github.com/microsoft/vcpkg; the
+     tool binary that bootstrap-vcpkg.bat downloads is fixed by that commit).
+  2. The source archives of the other libraries, through the vcpkg ports at that commit. Direct dependencies
+     (pdf-ninja/vcpkg.json; versions at the baseline):
+$($portLines -join "`n")
+     plus their own dependencies, among them Leptonica (for Tesseract), giflib, libwebp, LibTIFF and liblzma.
+     The complete list with versions and features is "dependencies" in build-manifest.json of the same build.
+     Verification: vcpkg compares every download with the SHA-512 written in the port file at the baseline commit
+     (ports/<name>/portfile.cmake in the vcpkg repository) and stops on a mismatch.
+  3. The German and English OCR models and their licence, from tesseract-ocr/tessdata_fast at revision
+     ${ocrRevision}:
+$modelLines
+     Verification: CMake checks the SHA-256 above (pdf-ninja/cmake/OcrModels.cmake) on every configure and stops on
+     a mismatch. Offline: put the three files into a folder and configure with -DPDF_NINJA_OCR_MODELS_DIR=<folder>.
+
+Rebuilding with a modified Qt
+
+  0. Unpack this archive into a short path without spaces, for example D:\pdfn: the build creates long paths, and
+     the linker cannot open files whose full path is longer than 260 characters.
+  1. Clone vcpkg, check out the commit above and run bootstrap-vcpkg.bat.
+  2. Copy vcpkg/ports/qtbase (and qtsvg, if changed) from this archive into a folder of your own, for example
+     D:\my-ports. Put your change to the Qt source into a patch file in that port folder and add its name to the
+     patch list at the top of portfile.cmake (set(`${PORT}_PATCHES ...)).
+     The unmodified Qt archive is qt/ above; vcpkg takes it from the URL in port.data.cmake, or from its downloads
+     folder if you copy it there.
+  3. Configure with the PDF4QT overlay ports and your ports, your ports first:
+       `$env:PDF4QT_SOURCE_DIR = '<this archive>\pdf4qt'
+       `$env:VCPKG_ROOT = '<vcpkg checkout>'
+       cmake --preset windows-release -DVCPKG_OVERLAY_PORTS="D:/my-ports;<this archive>/pdf4qt/vcpkg/overlays/general"
+       cmake --build --preset windows-release
+     from pdf-ninja/ in the Visual Studio x64 developer environment. vcpkg rebuilds the changed Qt ports and what
+     depends on them; the result, build\windows-release\src\app\PDF-Ninja.exe, is linked statically with the
+     modified Qt. Details: pdf-ninja/docs/BUILD_WINDOWS.md, section D.
 "@ | Set-Content -Encoding utf8 (Join-Path $stage 'SOURCE.txt')
 
 $name = "PDF-Ninja-$Version-corresponding-source.zip"

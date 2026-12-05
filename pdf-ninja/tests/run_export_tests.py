@@ -11,11 +11,13 @@ Exit code 0 = all executed tests passed. Tests whose tools are missing are repor
 from __future__ import annotations
 
 import argparse
+import copy
 import hashlib
 import json
 import os
 import platform
 import random
+import re
 import shutil
 import subprocess
 import sys
@@ -199,7 +201,12 @@ def diff_outside(a: tuple, b: tuple, holes: list, margin: int) -> tuple[float, f
     return total / max(1, count), strong / max(1, count)
 
 
+ONLY: set[str] = set()
+
+
 def record(test_id: str, title: str, fn) -> None:
+    if ONLY and test_id not in ONLY:
+        return
     started = time.time()
     entry = {'id': test_id, 'title': title}
     try:
@@ -739,13 +746,402 @@ def t_m07c():
     return 'pages from two files without redaction: hidden layer stays hidden, page renders identically'
 
 
+def t_ocr():
+    require('pdftotext', 'pdftoppm')
+    pdf = make_fixtures.PDF()
+    catalog, page_tree = pdf.reserve(), pdf.reserve()
+    font = make_fixtures.helvetica(pdf)
+    content = pdf.add(pdf.stream(b'', b'BT /F1 28 Tf 40 310 Td (Chemie und S\xe4uren) Tj ET\n'
+                                     b'BT /F1 28 Tf 40 250 Td (VERTRAULICH) Tj ET'))
+    page = pdf.add(f'<< /Type /Page /Parent {page_tree} 0 R /MediaBox [0 0 400 400] '
+                   f'/Resources << /Font << /F1 {font} 0 R >> >> /Contents {content} 0 R >>'.encode())
+    make_fixtures.page_tree(pdf, [page], page_tree)
+    pdf.set(catalog, f'<< /Type /Catalog /Pages {page_tree} 0 R >>'.encode())
+    source = FX / 'ocr-native.pdf'
+    source.write_bytes(pdf.serialize(catalog))
+
+    normal_page = {'source': 0, 'page': 0}
+    masked_page = {**normal_page, 'masks': [[30, 230, 290, 280]]}
+    baseline, raster = export('ocr-baseline', [source.name], [masked_page])
+    assert baseline['ok'] and not text(raster).strip(), baseline
+
+    result, output = export('ocr-masked', [source.name], [masked_page], ocr=True)
+    assert result['ok'] and result['ocrPages'] == 1, result
+    assert 'Chemie und Säuren' in text(output) and 'VERTRAULICH' not in text(output), text(output)
+    assert render(raster, 1, 100, 'before-ocr') == render(output, 1, 100, 'after-ocr'), 'OCR changed visible pixels'
+
+    mixed, output = export('ocr-mixed', [raster, source.name],
+                           [normal_page, {'source': 1, 'page': 0}], ocr=True)
+    assert mixed['ok'] and mixed['ocrPages'] == 1, mixed
+    assert 'Chemie und Säuren' in text(output, 1)
+    assert text(output, 2) == text(source)
+    repeated, _ = export('ocr-repeat', [output], [normal_page], ocr=True)
+    assert repeated['ok'] and repeated['ocrPages'] == 0 and repeated['ocrCurrentLayers'] == 1, repeated
+    return (f"German text recovered in {mixed['ocrMilliseconds']} ms for one synthetic scan, "
+            "redaction preserved, pixels unchanged, existing text retained and OCR not duplicated")
+
+
+def verify_words(name: str, sources: list, pages: list, pdf: Path, words: dict) -> dict:
+    """The check after writing (test tool verify) for a file and the words handed to the layer writer."""
+    job = WORK / f'{name}.json'
+    job.write_text(json.dumps({'sources': [str(FX / s) for s in sources], 'pages': pages, 'ocrWords': words}))
+    return tool('verify', job, pdf, check=False)
+
+
+def moved(words: dict, page: str, index: int, dx: float) -> dict:
+    """A copy of the word lists with one word shifted to the right."""
+    result = copy.deepcopy(words)
+    quad = result[page][index]['quad']
+    result[page][index]['quad'] = [v + dx if i % 2 == 0 else v for i, v in enumerate(quad)]
+    return result
+
+
+def scan_of(native: Path, dpi: int = 150) -> tuple[int, int, bytes]:
+    """Grey raster of page 1 of a native PDF, as a scanner would deliver it."""
+    prefix = WORK / f'{native.stem}-scan'
+    run(['pdftoppm', '-gray', '-r', dpi, '-f', 1, '-l', 1, '-singlefile', native, prefix])
+    w, h, _, data = pnm(prefix.with_suffix('.pgm'))
+    return w, h, data
+
+
+def t_ocr_scan_with_text():
+    """H1: a little digital text on a scan (page number, header, white character, stamp outside the crop box) does
+    not keep the scan from being recognized; the recognized words over that text are dropped."""
+    require('pdftotext', 'pdftoppm')
+    pdf = make_fixtures.PDF()
+    catalog, page_tree = pdf.reserve(), pdf.reserve()
+    font = make_fixtures.helvetica(pdf)
+    content = pdf.add(pdf.stream(b'', b'BT /F1 28 Tf 40 300 Td (Biologie der Zellen) Tj ET\n'
+                                     b'BT /F1 28 Tf 40 240 Td (Mitochondrien und Ribosomen) Tj ET'))
+    page = pdf.add(f'<< /Type /Page /Parent {page_tree} 0 R /MediaBox [0 0 400 400] '
+                   f'/Resources << /Font << /F1 {font} 0 R >> >> /Contents {content} 0 R >>'.encode())
+    make_fixtures.page_tree(pdf, [page], page_tree)
+    pdf.set(catalog, f'<< /Type /Catalog /Pages {page_tree} 0 R >>'.encode())
+    native = WORK / 'ocr-scan-native.pdf'
+    native.write_bytes(pdf.serialize(catalog))
+    w, h, grey = scan_of(native)
+
+    invisible = b'3 Tr ' + b' '.join(f'BT /F1 10 Tf 40 {300 - 12 * i} Td (vorhandene OCR Zeile {i}) Tj ET'.encode()
+                                     for i in range(4))
+    extras = [
+        (b'BT /F1 10 Tf 196 15 Td (4) Tj ET', '[0 0 400 400]', None),                        # page number
+        (b'BT /F1 9 Tf 20 385 Td (Schule am See Arbeitsblatt) Tj ET', '[0 0 400 400]', None),  # header, 26 chars
+        (b'1 g BT /F1 10 Tf 380 380 Td (x) Tj ET', '[0 0 400 400]', None),                    # white character
+        (b'BT /F1 12 Tf 20 430 Td (STEMPEL) Tj ET', '[0 0 400 460]', '[0 0 400 400]'),         # outside the crop box
+        (invisible, '[0 0 400 400]', None),                                                   # existing foreign OCR
+    ]
+    pdf = make_fixtures.PDF()
+    catalog, page_tree = pdf.reserve(), pdf.reserve()
+    font = make_fixtures.helvetica(pdf)
+    image = pdf.add(pdf.stream(f'/Type /XObject /Subtype /Image /Width {w} /Height {h} /ColorSpace /DeviceGray '
+                               f'/BitsPerComponent 8'.encode(), grey))
+    kids = []
+    for extra, media, crop in extras:
+        stream = pdf.add(pdf.stream(b'', b'q 400 0 0 400 0 0 cm /Im0 Do Q\n' + extra))
+        crop_entry = f' /CropBox {crop}' if crop else ''
+        kids.append(pdf.add(f'<< /Type /Page /Parent {page_tree} 0 R /MediaBox {media}{crop_entry} /Resources << '
+                            f'/XObject << /Im0 {image} 0 R >> /Font << /F1 {font} 0 R >> >> /Contents {stream} 0 R >>'
+                            .encode()))
+    make_fixtures.page_tree(pdf, kids, page_tree)
+    pdf.set(catalog, f'<< /Type /Catalog /Pages {page_tree} 0 R >>'.encode())
+    source = FX / 'ocr-scan-with-text.pdf'
+    source.write_bytes(pdf.serialize(catalog))
+
+    pages = [{'source': 0, 'page': i} for i in range(len(extras))]
+    result, output = export('ocr-scan-with-text', [source.name], pages, ocr=True)
+    assert result['ok'] and result['ocrPages'] == 4, result
+    assert sorted(result['ocrWords']) == ['0', '1', '2', '3'], result['ocrWords']
+    # Page 5 has 76 characters of foreign invisible text over its image: skipped, and reported (finding M2).
+    assert result['ocrSkipped'] == [{'page': 4, 'visibleCharacters': 0, 'invisibleCharacters': 76}], result['ocrSkipped']
+    for page in range(1, 5):
+        found = text(output, page)
+        assert 'Biologie' in found and 'Mitochondrien' in found, (page, found)
+    assert text(output, 1).count('4') == 1, text(output, 1)
+    assert text(output, 2).count('Arbeitsblatt') == 1, text(output, 2)
+    assert text(output, 5) == text(source, 5), 'existing OCR text was changed'
+    for page in range(1, 6):
+        assert render(source, page, 72, 'scan-before') == render(output, page, 72, 'scan-after'), page
+    repeated, _ = export('ocr-scan-repeat', [output], pages, ocr=True)
+    assert repeated['ok'] and repeated['ocrPages'] == 0 and repeated['ocrCurrentLayers'] == 4, repeated
+    # M1 on pages without masks: the layer data must hold the words handed to the writer, at their places.
+    shutil.copy(output, FX / output.name)
+    assert verify_words('ocr-scan-verify', [output.name], pages, output, result['ocrWords'])['ok']
+    refused = verify_words('ocr-scan-moved', [output.name], pages, output, moved(result['ocrWords'], '2', 0, 1.0))
+    assert not refused['ok'] and 'page 3' in refused['error'], refused
+    return ('scan recognized despite a page number, a header, a white character and a stamp outside the crop box; '
+            'digital text not duplicated; existing OCR and pixels unchanged; repeat adds nothing; '
+            'a layer word 1 pt away from the recognized position is refused')
+
+
+def native_page(name: str, lines: list[bytes]) -> Path:
+    """A 400 x 400 pt native page with the given content lines (font /F1 = Helvetica)."""
+    pdf = make_fixtures.PDF()
+    catalog, page_tree = pdf.reserve(), pdf.reserve()
+    font = make_fixtures.helvetica(pdf)
+    content = pdf.add(pdf.stream(b'', b'\n'.join(lines)))
+    page = pdf.add(f'<< /Type /Page /Parent {page_tree} 0 R /MediaBox [0 0 400 400] '
+                   f'/Resources << /Font << /F1 {font} 0 R >> >> /Contents {content} 0 R >>'.encode())
+    make_fixtures.page_tree(pdf, [page], page_tree)
+    pdf.set(catalog, f'<< /Type /Catalog /Pages {page_tree} 0 R >>'.encode())
+    native = WORK / f'{name}-native.pdf'
+    native.write_bytes(pdf.serialize(catalog))
+    return native
+
+
+def scan_page_fixture(name: str, lines: list[bytes], extras: list[bytes]) -> Path:
+    """A grey scan of the given text lines, one page per extra content (drawn over the scan)."""
+    w, h, grey = scan_of(native_page(name, lines))
+    pdf = make_fixtures.PDF()
+    catalog, page_tree = pdf.reserve(), pdf.reserve()
+    font = make_fixtures.helvetica(pdf)
+    image = pdf.add(pdf.stream(f'/Type /XObject /Subtype /Image /Width {w} /Height {h} /ColorSpace /DeviceGray '
+                               f'/BitsPerComponent 8'.encode(), grey))
+    kids = []
+    for extra in extras:
+        stream = pdf.add(pdf.stream(b'', b'q 400 0 0 400 0 0 cm /Im0 Do Q\n' + extra))
+        kids.append(pdf.add(f'<< /Type /Page /Parent {page_tree} 0 R /MediaBox [0 0 400 400] /Resources << '
+                            f'/XObject << /Im0 {image} 0 R >> /Font << /F1 {font} 0 R >> >> /Contents {stream} 0 R >>'
+                            .encode()))
+    make_fixtures.page_tree(pdf, kids, page_tree)
+    pdf.set(catalog, f'<< /Type /Catalog /Pages {page_tree} 0 R >>'.encode())
+    source = FX / f'{name}.pdf'
+    source.write_bytes(pdf.serialize(catalog))
+    return source
+
+
+HEADER_WORDS = 'Gymnasium Musterstadt Arbeitsblatt Biologie Klasse Sieben Datum Name Seite'
+
+
+def header(characters: int) -> str:
+    """A header line with exactly `characters` characters that are not white space (PDF4QT counts only those)."""
+    out = ''
+    for c in HEADER_WORDS:
+        if sum(not x.isspace() for x in out) == characters:
+            break
+        out += c
+    assert sum(not x.isspace() for x in out) == characters
+    return out.strip()
+
+
+def t_ocr_skipped_report():
+    """M2: a scan page with 40 or more digital characters is not recognized, and the export reports it with the
+    count; with the page forced, the scan text below the header becomes searchable, the header is not doubled."""
+    require('pdftotext', 'pdftoppm')
+    counts = [39, 40, 41]
+    source = scan_page_fixture('ocr-header', [b'BT /F1 28 Tf 40 300 Td (Biologie der Zellen) Tj ET',
+                                              b'BT /F1 28 Tf 40 240 Td (Mitochondrien und Ribosomen) Tj ET'],
+                               [f'BT /F1 8 Tf 20 385 Td ({header(n)}) Tj ET'.encode() for n in counts])
+    pages = [{'source': 0, 'page': i} for i in range(len(counts))]
+    result, output = export('ocr-header', [source.name], pages, ocr=True)
+    assert result['ok'] and result['ocrPages'] == 1 and sorted(result['ocrWords']) == ['0'], result
+    assert result['ocrSkipped'] == [{'page': 1, 'visibleCharacters': 40, 'invisibleCharacters': 0},
+                                    {'page': 2, 'visibleCharacters': 41, 'invisibleCharacters': 0}], result['ocrSkipped']
+    assert 'Mitochondrien' in text(output, 1), text(output, 1)
+    for page in (2, 3):
+        assert 'Mitochondrien' not in text(output, page), text(output, page)
+
+    forced, output = export('ocr-header-forced', [source.name], pages, ocr=True, ocrForce=[1, 2])
+    assert forced['ok'] and forced['ocrPages'] == 3 and forced['ocrSkipped'] == [], forced
+    for page, n in enumerate(counts, start=1):
+        found = text(output, page)
+        assert 'Biologie der Zellen' in found and 'Mitochondrien' in found, (page, found)
+        assert found.count('Arbeitsblatt') == 1, (n, found)
+        assert render(source, page, 72, 'header-before') == render(output, page, 72, 'header-after'), page
+    repeated, _ = export('ocr-header-repeat', [output], pages, ocr=True)
+    assert repeated['ok'] and repeated['ocrPages'] == 0 and repeated['ocrSkipped'] == [] and \
+        repeated['ocrCurrentLayers'] == 3, repeated
+    return ('header with 39 characters: recognized; 40 and 41: skipped and reported with the count; forced: scan text '
+            'searchable, header once, pixels unchanged; repeat keeps the three layers')
+
+
+def t_ocr_stale_layer():
+    """M5 and R1: refresh an edited scan in OCR-only and mixed exports, or warn if its old layer was flattened."""
+    require('pdftotext', 'pdftoppm', 'qpdf')
+    source = scan_page_fixture('ocr-stale', [b'BT /F1 28 Tf 40 300 Td (Obstgarten im Herbst) Tj ET'], [b''])
+    pages = [{'source': 0, 'page': 0}]
+    result, output = export('ocr-stale', [source.name], pages, ocr=True)
+    assert result['ok'] and result['ocrPages'] == 1 and 'Obstgarten' in text(output), result
+
+    # The edit: an incremental update draws a second scan (other words) in the empty lower half of the page.
+    w, h, grey = scan_of(native_page('ocr-stale-patch', [b'BT /F1 28 Tf 40 300 Td (Wiese und Blumen) Tj ET']))
+    qdf_path = WORK / 'ocr-stale.qdf.pdf'
+    run(['qpdf', '--qdf', '--object-streams=disable', '--normalize-content=n', output, qdf_path], check=False)
+    qdf = qdf_path.read_bytes()
+    number = int(re.search(rb'%% Page 1\n(?:%%[^\n]*\n)*(\d+) 0 obj', qdf).group(1))
+    body = re.search(rb'\n%d 0 obj\n(.*?)\nendobj' % number, qdf, re.S).group(1)
+    size = int(re.search(rb'/Size\s+(\d+)', qdf[qdf.rindex(b'trailer'):]).group(1))
+    contents = re.search(rb'/Contents \[(.*?)\]', body, re.S)
+    refs = re.findall(rb'\d+ 0 R', contents.group(1)) if contents else []
+    assert re.search(rb'/XObject\s*<<', body) and len(refs) >= 2, body[:400]
+    new_body = re.sub(rb'/XObject\s*<<', b'/XObject << /ImEdit %d 0 R ' % size, body, count=1)
+    # Drawn after the page content and before the text layer, which stays the last stream: the second scan covers the
+    # lower half of the page, which is empty on the original scan.
+    new_refs = refs[:-1] + [b'%d 0 R' % (size + 1), refs[-1]]
+    new_body = new_body.replace(contents.group(0), b'/Contents [ ' + b' '.join(new_refs) + b' ]')
+    image = (b'<< /Type /XObject /Subtype /Image /Width %d /Height %d /ColorSpace /DeviceGray /BitsPerComponent 8 '
+             b'/Length %d >>\nstream\n' % (w, h, len(grey)) + grey + b'\nendstream')
+    draw = b'q 400 0 0 400 0 -200 cm /ImEdit Do Q'
+    edited = FX / 'ocr-stale-edited.pdf'
+    edited.write_bytes(qdf_update(qdf, {number: new_body, size: image,
+                                        size + 1: b'<< /Length %d >>\nstream\n' % len(draw) + draw + b'\nendstream'}))
+    assert 'Wiese' not in text(edited), 'the edit is not a scan'
+
+    info = tool('text', edited, 0)
+    assert info['ownLayerStale'] and not info['ownLayerCurrent'], info
+    again, output2 = export('ocr-stale-again', [edited.name], pages, ocr=True)
+    assert again['ok'] and again['ocrPages'] == 1 and again['ocrStaleLayers'] == 1, again
+    found = text(output2)
+    assert 'Wiese und Blumen' in found and found.count('Obstgarten') == 1, found
+    assert render(edited, 1, 72, 'stale-before') == render(output2, 1, 72, 'stale-after'), 'pixels changed'
+    repeated, _ = export('ocr-stale-repeat', [output2], pages, ocr=True)
+    assert repeated['ok'] and repeated['ocrPages'] == 0 and repeated['ocrCurrentLayers'] == 1, repeated
+
+    # Replace the scan image entirely. The retained page's old search words must disappear when another page is redacted.
+    replaced_body, changed = re.subn(rb'(/Im0\s+)\d+ 0 R', lambda match: match[1] + b'%d 0 R' % size, body, count=1)
+    assert changed == 1, body[:400]
+    replaced = FX / 'ocr-stale-replaced-scan.pdf'
+    replaced.write_bytes(qdf_update(qdf, {number: replaced_body, size: image}))
+    assert tool('text', replaced, 0)['ownLayerStale'] and 'Obstgarten' in text(replaced), replaced
+
+    mask_source = native_page('ocr-stale-mask', [b'BT /F1 28 Tf 40 250 Td (Beispieltext) Tj ET'])
+    mixed_pages = [{'source': 0, 'page': 0, 'masks': [[30, 230, 290, 280]]}, {'source': 1, 'page': 0}]
+    mixed, mixed_output = export('ocr-stale-mixed', [mask_source, replaced], mixed_pages, ocr=True)
+    assert mixed['ok'] and mixed['rasterized'] == 1 and mixed['ocrStaleLayers'] == 1, mixed
+    assert '1' in mixed['ocrWords'] and not mixed['warnings'], mixed
+    found = text(mixed_output, 2)
+    assert 'Wiese und Blumen' in found and 'Obstgarten' not in found, found
+    assert render(replaced, 1, 72, 'stale-replaced') == render(mixed_output, 2, 72, 'stale-mixed'), 'pixels changed'
+
+    flattened = FX / 'ocr-stale-flattened-scan.pdf'
+    run(['qpdf', '--coalesce-contents', replaced, flattened])
+    assert tool('text', flattened, 0)['ownLayerStale'], flattened
+    alone, alone_output = export('ocr-stale-blocked-alone', [flattened], pages, ocr=True)
+    assert alone['ok'] and alone['ocrStaleLayers'] == 1 and not alone['ocrWords'], alone
+    assert any('Outdated OCR text' in warning and warning.endswith(': 1.') for warning in alone['warnings']), alone
+    assert render(flattened, 1, 72, 'stale-flattened') == render(alone_output, 1, 72, 'stale-alone'), 'pixels changed'
+
+    blocked, blocked_output = export('ocr-stale-blocked', [mask_source, flattened], mixed_pages, ocr=True)
+    assert blocked['ok'] and blocked['ocrStaleLayers'] == 1 and '1' not in blocked['ocrWords'], blocked
+    assert any('Outdated OCR text' in warning and warning.endswith(': 2.') for warning in blocked['warnings']), blocked
+    assert render(flattened, 1, 72, 'stale-flattened') == render(blocked_output, 2, 72, 'stale-blocked'), 'pixels changed'
+    return ('OCR-only and mixed exports refresh removable stale OCR and warn on a flattened layer; '
+            'retained page pixels are unchanged')
+
+
+def qdf_update(qdf: bytes, objects: dict[int, bytes]) -> bytes:
+    """Incremental update of an uncompressed file with a classic cross-reference table (qpdf --qdf)."""
+    trailer = re.search(rb'trailer\s*<<(.*?)>>\s*startxref\s*(\d+)', qdf, re.S)
+    root = re.search(rb'/Root\s+(\d+ \d+ R)', trailer.group(1)).group(1)
+    size = int(re.search(rb'/Size\s+(\d+)', trailer.group(1)).group(1))
+    out = bytearray(qdf if qdf.endswith(b'\n') else qdf + b'\n')
+    offsets = {}
+    for number, body in sorted(objects.items()):
+        offsets[number] = len(out)
+        out += f'{number} 0 obj\n'.encode() + body + b'\nendobj\n'
+    xref = len(out)
+    out += b'xref\n0 1\n0000000000 65535 f \n'
+    for number, offset in sorted(offsets.items()):
+        out += f'{number} 1\n{offset:010d} 00000 n \n'.encode()
+    size = max(size, max(offsets) + 1)
+    out += (f'trailer\n<< /Size {size} /Root '.encode() + root +
+            f' /Prev {int(trailer.group(2))} >>\nstartxref\n{xref}\n%%EOF\n'.encode())
+    return bytes(out)
+
+
+def t_ocr_redaction_check():
+    """M1: on a redacted page with a text layer, the check after writing looks at the written file alone. Text added
+    after the recognition (visible or in the raster stream) and characters that were not recognized are refused."""
+    require('pdftotext', 'qpdf')
+    pdf = make_fixtures.PDF()
+    catalog, page_tree = pdf.reserve(), pdf.reserve()
+    font = make_fixtures.helvetica(pdf)
+    content = pdf.add(pdf.stream(b'', b'BT /F1 28 Tf 40 310 Td (Chemie und S\xe4uren) Tj ET\n'
+                                     b'BT /F1 28 Tf 40 250 Td (VERTRAULICH) Tj ET'))
+    page = pdf.add(f'<< /Type /Page /Parent {page_tree} 0 R /MediaBox [0 0 400 400] '
+                   f'/Resources << /Font << /F1 {font} 0 R >> >> /Contents {content} 0 R >>'.encode())
+    make_fixtures.page_tree(pdf, [page], page_tree)
+    pdf.set(catalog, f'<< /Type /Catalog /Pages {page_tree} 0 R >>'.encode())
+    source = FX / 'ocr-check.pdf'
+    source.write_bytes(pdf.serialize(catalog))
+    masked = [{'source': 0, 'page': 0, 'masks': [[30, 230, 290, 280]]}]
+    result, output = export('ocr-check', [source.name], masked, ocr=True)
+    assert result['ok'] and result['ocrPages'] == 1, result
+
+    words = result['ocrWords']
+
+    def verify(name: str, pdf_path: Path, ocr_words: dict) -> dict:
+        return verify_words(name, [source.name], masked, pdf_path, ocr_words)
+
+    good = verify('ocr-check-good', output, words)
+    assert good['ok'], good
+
+    qdf_path = WORK / 'ocr-check.qdf.pdf'
+    run(['qpdf', '--qdf', '--object-streams=disable', '--normalize-content=n', output, qdf_path], check=False)
+    qdf = qdf_path.read_bytes()
+    number = int(re.search(rb'%% Page 1\n(?:%%[^\n]*\n)*(\d+) 0 obj', qdf).group(1))
+    body = re.search(rb'\n%d 0 obj\n(.*?)\nendobj' % number, qdf, re.S).group(1)
+    contents = re.search(rb'/Contents \[(.*?)\]', body, re.S)
+    refs = re.findall(rb'\d+ 0 R', contents.group(1))
+    assert len(refs) == 4, refs
+    font_key = re.search(rb'/(PDF4QT_OCR\w*)', body).group(1)
+    size = int(re.search(rb'/Size\s+(\d+)', qdf[qdf.rindex(b'trailer'):]).group(1))
+    # The layer font is a Type0 font with two-byte codes and a ToUnicode map, so the marker is written as UTF-16.
+    marker = b'BT /' + font_key + b' 24 Tf 40 100 Td <' + 'GEHEIMNAME'.encode('utf-16-be').hex().encode() + b'> Tj ET'
+
+    def tampered(name: str, new_refs: list, objects: dict) -> Path:
+        new_body = body.replace(contents.group(0), b'/Contents [ ' + b' '.join(new_refs) + b' ]')
+        path = WORK / f'{name}.pdf'
+        path.write_bytes(qdf_update(qdf, {number: new_body, **objects}))
+        return path
+
+    stream = lambda data: b'<< /Length %d >>\nstream\n' % len(data) + data + b'\nendstream'
+    control = tampered('ocr-check-control', refs, {})
+    assert verify('ocr-check-control', control, words)['ok'], 'the unchanged update was refused'
+    cases = {
+        'visible text after the layer': tampered('ocr-check-visible', refs + [b'%d 0 R' % size],
+                                                 {size: stream(marker)}),
+        'invisible text in an extra stream': tampered('ocr-check-invisible', refs + [b'%d 0 R' % size],
+                                                      {size: stream(b'3 Tr ' + marker)}),
+        'text in the raster stream': tampered('ocr-check-raster', [refs[0], b'%d 0 R' % size, refs[2], refs[3]],
+                                              {size: stream(b'q 400 0 0 400 0 0 cm /Im0 Do Q ' + marker)}),
+    }
+    for label, path in cases.items():
+        assert 'GEHEIMNAME' in text(path), (label, text(path))
+        refused = verify('ocr-check-tampered', path, words)
+        assert not refused['ok'] and 'redacted page 1' in refused['error'], (label, refused)
+
+    # The expected words differ from the written layer: each difference outside the documented normalization
+    # (white space between words only) is refused.
+    texts = [w['text'] for w in words['0']]
+    assert len(texts) >= 3 and any('ä' in t for t in texts), texts
+    umlaut = next(i for i, t in enumerate(texts) if 'ä' in t)
+    expectations = {
+        'a word missing': {'0': words['0'][:-1]},
+        'an extra word': {'0': words['0'] + [copy.deepcopy(words['0'][0])]},
+        'two words swapped': {'0': [words['0'][1], words['0'][0]] + words['0'][2:]},
+        'a word 1 pt away': moved(words, '0', 1, 1.0),
+        'a decomposed umlaut (no Unicode normalization)': copy.deepcopy(words),
+        'another character': copy.deepcopy(words),
+    }
+    expectations['a decomposed umlaut (no Unicode normalization)']['0'][umlaut]['text'] = \
+        texts[umlaut].replace('ä', 'a\u0308')
+    expectations['another character']['0'][0]['text'] = texts[0][:-1] + ('x' if texts[0][-1] != 'x' else 'y')
+    for label, expected in expectations.items():
+        refused = verify('ocr-check-expected', output, expected)
+        assert not refused['ok'], (label, refused)
+    return (f'written OCR page accepted; refused: {", ".join(cases)}; and expected words that differ: '
+            f'{", ".join(expectations)}')
+
+
 def main() -> int:
-    global TOOL, WORK, FX, MANIFEST
+    global TOOL, WORK, FX, MANIFEST, ONLY
     parser = argparse.ArgumentParser()
     parser.add_argument('tool')
     parser.add_argument('--work')
     parser.add_argument('--report')
+    parser.add_argument('--only', help='comma-separated test IDs (for development; the report covers only these)')
     args = parser.parse_args()
+    ONLY = set(args.only.split(',')) if args.only else set()
     TOOL = str(Path(args.tool).resolve())
     WORK = Path(args.work) if args.work else Path(tempfile.mkdtemp(prefix='pdf-ninja-tests-'))
     if WORK.exists():
@@ -756,6 +1152,11 @@ def main() -> int:
     MANIFEST = json.loads((FX / 'fixtures.json').read_text())
 
     record('R01', 'scan with visible marker', t_r01)
+    record('O01', 'German OCR, redaction and preservation of existing text', t_ocr)
+    record('O02', 'OCR of a scan with a little digital text', t_ocr_scan_with_text)
+    record('O03', 'check after writing: written layer equals the recognized words', t_ocr_redaction_check)
+    record('O04', 'scan pages skipped because of their own text: report and forced OCR', t_ocr_skipped_report)
+    record('O05', 'stale PDF Ninja layer on an edited scan page', t_ocr_stale_layer)
     record('R02', 'scan with invisible OCR text layer', t_r02)
     record('R03', 'native page: text, vectors, form XObject, annotations, field; document data (R07)', t_r03_r07)
     record('R03b', 'export without masks keeps document data', t_r03_normal)

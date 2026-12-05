@@ -3,6 +3,7 @@
 #include "exporter.h"
 
 #include "pdfengine.h"
+#include "ocrlayer.h"
 #include "safefile.h"
 
 #include "pdfdocument.h"
@@ -11,6 +12,7 @@
 #include "pdfdocumentreader.h"
 #include "pdfdocumentsanitizer.h"
 #include "pdfdocumentwriter.h"
+#include "pdfocrtextlayerwriter.h"
 #include "pdfoptimizer.h"
 #include "pdfpage.h"
 #include "pdfparser.h"
@@ -20,6 +22,7 @@
 #include <QElapsedTimer>
 #include <QFileInfo>
 #include <QIODevice>
+#include <QPolygonF>
 
 #include <algorithm>
 #include <cmath>
@@ -1401,7 +1404,7 @@ ExportResult buildExportDocument(const ExportJob& job, const ExportOptions& opti
 
     const bool anonymizing = job.anonymizing();
     const int masked = int(std::count_if(job.pages.begin(), job.pages.end(), [](const auto& p) { return !p.masks.empty(); }));
-    const int totalSteps = masked + 2;
+    const int totalSteps = masked + 2 + (options.searchable ? int(job.pages.size()) : 0);
     int step = 0;
 
     // 1. Rasterize the pages with masks.
@@ -1524,11 +1527,22 @@ ExportResult buildExportDocument(const ExportJob& job, const ExportOptions& opti
     ++step;
 
     // 3. Anonymizing exports: clean-up and leak check.
+    OcrPreparation ocrPreparation;
     if (anonymizing)
     {
         if (progress)
         {
             progress(step, totalSteps, QObject::tr("Cleaning and checking the document …"));
+        }
+        if (options.searchable)
+        {
+            ocrPreparation = prepareOcrForAnonymization(document, cancel);
+            if (cancel && cancel->load())
+            {
+                result.cancelled = true;
+                result.error = QObject::tr("Cancelled.");
+                return result;
+            }
         }
         std::vector<bool> rasterized;
         for (const ExportJob::Page& page : job.pages)
@@ -1550,7 +1564,52 @@ ExportResult buildExportDocument(const ExportJob& job, const ExportOptions& opti
     }
 
     pdf::PDFObjectStorage storage = document.getStorage();
-    *output = std::make_shared<pdf::PDFDocument>(std::move(storage), resultVersion(job), QByteArray());
+    auto exported = std::make_shared<pdf::PDFDocument>(std::move(storage), resultVersion(job), QByteArray());
+    if (options.searchable)
+    {
+        // Check the image-only redaction invariant before any OCR. The recognizer sees only this final document.
+        result.error = verifyWrittenDocument(job, *exported);
+        if (!result.error.isEmpty())
+        {
+            return result;
+        }
+        QElapsedTimer ocrTimer;
+        ocrTimer.start();
+        const auto pageStarted = [&](int index)
+        {
+            if (progress)
+            {
+                progress(masked + 2 + index, totalSteps,
+                         QObject::tr("Recognizing text on page %1 of %2 …").arg(index + 1).arg(job.pages.size()));
+            }
+        };
+        OcrRun run;
+        result.error = addOcrLayers(exported, options.ocrForcePages, ocrPreparation, run, pageStarted, cancel);
+        result.statistics.ocrPages = run.recognizedPages;
+        result.statistics.ocrWords = std::move(run.words);
+        result.statistics.ocrSkipped = run.skippedPages;
+        result.statistics.ocrCurrentLayers = run.currentLayerPages;
+        result.statistics.ocrStaleLayers = run.staleLayerPages;
+        result.statistics.ocrMilliseconds = ocrTimer.elapsed();
+        if (!result.error.isEmpty())
+        {
+            result.cancelled = cancel && cancel->load();
+            return result;
+        }
+        if (!run.unreplaceablePages.isEmpty())
+        {
+            auto blockedPages = run.unreplaceablePages.values();
+            std::sort(blockedPages.begin(), blockedPages.end());
+            QStringList pages;
+            for (int index : blockedPages)
+            {
+                pages.append(QString::number(index + 1));
+            }
+            result.warnings << QObject::tr("Outdated OCR text could not be safely replaced on these pages: %1.")
+                                   .arg(pages.join(QStringLiteral(", ")));
+        }
+    }
+    *output = std::move(exported);
 
     result.statistics.pages = int(job.pages.size());
     result.statistics.rasterizedPages = masked;
@@ -1563,8 +1622,212 @@ ExportResult buildExportDocument(const ExportJob& job, const ExportOptions& opti
 // Verification of the written file
 // ------------------------------------------------------------------------------------------------------------------
 
-QString verifyWrittenDocument(const ExportJob& job, const pdf::PDFDocument& written)
+/// True if every text showing operator of \p content runs with text rendering mode 3 (invisible). q and Q save and
+/// restore the mode with the graphics state; the mode starts at 0 (fill), so a text without "3 Tr" is visible.
+static bool showsOnlyInvisibleText(const QByteArray& content)
 {
+    try
+    {
+        std::vector<int> saved;
+        int mode = 0;
+        pdf::PDFLexicalAnalyzer analyzer(content.constBegin(), content.constEnd());
+        pdf::PDFLexicalAnalyzer::Token previous;
+        while (true)
+        {
+            const pdf::PDFLexicalAnalyzer::Token token = analyzer.fetch();
+            if (token.type == pdf::PDFLexicalAnalyzer::TokenType::EndOfFile)
+            {
+                return true;
+            }
+            if (token.type == pdf::PDFLexicalAnalyzer::TokenType::Command)
+            {
+                const QByteArray command = token.data.toByteArray();
+                if (command == "q")
+                {
+                    saved.push_back(mode);
+                }
+                else if (command == "Q")
+                {
+                    if (saved.empty())
+                    {
+                        return false;
+                    }
+                    mode = saved.back();
+                    saved.pop_back();
+                }
+                else if (command == "Tr")
+                {
+                    if (previous.type != pdf::PDFLexicalAnalyzer::TokenType::Integer)
+                    {
+                        return false;
+                    }
+                    mode = previous.data.toInt();
+                }
+                else if ((command == "Tj" || command == "TJ" || command == "'" || command == "\"") && mode != 3)
+                {
+                    return false;
+                }
+            }
+            previous = token;
+        }
+    }
+    catch (const std::exception&)
+    {
+        return false;
+    }
+}
+
+// Comparison of a written text layer with the words handed to the writer (review finding M1). Permitted differences,
+// and nothing else:
+//  * text: the characters are compared as UTF-16 code units, exactly and in order, without Unicode normalization;
+//    white space the engine extracts between words is ignored (the writer may separate words by spacing);
+//  * position in the content: the text origin of every character lies in the bounding box of its word's quad,
+//    widened by 0.5 pt (the writer puts the origin on the bottom edge or on the baseline inside the quad);
+//  * private data (/PieceInfo): the same words in the same order, each quad point within 0.01 pt.
+static constexpr qreal ocrOriginTolerance = 0.5;
+static constexpr qreal ocrQuadTolerance = 0.01;
+
+/// The layer data in /PieceInfo of the written page hold exactly the expected words with their quads.
+static bool layerDataMatches(const pdf::PDFDocument& written, int index, const std::vector<OcrWordRecord>& expected)
+{
+    const std::optional<pdf::PDFOCRPageResult> layer = pdf::PDFOCRTextLayerWriter::readLayer(&written, index);
+    if (!layer)
+    {
+        return false;
+    }
+    const std::vector<const pdf::PDFOCRWord*> words = layer->getWords();
+    if (words.size() != expected.size())
+    {
+        return false;
+    }
+    for (size_t i = 0; i < words.size(); ++i)
+    {
+        if (words[i]->text != expected[i].text)
+        {
+            return false;
+        }
+        for (size_t corner = 0; corner < 4; ++corner)
+        {
+            const QPointF delta = words[i]->quad.points[corner] - expected[i].quad[corner];
+            if (!(std::abs(delta.x()) <= ocrQuadTolerance && std::abs(delta.y()) <= ocrQuadTolerance))
+            {
+                return false;
+            }
+        }
+    }
+    return true;
+}
+
+/// The characters the content of the page shows are exactly the expected words, in order, each at its word.
+static bool shownTextMatches(const std::vector<PageDrawContext::ShownCharacter>& shown,
+                             const std::vector<OcrWordRecord>& expected)
+{
+    size_t next = 0;
+    for (const OcrWordRecord& word : expected)
+    {
+        QPolygonF polygon;
+        for (const QPointF& point : word.quad)
+        {
+            polygon << point;
+        }
+        const QRectF area = polygon.boundingRect().adjusted(-ocrOriginTolerance, -ocrOriginTolerance,
+                                                             ocrOriginTolerance, ocrOriginTolerance);
+        for (const QChar character : word.text)
+        {
+            while (next < shown.size() && shown[next].character.isSpace())
+            {
+                ++next;
+            }
+            if (next == shown.size() || shown[next].character != character || !area.contains(shown[next].origin))
+            {
+                return false;
+            }
+            ++next;
+        }
+    }
+    while (next < shown.size() && shown[next].character.isSpace())
+    {
+        ++next;
+    }
+    return next == shown.size();
+}
+
+/// A redacted page with a text layer, checked on the written file alone: the same rule as for a redacted page without
+/// OCR (one image and the generated content stream), plus exactly the text layer. The layer may show text only in
+/// rendering mode 3, and the page shows exactly the words handed to the writer – same characters, same order, each at
+/// its place – while the layer data repeat them with their quads. The document in memory is not used: a fault in
+/// the layer writer or the serializer that put more or other text on the page would also be in it.
+static bool verifyRedactedOcrPage(const pdf::PDFDocument& written, PageDrawContext& writtenContext, int index,
+                                  const QByteArray& rasterContent, const std::vector<OcrWordRecord>& expectedWords)
+{
+    const pdf::PDFObjectStorage& storage = written.getStorage();
+    const pdf::PDFPage* page = written.getCatalog()->getPage(size_t(index));
+    if (!page->getAnnotations().empty())
+    {
+        return false;
+    }
+    const auto layer = pdf::PDFOCRTextLayerWriter::readLayerInfo(&written, index);
+    if (!layer.isPresent || !layer.isContentOwn || !layer.isFontOwn)
+    {
+        return false;
+    }
+
+    // Resources: the image as /XObject /Im0 and the font of the layer, nothing else.
+    const pdf::PDFDictionary* resources = storage.getDictionaryFromObject(page->getResources());
+    const pdf::PDFDictionary* xobjects = resources ? storage.getDictionaryFromObject(resources->get("XObject")) : nullptr;
+    const pdf::PDFDictionary* fonts = resources ? storage.getDictionaryFromObject(resources->get("Font")) : nullptr;
+    if (!resources || !xobjects || !fonts || resources->getCount() != 2 || xobjects->getCount() != 1 ||
+        fonts->getCount() != 1 || xobjects->getKey(0).getString() != "Im0" ||
+        fonts->getKey(0).getString() != layer.fontKey || !fonts->getValue(0).isReference() ||
+        fonts->getValue(0).getReference() != layer.fontReference)
+    {
+        return false;
+    }
+    const pdf::PDFObject& image = storage.getObject(xobjects->getValue(0));
+    if (!image.isStream() || storage.getObject(image.getStream()->getDictionary()->get("Subtype")).getString() != "Image")
+    {
+        return false;
+    }
+
+    // Contents: "q", the raster stream, "Q" (the writer's isolation of the original content), then the layer.
+    const pdf::PDFObject& contents = storage.getObject(page->getContents());
+    if (!contents.isArray() || contents.getArray()->getCount() != 4)
+    {
+        return false;
+    }
+    QByteArray streams[4];
+    for (size_t i = 0; i < 4; ++i)
+    {
+        const pdf::PDFObject& item = contents.getArray()->getItem(i);
+        const pdf::PDFObject& stream = storage.getObject(item);
+        bool ok = false;
+        streams[i] = stream.isStream() ? decodeStream(written, stream.getStream(), &ok) : QByteArray();
+        if (!ok || (i == 3 && (!item.isReference() || item.getReference() != layer.contentReference)))
+        {
+            return false;
+        }
+    }
+    if (streams[0].trimmed() != "q" || streams[1].trimmed() != rasterContent.trimmed() || streams[2].trimmed() != "Q" ||
+        !pdf::PDFOCRTextLayerWriter::isInvisibleTextStream(streams[3]) || !showsOnlyInvisibleText(streams[3]))
+    {
+        return false;
+    }
+
+    // The engine's view: no text besides the own layer, and exactly the expected words.
+    if (!writtenContext.analyzeExistingText(index).textRectangles.empty())
+    {
+        return false;
+    }
+    return shownTextMatches(writtenContext.shownCharacters(index), expectedWords) &&
+           layerDataMatches(written, index, expectedWords);
+}
+
+static QString verifyWrittenDocumentWithOcr(const ExportJob& job, const pdf::PDFDocument& written,
+                                             const ExportStatistics& ocr, const pdf::PDFDocument& expectedLayers)
+{
+    const QList<int>& ocrPages = ocr.ocrPages;
+    // The engine view of the written file, for redacted pages with a text layer. The file outlives the context.
+    std::unique_ptr<PageDrawContext> writtenContext;
     const pdf::PDFCatalog* catalog = written.getCatalog();
     if (catalog->getPageCount() != job.pages.size())
     {
@@ -1590,6 +1853,30 @@ QString verifyWrittenDocument(const ExportJob& job, const pdf::PDFDocument& writ
             return QObject::tr("Check failed: page %1 has a wrong size.").arg(i + 1);
         }
 
+        if (ocrPages.contains(int(i)))
+        {
+            if (!verifyOcrLayer(expectedLayers, written, int(i)) ||
+                !layerDataMatches(written, int(i), ocr.ocrWords.value(int(i))))
+            {
+                return QObject::tr("Check failed: the OCR layer or original content changed on page %1.").arg(i + 1);
+            }
+            if (expected.masks.empty())
+            {
+                continue;
+            }
+            if (!writtenContext)
+            {
+                writtenContext = std::make_unique<PageDrawContext>(
+                    std::shared_ptr<const pdf::PDFDocument>(&written, [](const pdf::PDFDocument*) {}));
+            }
+            if (!verifyRedactedOcrPage(written, *writtenContext, int(i), rasterContentStream(source.displaySize(0)),
+                                       ocr.ocrWords.value(int(i))))
+            {
+                return QObject::tr("Check failed: redacted page %1 contains more than the new image and its recognized text.")
+                    .arg(i + 1);
+            }
+            continue;
+        }
         if (expected.masks.empty())
         {
             continue;
@@ -1624,6 +1911,11 @@ QString verifyWrittenDocument(const ExportJob& job, const pdf::PDFDocument& writ
         }
     }
     return QString();
+}
+
+QString verifyWrittenDocument(const ExportJob& job, const pdf::PDFDocument& written, const ExportStatistics& ocr)
+{
+    return verifyWrittenDocumentWithOcr(job, written, ocr, written);
 }
 
 static ExportResult exportPdfUnguarded(const ExportJob& job, const QString& targetPath, const ExportOptions& options,
@@ -1757,7 +2049,7 @@ static ExportResult exportPdfUnguarded(const ExportJob& job, const QString& targ
                 return QObject::tr("Check failed: the new file cannot be opened again (%1).")
                     .arg(reader.getErrorMessage());
             }
-            const QString structure = verifyWrittenDocument(job, reopened);
+            const QString structure = verifyWrittenDocumentWithOcr(job, reopened, result.statistics, *document);
             if (!structure.isEmpty())
             {
                 return structure;
