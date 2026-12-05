@@ -8,7 +8,7 @@ import { helpBody } from './help.js';
 import { nearestZoom, nextZoom, ZOOM_DEFAULT } from './zoom.js';
 import { addressProblems, PROBLEM_TEXT } from './checks.js';
 import { breaksOfBytes, createBreaks } from './breaks.js';
-import { NO_BODY, bodyBounds, pictureTag, placeFor } from './insertplace.js';
+import { NO_BODY, PROBE, pictureTag, placeFor } from './insertplace.js';
 import { decodeFileBytes, encodeFileText, MAX_FILE_BYTES } from './shared/util.js';
 
 const $ = (id) => document.getElementById(id);
@@ -752,13 +752,15 @@ async function newPage() {
   }
 }
 
-// A picture from "Bild einfügen" in the code (issue #52): at the caret or over the selection of the code if that
-// lies in the content of the <body>; otherwise (the caret was never placed, or it is in the head or in front of
-// <html>) right before </body>. Without an unambiguous body nothing is inserted. One undo step.
+// A picture from "Bild einfügen" in the code (issue #52): at the caret or over the selection of the code if a
+// picture is valid HTML there (1.0.0, insertplace.js fits); otherwise (the caret was never placed, or it is in the
+// head, in front of <html>, in a table row, a selection over parts of elements) right before </body>. Without an
+// unambiguous body, or if an element of the pupil is still open at the end of the body, nothing is inserted and
+// the pupil reads why. One undo step.
 function insertPicture(src, size) {
   const tag = pictureTag(src, size), alt = tag.indexOf('alt=""') + 5;
   const target = placeFor(editor.text, editor.selection, tag);
-  if (!target) { setStatus(NO_BODY, true); return; }
+  if (!target || target.refused) { setStatus(target?.refused || NO_BODY, true); return; }
   editor.select([target.at, target.end]);
   editor.insert(target.text, [target.map(alt), target.map(alt)]);
   setStatus((target.fallback ? 'Bild am Ende deiner Seite eingefügt. ' : 'Bild eingefügt. ') + 'Schreibe bei alt="" in ein paar Wörtern, was auf dem Bild zu sehen ist.');
@@ -874,8 +876,11 @@ els.bFind.addEventListener('click', openFind);
 // `options.size`: false skips the size step (a picture replaced by a double click keeps its size).
 function askPicture(insert = insertPicture, options = {}) {
   if (!state.doc || editor.locked) return;
-  // a picture for the code needs a body to go into: checked before the dialog, and again when it is inserted
-  if (insert === insertPicture && !bodyBounds(editor.text)) { setStatus(NO_BODY, true); return; }
+  // a picture for the code needs a place to go into: checked before the dialog, and again when it is inserted
+  if (insert === insertPicture) {
+    const probe = placeFor(editor.text, editor.selection, PROBE.image);
+    if (!probe || probe.refused) { setStatus(probe?.refused || NO_BODY, true); return; }
+  }
   if (!startPicking()) return;
   const op = ++state.opId;
   // The place in the code is kept here with the revision of the text: every question on the way (size, a

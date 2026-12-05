@@ -1,5 +1,7 @@
 # Status
 
+**Next version:** 1.0.0, the first release version (owner's decision of 2026-12-05, issue #63), in development on a branch, not built for Windows, not reviewed: an assisted insertion is never the cause of a defect in the pupil's code (see Corrections, 1.0.0).
+
 **Current version:** 1.0.0-beta.8, released (PR #54, measured on Windows 2026-12-04; merged and released before the independent review by the owner's decision; Codex's review afterwards: ACCEPTED, see 1.0.0-beta.8). Assisted insertions (pictures, new links, tables, line breaks, pictures and links from the editor's clipboard) no longer put markup outside the `<body>` of the code (issue #52, see Corrections). It builds on 1.0.0-beta.7, in which the page view keeps source-mapped content editable when the browser relocates malformed markup, and it can cut, copy and paste whole links and pictures. The 1.0.0-beta.6 migration remains a separate change. See [module origins](MODULE_ORIGINS.md).
 
 **Published pre-release:** [1.0.0-beta.8](https://github.com/sscheidl/joomex/releases/tag/markup-ninja-v1.0.0-beta.8), 2026-12-04, merge commit `a751ae0b3a02706c2a86d466197d461951fab73b` (PR #54). `MarkupNinja.exe` 1,344,512 bytes, SHA-256 `45c3d14712eab5ad08741d68938dd507fb143b03e2e37849d0468b6ec4b201b8`; the downloaded assets match `SHA256SUMS.txt`. Published by the owner's decision before the independent review; Codex's review afterwards accepted it (issue #52). The previous pre-release is [1.0.0-beta.5](https://github.com/sscheidl/joomex/releases/tag/markup-ninja-v1.0.0-beta.5) (2026-11-30, `acea46a`).
@@ -78,6 +80,43 @@ On that computer Codex found `HKCU\Control Panel\Desktop\AutoEndTasks` = 1. With
 **Owner's decision:** the protection stays as it is. There is no emergency copy or autosave at the end of a session. Saving one's work and shutting down properly are part of computing lessons, and the pupil is responsible for them. A real logoff is therefore no longer a requirement before pupils' files (SPECIFICATION.md 3.5, ACCEPTANCE.md F-12).
 
 ## Corrections
+
+### 1.0.0 (in development, 2026-12-05): an insertion never causes a defect (issue #63)
+
+* **Owner's decision** (2026-12-05, issue #63): pupils may hand in wrong or broken code, and finding and correcting it is their task. The editor lets them correct it in both views. It never corrects broken code, and it must never itself be the cause of defective code, because pupils must not get a worse mark for that. beta.9 is dropped: the next version is the release 1.0.0.
+* **Finding** (Codex's review of beta.8, edge cases; reproduced with `placeFor` of `a751ae0`): a chosen place was used whenever it lay in the body content and outside tags. So beta.8 wrote:
+  * `<tr><img …><td>`: the browser moves the picture out of the table;
+  * `&<img …>nbsp`: the page shows "&nbsp" instead of a space;
+  * `<p>a<img …>d</p>` for a selection from one paragraph into the next: the pupil's structure is deleted, and with other nesting tags stay open;
+  * a table in the middle of a paragraph: the browser ends the paragraph and makes an empty one from the `</p>`;
+  * a link inside a link.
+* **Rule now** (`fits` in `ui/js/insertplace.js`):
+  * A place is used only if the markup is valid HTML there and the rest of the page stays as it was.
+  * The editor's own parser (`tree.js`) builds the page before and after the insertion. The elements around the new markup must be the same, with the same parents.
+  * The new element must not stand in a table part, a list, a `<select>`, `<picture>`, `<audio>`, `<video>` or SVG/MathML. A table only stands where flow content is allowed. A link is never inside a link or a button.
+  * A selection is replaced only if its tags close everything they open.
+  * A caret right behind `&` or inside the name of a character reference, also one without `;`, is not used.
+  * Without the doctype `<!doctype html>` the markup must fit in quirks mode as well. In quirks mode a table does not end a paragraph.
+  * A place that does not fit is treated like no place: the end of the body, with the hint „Am Ende deiner Seite eingefügt, weil keine passende Stelle gewählt war.“ (changed from „… weil keine Stelle in der Seite gewählt war.“).
+  * If the markup does not fit at the end of the body either, nothing changes. This happens when an element of the pupil is still open there, e.g. a `<table>` without `</table>`. The pupil reads „Nichts eingefügt: Am Ende deiner Seite ist <table> noch nicht geschlossen. Prüfe den HTML-Code.“ This is checked before a dialog opens (`PROBE`) and again when the markup is inserted.
+* **Where:** "Bild einfügen" into the code (`insertPicture`, `askPicture` in `ui/js/main.js`); the end of the body in the page view (`bodyEnd` in `ui/js/visual.js`); pasting a picture or link from the editor's clipboard (`pastePlace`). Insertions at a place chosen in the page work on the browser's page as before (the page view's own commands).
+* **Unchanged on purpose:** markup typed by hand stays as written and is never repaired. A misplaced object stays editable and removable (#42). A caret in a `<template>` is the pupil's choice and is used. A missing `</body>` still gives the hint `NO_BODY` (accepted in #63).
+* **Version:** `HSE_VERSION` is `1.0.0`, without a pre-release label.
+* **MEASURED 2026-12-05 without Windows** (Linux container, Node 22.23.5, Playwright 1.63.0 with Chromium 158.0.8127.88):
+  * Interface: 133 tests, 132 pass. The 5 tests of `tests/ui/insert-fits.test.mjs` are new:
+    * 35 cases in Node;
+    * the same cases checked in Chromium (`DOMParser`): the page after the insertion, with the new element taken out, has the same elements and text as the code before (without a replaced selection). The new element stands exactly behind a comment written in front of it, so it was not moved. The check also catches the results beta.8 wrote;
+    * two editor tests with the mock core.
+  * Negative control: with `ui/js/insertplace.js`, `ui/js/main.js` and `ui/js/visual.js` of beta.8 (`74ad610`), all 5 new tests fail.
+  * The one failure is W9 (`wishes.test.mjs`), as before in this container. In the first full run "review of alpha.20, finding 1" also failed once with a timeout (30 s). It passed alone (twice), with its file and in a second full run.
+  * CMake build without warnings, `ctest` 2 of 2 (core 129 checks, `resource_boundary`), `node tools/check-resources.mjs`: ok.
+  * In a disposable checkout of the commit with `html-school-editor/` removed: `insert-fits`, `insert-place` and `boundary` tests, 19 of 19 pass. The full suite was not run there.
+  * Publication check with the generic rules: 522 files, 0 findings. The private deny-list is not available here.
+* **NOT MEASURED:**
+  * Windows: release and test build, the native WebView2 checks, the exe hash;
+  * the publication check with the private deny-list;
+  * an independent review;
+  * still open from beta.8: real scaling at 100 % and 125 %, school computers and network drives, pasting from other programs.
 
 ### After 1.0.0-beta.8 (2026-12-05): resource boundary checks (issue #40)
 
