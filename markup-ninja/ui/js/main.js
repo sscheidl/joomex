@@ -8,7 +8,8 @@ import { helpBody } from './help.js';
 import { nearestZoom, nextZoom, ZOOM_DEFAULT } from './zoom.js';
 import { addressProblems, PROBLEM_TEXT } from './checks.js';
 import { breaksOfBytes, createBreaks } from './breaks.js';
-import { decodeFileBytes, encodeFileText, escapeAttr, MAX_FILE_BYTES } from './shared/util.js';
+import { NO_BODY, bodyBounds, pictureTag, placeFor } from './insertplace.js';
+import { decodeFileBytes, encodeFileText, MAX_FILE_BYTES } from './shared/util.js';
 
 const $ = (id) => document.getElementById(id);
 const els = {};
@@ -751,20 +752,16 @@ async function newPage() {
   }
 }
 
-// The tag for a picture in the code, with the size of the size step: width and height in pixels as attributes,
-// a width in percent as style (as on the page side).
-function pictureTag(src, size) {
-  let tag = '<img src="' + escapeAttr(src) + '" alt=""';
-  if (size?.width) tag += ' width="' + size.width + '"';
-  if (size?.height) tag += ' height="' + size.height + '"';
-  if (size?.percent) tag += ' style="width: ' + size.percent + '%"';
-  return tag + '>';
-}
-
+// A picture from "Bild einfügen" in the code (issue #52): at the caret or over the selection of the code if that
+// lies in the content of the <body>; otherwise (the caret was never placed, or it is in the head or in front of
+// <html>) right before </body>. Without an unambiguous body nothing is inserted. One undo step.
 function insertPicture(src, size) {
   const tag = pictureTag(src, size), alt = tag.indexOf('alt=""') + 5;
-  editor.insert(tag, [alt, alt]);
-  setStatus('Bild eingefügt. Schreibe bei alt="" in ein paar Wörtern, was auf dem Bild zu sehen ist.');
+  const target = placeFor(editor.text, editor.selection, tag);
+  if (!target) { setStatus(NO_BODY, true); return; }
+  editor.select([target.at, target.end]);
+  editor.insert(target.text, [target.map(alt), target.map(alt)]);
+  setStatus((target.fallback ? 'Bild am Ende deiner Seite eingefügt. ' : 'Bild eingefügt. ') + 'Schreibe bei alt="" in ein paar Wörtern, was auf dem Bild zu sehen ist.');
 }
 
 const PICTURE_FORMATS = 'jpg, png, gif, webp und svg';
@@ -876,7 +873,10 @@ for (const [button, undo] of [[els.bUndo, true], [els.bRedo, false]]) {
 els.bFind.addEventListener('click', openFind);
 // `options.size`: false skips the size step (a picture replaced by a double click keeps its size).
 function askPicture(insert = insertPicture, options = {}) {
-  if (!state.doc || editor.locked || !startPicking()) return;
+  if (!state.doc || editor.locked) return;
+  // a picture for the code needs a body to go into: checked before the dialog, and again when it is inserted
+  if (insert === insertPicture && !bodyBounds(editor.text)) { setStatus(NO_BODY, true); return; }
+  if (!startPicking()) return;
   const op = ++state.opId;
   // The place in the code is kept here with the revision of the text: every question on the way (size, a
   // picture outside the project) puts the caret of the code to its start when it closes, and while a copy runs

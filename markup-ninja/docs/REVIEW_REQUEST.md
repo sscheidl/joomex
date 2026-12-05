@@ -1,79 +1,117 @@
-# Review request: HTML School Editor for Windows 0.1.0-alpha.10 and alpha.11, and the open cases
+# Review request: Markup Ninja 1.0.0-beta.8 (issue #52), review after the merge
 
-*Note (2026-11-28): the folder is now `markup-ninja/`; the paths, branches and commands below are as they were at the time of this request.*
+Implementer: Claude Code. Reviewer: Codex (independent review and native regression validation, as issue #52 assigns).
+Requested by the owner of this repository on 2026-12-04. The previous request (alpha.10 to alpha.12) is in the history:
+`git show b142838:markup-ninja/docs/REVIEW_REQUEST.md`.
 
-Implementer of alpha.10 and alpha.11: Claude Code. Reviewer: Codex. Requested by the owner of this repository on 2026-11-26. (The first request, for alpha.1, is in the history: `git show 36c0905:html-school-editor-win/docs/REVIEW_REQUEST.md`.)
+Binding rules: [RULES.md](../../RULES.md), [AGENTS.md](../AGENTS.md). Report only what you observed; mark every result
+MEASURED (date, Windows build, WebView2 runtime version, exe hash) or NOT MEASURED with the reason. If a part cannot be
+done, record it as NOT REVIEWED / NOT MEASURED and complete the others. No further release: the owner decides.
 
-## Re-review of alpha.12 (added 2026-11-26)
+## State
 
-Codex reviewed alpha.11 on 2026-11-26 (CHANGE BEFORE MERGE). alpha.12 (`cb9d679`) corrects the merge findings; `e717f4c` only records the owner's decision on deleting rescue copies. Please check, in that order:
-
-1. **Logoff** (`WM_QUERYENDSESSION`, `noteUnsaved` in `src/win/app.cpp`): the state now reaches the core in the `WebMessageReceived` callback, and while a page is open the query is always refused first. Repeat your held-report case and the "Neue Seite" case. With a saved page the editor must close itself.
-2. **Kept close request and the question queue** (`ask`, `showNextQuestion`, `requestClose` in `ui/js/main.js`): repeat your question-completion probe. The new tests are "a close request while another question is open …" and "questions take turns …" in `tests/ui/ui.test.mjs`.
-3. **Dialog claim when queueing fails** (the `WebMessageReceived` callback, `refuseDialog`).
-4. **Rescue copy:** `profileDataFolder` (`src/win/winutil.cpp`) with no fallback, the name limit, `page` in the answer.
-
-Give a new verdict for PR #26. The open items listed in [STATUS.md](STATUS.md#corrections) under alpha.12 are known and not part of the merge decision unless you disagree. Part 2 of the request below still applies to what you could not measure.
-
-## What this is
-
-[PR #26](https://github.com/sscheidl/joomex/pull/26) brings the Windows editor onto `main` and is on **HOLD**. The owner decided on 2026-11-26: B4 and the late page choice are fixed before the merge, and B3 is fixed before the editor is used with pupils' files. alpha.10 and alpha.11 contain those fixes. Claude wrote them, so nobody has reviewed them independently yet, and several acceptance cases have never been measured.
-
-Three parts, independent of each other. If a part cannot be carried out, record it as `NOT REVIEWED` or `NOT MEASURED` with the reason and complete the others.
-
-## State of the repository
-
-* Branch `fix/html-school-editor-win-0.1.0-alpha.10` (PR #26). Thirteen commits on top of `main` lead to alpha.10 (`b9cf7d3`), then come alpha.11 (`aa35c05`) and this request. alpha.9 (`6cc716d`) was the subject of Claude's review of 2026-11-26 (findings B1 to B8).
-* Folder `html-school-editor-win/`. Hashes of the builds Claude measured are in [STATUS.md](STATUS.md#evidence-on-windows). The builds are not reproducible (B7), so compare behaviour, not hashes.
+* beta.8 is on `main`: [PR #54](https://github.com/sscheidl/joomex/pull/54), merge commit `a751ae0`. The owner decided
+  on 2026-12-04 to merge it **without an independent review**; this review follows the merge. The PR holds `7cf3290`
+  (the change), `7d7216b` and `7cbc68e` (docs only: STATUS, README, the Windows measurements).
+* beta.8 is also **released**: pre-release [markup-ninja-v1.0.0-beta.8](https://github.com/sscheidl/joomex/releases/tag/markup-ninja-v1.0.0-beta.8)
+  (2026-12-04, built from `a751ae0`, by the owner's decision before this review). `MarkupNinja.exe` 1,344,512 bytes,
+  SHA-256 `45c3d14712eab5ad08741d68938dd507fb143b03e2e37849d0468b6ec4b201b8`; the release lists all assets in
+  `SHA256SUMS.txt`. This review therefore covers a published version: check the native cases with that exe (verify
+  its hash first) in addition to your own build, and say which one each result belongs to.
+* Findings therefore go into a follow-up (a new branch and pull request, or an issue), not into PR #54. A correction
+  of the released code needs a new version number (1.0.0-beta.9, RULES.md).
 
 ```bash
-git fetch --prune origin
-git worktree add <new folder> -b review/html-school-editor-win-0.1.0-alpha.11 origin/fix/html-school-editor-win-0.1.0-alpha.10
-git log --format='%ae %ce' origin/main..HEAD | sort -u  # must list noreply addresses only
-git diff 6cc716d..HEAD -- html-school-editor-win          # the code under review
+git fetch origin main
+git worktree add <new folder> --detach a751ae0
+git diff eee0fa7..a751ae0 -- markup-ninja
+git log --format='%ae %ce' eee0fa7..a751ae0 | sort -u   # noreply addresses only
 ```
 
-## Part 1: reading review of alpha.10 and alpha.11
+What changed and why: [STATUS.md](STATUS.md#corrections), "Corrections", section 1.0.0-beta.8. New module
+`ui/js/insertplace.js`; changes in `ui/js/main.js` (`insertPicture`, `askPicture`) and `ui/js/visual.js`
+(`bodyEnd`, `pastePlace`, `insertAtBodyEnd`, `doCommand`, `command`); tests in `tests/ui/insert-place.test.mjs`.
 
-What changed: [STATUS.md, "Corrections"](STATUS.md#corrections), the alpha.10 and alpha.11 sections. The rules are in [ARCHITECTURE.md, "Messages"](ARCHITECTURE.md). In this order of weight:
+## Part 1: reading review
 
-**Lost work.**
+Check against the binding owner decision in issue #52 (pupils may write malformed HTML; assisted insertions must not
+create misplaced body objects; no repair of unrelated source). In this order:
 
-* **Late page choice** (`openOp_`, `src/win/app.cpp`, the `openDialog` branch of `onUiMessage`): only `openDialog` checks the latest open request before it switches the project folder. Can another late answer still switch the folder or empty the editor? Check `setProject` with a `then`, the start page (`op` 0), `LastProject` at start-up, `newPage`, and a picture answer after a page change (`state.picture`).
-* **Rescue copy** (`App::rescue`, `rescue`/`rescued` in `ui/js/main.js`): the bytes must be exactly those a save would write at that moment. Check the name collision loop, the 5 MB limit, `createFileAtomic` on the local disk, the folder fallback to `%TEMP%` (`localDataFolder`), and that the save on its way and `savedRaw` stay untouched. Rescue copies are never deleted. Judge that for shared school accounts (SPECIFICATION.md 6).
-* **Dialog queue** in `ask()` (`ui/js/main.js`): a question that comes while another one is open waits for that one to close. Can a question be lost, or an answer reach the wrong dialog? `closeRequest` returns early while `state.modal` is set. Can closing then stop asking?
-* **Logoff** (`WM_QUERYENDSESSION`, `unsaved`): `WM_ENDSESSION` is not handled, and the block reason is removed only when `unsaved` becomes false. Is there a case where Windows ends the program with unsaved text without asking?
+1. **Root cause.** Claude's claim: `lastPane` starts as `'code'`, and the code field's caret of a page that was never
+   clicked is offset 0, so "Bild einfügen" inserted in front of the doctype. Confirm or refute against `eee0fa7`. Is
+   there any other path that could put editor-generated markup before `<html>` or outside the body?
+2. **Body detection** (`bodyBounds`): explicit = exactly one `<body>` and one `</body>` in order (tokens in comments,
+   scripts and styles ignored); implied = neither tag, located with `locateBody(parseHtml(src, false, tokens))`;
+   everything else ambiguous → hint, no change. Is accepting implied bodies right? `quirks` is always `false` there:
+   can that misplace the implied body start? Check `<body>` inside `<template>`/SVG, bogus or cut-off tags.
+3. **Valid place** (`validPlace`/`goodAt`): rejects positions inside tags, comments, doctype, raw text
+   (script/style/textarea/title, including empty ones), character references. Look for gaps (e.g. inside `<select>`,
+   between `<tr>` and `<td>` where the browser fosters content out of the table, `<template>`). Acceptable as "inside
+   body", or must they fall back?
+4. **Insertion before `</body>`** (`bodyEndInsert`): indentation (least indented tag line of the content, else one
+   step deeper than `</body>`), the inline case, implied body (before `</html>` / end of text), CRLF via
+   `ui/js/breaks.js`. Unrelated source must stay byte for byte.
+5. **Code pane:** a non-collapsed code selection whose two ends are valid is still replaced (as before), even if it
+   spans tags. Acceptable for an assisted command?
+6. **Page view:** a valid place (`placeValid`) works as before. Without one, the end of the body is fixed when the
+   command starts; after a dialog it is inserted only into the same page and revision (`sourcePlace`), otherwise
+   nothing changes and the message reads "…inzwischen geändert…". `visual.command()` no longer refuses before the
+   file dialog. A caret the browser sets at the start of the body on focus counts as valid. Check stale-operation and
+   cancellation guards and one undo step per insertion.
+7. **Clipboard paste** (`pastePlace`): pasting over a chosen *misplaced* picture/link no longer replaces it; the
+   object stays and the paste goes before `</body>`. A selection across several nodes, which used to do nothing, now
+   also falls back. Is that predictable for pupils, or should it refuse with a hint?
+8. **Unchanged on purpose:** manual typing/pasting in the code, beta.7 recovery (choose, change, cut, delete misplaced
+   objects), changing an existing link, plain-text paste, head/title commands. Confirm nothing regressed.
+9. **German texts** (`NO_BODY`, `AT_BODY_END`, `CHANGED` and the picture status line): clear to a 12-year-old?
+10. **Side observation (not investigated):** while writing tests, "Zeilenumbruch" at a caret that an undo step had
+    placed between two blocks inserted nothing. That path was not changed. Check whether it is pre-existing on `eee0fa7`.
 
-**Threads and lifetime.**
+## Part 2: portable tests (any OS)
 
-* **One dialog per window** (`claimDialog`, `endDialog`, `AtExit` in `onUiMessage`): the claim is taken in the `WebMessageReceived` callback and released after the handler returns. Can `dialogBusy_` stay set, for example when `runLater` fails, the window closes, or a dialog request throws? Is `dialogDone` sent exactly once for every accepted request, and never for a refused one?
-* **`ProjectBoundary`** (`src/win/winutil.hpp`): the resolved folder is cached per project folder, an empty result is tried again, and the mutex is held while it resolves. Can this stall the page view workers or shutdown (`FileWorkers::join` with `CancelSynchronousIo`)?
-* **`rescueWorkers_`**: one thread, writes drain at shutdown. Can a rescue copy that hangs block closing?
-* Is any file or network call left on the window thread apart from the system dialogs (finding B1)?
+```bash
+cd markup-ninja
+node --test --test-concurrency=1 "tests/ui/*.test.mjs"
+```
 
-**Interface.** The lock of the dialog buttons (`state.picking`, `startPicking`). Is any path to a system dialog left unguarded, for example the conflict dialog's "Als neue Datei speichern …" or `Ctrl+Shift+S`? And is the German of the new texts clear to a 12-year-old?
+Claude measured 124 tests: in a Linux container 123 pass (W9 in `wishes.test.mjs` fails there, identically on
+`eee0fa7`: that Chromium does not show a picture the mock does not serve); on Windows all 124 pass. Negative control: with `ui/js/main.js` and `ui/js/visual.js` from `eee0fa7`, the 6
+browser tests of `insert-place.test.mjs` must fail. Repeat in a checkout with `html-school-editor/` removed. Add your
+own probes for anything you find in Part 1.
 
-**Open findings of the alpha.9 review, still unchanged:** B6 (the root `README.md` still names alpha.1), B7 (exe hashes not reproducible), B8 (a `target=_blank` link does nothing, with no hint). Please confirm or close them.
+## Part 3: native Windows
 
-## Part 2: the open cases (native, Windows)
+Build release and test build (`-DHSE_TEST_HOOKS=ON`) as in [BUILD.md](BUILD.md); disposable folders only, never pupils'
+files. Record exe hashes and the WebView2 runtime version (Claude's hashes are in STATUS.md; the builds are not
+reproducible, so compare behaviour, not hashes).
 
-Build as in [BUILD.md](BUILD.md), with the release build and the test build (`HSE_TEST_HOOKS=ON`). Use disposable folders only, never pupils' files. Report each case as `MEASURED` (with date, Windows and WebView2 versions, and the exe hash) or `NOT MEASURED` with the reason.
+Claude already measured on Windows (STATUS.md, 1.0.0-beta.8, "MEASURED 2026-12-04 on Windows"): the classroom scenario,
+an empty body, a page without body tags, two `<body>`, a code caret in `<title>` and in a paragraph, table and line
+break without a place, a delayed picture with typing in the code, and the beta.7 regressions. That is the
+implementer's own measurement. Please:
 
-1. **Repeat Claude's measurements independently:** X-07, F-12, F-13, F-14 and F-15 ([ACCEPTANCE.md](ACCEPTANCE.md)). Claude drove the dialogs with window messages (`WM_SETTEXT` to the file name field, `IDOK`, `IDCANCEL`) and the interface through DevTools (`HSE_DEBUG_PORT`). Use your own harness. For F-14, also check that the case fails without the `op != openOp_` check, so you know the harness catches the fault.
-2. **X-06 with confirmed choices:** confirm a valid choice in each of the four system dialogs: project folder, page, picture (inside `bilder/` and outside the project, then "In „bilder“ kopieren"), and Save As (new name, existing name, outside the project). Check the returned path, the operation and the page state.
-3. **Network share** (a local SMB share such as `\\localhost\<share>` is enough, as a mapped drive and as a UNC path): R-08, F-01, F-02, F-03 (the share disconnects while saving), F-06 (the watcher), F-13 without the test hook, and **F-15 with a share that really stops answering** (Claude's test only held the answer back after the write). Record ACL and attribute behaviour after `ReplaceFileW`.
-4. **A real logoff** (F-12), in a VM or with a second account: unsaved text, then log off. The program must block, ask, and keep the text. Then once with the page saved.
-5. **Release build:** P-05 (no developer tools, no "Inspect", no new windows or downloads) and X-03 (what the program writes, including the rescue folder).
-6. **Owner only** (do not try): X-01 (school server, no administrator rights), X-04 (a class), the school computer and its share.
+1. **Repeat independently** the classroom scenario: a page opened and never clicked, "Bild einfügen" from the header →
+   exactly one `<img>` inside body, nothing before doctype/`<html>` or after `</body>`; undo/redo; then edit in the
+   page view and save (CRLF).
+2. **Measure what is still open natively:**
+   * "Link einfügen" from the page toolbar without a chosen place (a new link, also with "E-Mail" and "neues
+     Fenster"); a valid caret and a range in the page as before.
+   * Header "Bild einfügen" after writing in the page and clicking away (the page-view fallback, `visual.command`).
+   * A delayed picture answer (`HSE_TEST_PICK_DELAY_MS`) for the **page-view** fallback while the code is edited, and
+     while another page is opened: nothing inserted, „…inzwischen geändert…“ or no reaction for the other page.
+   * Cancelling the file dialog, the size step, the link and the table dialog: no change.
+   * Pasting a picture or link from the editor's clipboard with no place in the page, and over a chosen misplaced
+     picture in front of `<html>`: the misplaced picture stays, the paste goes before `</body>`.
+   * `</body>` missing: hint, no change, no file dialog.
+   * A picture from a page in a subfolder (relative path), toolbar focus transfer, switching and reopening the page.
+   * 100 % and 125 % scaling in the real window.
+3. **Not part of this request** unless you can: the exact executable of the classroom observation, school computers
+   and network drives, pasting from other programs.
 
-## Part 3: documents
+Also run the publication check with the private deny-list from the repository root.
 
-Do SPECIFICATION, ARCHITECTURE, ACCEPTANCE and STATUS describe what alpha.11 does, and does STATUS claim anything that was not measured?
+## Verdict
 
-## Delivery
-
-1. A report in English with findings per part. Give each finding a severity, `file:line`, the requirement concerned (SPECIFICATION section or acceptance criterion) and the smallest retest. List what was not reviewed or not measured.
-2. Two verdicts:
-   * PR #26: `READY TO MERGE`, `CHANGE BEFORE MERGE` or `REDESIGN`.
-   * Use with pupils' files: what is still missing.
-3. Do not change the product on this branch. Put the report and measurement notes on your review branch. If anything is pushed: the publication check of [RULES.md](../../RULES.md) with no findings, and the ancestry check above. Merging and releases are the owner's decision.
+ACCEPTED / FOLLOW-UP NEEDED / NOT READY FOR CLASSROOM USE, with findings numbered, each with severity, `file:line`,
+a reproduction and whether it was measured. Record the result in [STATUS.md](STATUS.md) under 1.0.0-beta.8 or return it
+to the owner.

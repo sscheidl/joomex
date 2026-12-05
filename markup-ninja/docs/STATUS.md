@@ -1,8 +1,8 @@
 # Status
 
-**Current candidate:** 1.0.0-beta.7. The page view keeps source-mapped content editable when the browser relocates malformed markup, and it can cut, copy and paste whole links and pictures. The 1.0.0-beta.6 migration remains a separate change. See [module origins](MODULE_ORIGINS.md).
+**Current version:** 1.0.0-beta.8, released (PR #54, measured on Windows 2026-12-04; merged and released without an independent review by the owner's decision, Codex reviews afterwards). Assisted insertions (pictures, new links, tables, line breaks, pictures and links from the editor's clipboard) no longer put markup outside the `<body>` of the code (issue #52, see Corrections). It builds on 1.0.0-beta.7, in which the page view keeps source-mapped content editable when the browser relocates malformed markup, and it can cut, copy and paste whole links and pictures. The 1.0.0-beta.6 migration remains a separate change. See [module origins](MODULE_ORIGINS.md).
 
-**Published pre-release:** [1.0.0-beta.5](https://github.com/sscheidl/joomex/releases/tag/markup-ninja-v1.0.0-beta.5), 2026-11-30, source commit `acea46ab99f09bb9adbdb22be9eaa876079991d6` with the three fixes in PR #41. The release page records the Windows verification and executable hash.
+**Published pre-release:** [1.0.0-beta.8](https://github.com/sscheidl/joomex/releases/tag/markup-ninja-v1.0.0-beta.8), 2026-12-04, merge commit `a751ae0b3a02706c2a86d466197d461951fab73b` (PR #54). `MarkupNinja.exe` 1,344,512 bytes, SHA-256 `45c3d14712eab5ad08741d68938dd507fb143b03e2e37849d0468b6ec4b201b8`; the downloaded assets match `SHA256SUMS.txt`. Published by the owner's decision before the independent review (Codex reviews afterwards, issue #52). The previous pre-release is [1.0.0-beta.5](https://github.com/sscheidl/joomex/releases/tag/markup-ninja-v1.0.0-beta.5) (2026-11-30, `acea46a`).
 
 ## Beta 5 implementation history
 
@@ -78,6 +78,37 @@ On that computer Codex found `HKCU\Control Panel\Desktop\AutoEndTasks` = 1. With
 **Owner's decision:** the protection stays as it is. There is no emergency copy or autosave at the end of a session. Saving one's work and shutting down properly are part of computing lessons, and the pupil is responsible for them. A real logoff is therefore no longer a requirement before pupils' files (SPECIFICATION.md 3.5, ACCEPTANCE.md F-12).
 
 ## Corrections
+
+### 1.0.0-beta.8 (2026-12-04): assisted insertions stay inside the body (issue #52)
+
+* **Finding** (classroom observation and owner's decision of 2026-12-04, issue #52): "Bild einfügen" without a chosen place sometimes put the `<img>` in front of `<html>`. **Cause (confirmed by a test against beta.7):** the header button sends the picture to the code when the page was not the last place written in (`lastPane` starts as `'code'`, `ui/js/main.js`), and the code field's caret of a page that was never clicked is offset 0, in front of the doctype; the picture was inserted there. The page's own toolbar refused a missing place ("Klicke zuerst …"), and pasting a picture or link over a misplaced picture replaced it in place, so the pasted object stood outside the body too.
+* **Rule now** (`ui/js/insertplace.js`, new; only the code is looked at, never the page the browser repaired):
+  * The body is unambiguous if the code has exactly one `<body …>` and exactly one `</body>` after it (tags in comments, scripts and styles do not count), or neither of the two (an implied body, found by the editor's own parser, `locateBody` in `ui/js/shared/tree.js`). Anything else is ambiguous.
+  * A place chosen by the pupil is used if it lies in the content of the body and not inside a tag, a comment, a doctype, the text of a script, style, textarea or title, or a character reference. In the page view, a chosen place is valid as before (`placeValid`); its markup is written by the serializer, which writes only the body.
+  * Without a valid place the markup goes to the end of the body: on a line of its own right before `</body>`, indented like the body's content (one step deeper than `</body>` for an empty body); directly in front of `</body>` when that tag follows content on its line; with an implied body before `</html>` or at the end of the text. The pupil reads „Am Ende deiner Seite eingefügt, …“.
+  * Without an unambiguous body nothing changes, no file dialog opens for a picture in the code, and the pupil reads „Nichts eingefügt: Im HTML-Code ist nicht klar, wo <body> … </body> ist. …“ (warning).
+* **Where:** "Bild einfügen" into the code (`insertPicture`, `askPicture` in `ui/js/main.js`); the page's "Link einfügen" (new links only), "Tabelle einfügen", "Zeilenumbruch" and "Bild einfügen" from the header (`insertAtBodyEnd`, `bodyEnd` in `ui/js/visual.js`); pasting a picture or link from the editor's clipboard (`pastePlace`). Changing an existing link, plain-text paste, formatting and head-specific commands (the title) are unchanged.
+* **Unchanged on purpose** (#42, beta.7): markup typed or pasted by hand in the code stays as written, also in front of `<html>`; nothing is repaired or moved; a misplaced picture or link can still be chosen, changed, cut and deleted in the page. Pasting over a chosen misplaced object leaves it where it is and inserts at the end of the body.
+* **Dialogs:** a valid place chosen before a dialog is checked again when it closes, as before (`run`, `placeValid`). The end of the body is decided when the command starts; when the dialog closes, the markup is inserted only into the same page in the same revision (`sourcePlace`), otherwise nothing changes and the pupil reads „Deine Seite hat sich inzwischen geändert. …“. Each insertion is one undo step.
+* **MEASURED 2026-12-04 without Windows** (Linux container, Node 22.23.5, Playwright 1.63.0 with its headless Chromium 158.0.8127.88):
+  * Interface: 124 tests, 123 pass. The 10 tests of `tests/ui/insert-place.test.mjs` are new (4 unit tests of `insertplace.js`, 6 browser tests). Negative control: with `ui/js/main.js` and `ui/js/visual.js` of beta.7 all 6 browser tests fail; with beta.8 all pass. The existing tests on pages without body tags (`<p></p>`) pass with the implied-body rule. The one failure is W9 (`wishes.test.mjs`), as in beta.5: a picture whose file the MOCK does not serve is not visible in this Chromium; it fails in the same way on beta.7 before the change.
+  * The same 124 tests in a disposable checkout of the commit with `html-school-editor/` removed: 123 pass, W9 as above (AGENTS.md independence check).
+  * Publication check with the generic rules only: 509 files, 0 findings. The private deny-list is not available here.
+  * Not affected and not run: the portable core (`src/core/`, unchanged).
+* **MEASURED 2026-12-04 on Windows** (Windows 11 26300, Visual Studio 2022 Build Tools, WebView2 runtime 158.0.4370.61, Node 24.22.1, Playwright 1.62.1 with Chromium 151.0.7922.34; Claude, on PR #54):
+  * Release and test builds (`HSE_TEST_HOOKS=ON`) without compiler warnings (MSB8029 only); core 129 checks pass.
+  * Interface: 124 tests, **124 pass** (W9 passes here; its failure in the Linux container is that Chromium's).
+  * Release exe `MarkupNinja.exe`, 1,344,512 bytes, SHA-256 `45c3d14712eab5ad08741d68938dd507fb143b03e2e37849d0468b6ec4b201b8`; test build SHA-256 `1352f15150c49066591cabbf562425fc7bce87c2928ff8fc422c2d8414d6685e`. The builds are not reproducible.
+  * Publication check with the private deny-list (41 terms): 509 files, 0 findings.
+  * Native checks on the test build (window 1366 × 800 at 120 %, input only through DevTools and window messages, the real system file dialog):
+    * **Classroom scenario:** a page opened and never clicked, "Bild einfügen" from the header, `bilder/katze.png` chosen, size step empty: `  <img src="bilder/katze.png" alt="">` on its own line right before `</body>`, nothing before `<html>`, the hint „Bild am Ende deiner Seite eingefügt …“. Undo took it out in one step, redo put it back. The page stayed editable (`CSS1Compat`); a letter typed in the heading and Ctrl+S wrote the file with CRLF, the picture inside the body.
+    * An empty body: the picture indented one step inside `<body>` … `</body>`. A page without body tags: the picture at the end of the text.
+    * Two `<body>` elements: no system dialog within 5 s, the warning „Nichts eingefügt: …“, the code unchanged.
+    * The code caret inside `<title>`: the picture at the end of the body. A code caret inside a paragraph of the body: the picture exactly there.
+    * The page's "Tabelle einfügen" and "Zeilenumbruch" without a place in the page: a 3 × 2 table, or `<br>`, at the end of the body with the hint; undo took the table out.
+    * Typing in the code while the chosen picture was checked (`HSE_TEST_PICK_DELAY_MS=6000`): after the size step „Bild nicht eingefügt“, no picture in the code, the typed text kept.
+    * beta.7 regressions: a picture typed by hand in front of `<html>` stayed in the code when the page was opened; a click on it in the page and Delete took it out (an empty line remains where its line was), and Ctrl+S wrote that. A picture cut in the page with Ctrl+X and pasted with Ctrl+V through the **real Windows clipboard** into another paragraph landed at the caret with its attributes (the clipboard's text was saved before and put back after).
+* **NOT MEASURED:** the exact executable of the classroom observation (issue #52); school computers and network drives; 100 % and 125 % scaling in the real window; pasting from other programs. **Independent review:** none yet; the owner decided on 2026-12-04 to merge without it, and Codex reviews afterwards (issue #52).
 
 ### 1.0.0-beta.5 (2026-11-30): links, from the classroom feedback of 2026-11-30 (grade 7)
 
