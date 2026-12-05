@@ -77,9 +77,49 @@ static pdf::PDFOCRTextLayerWriter::PageRequest makePageRequest(int index, const 
     return { index, std::move(page), {} };
 }
 
-QString addOcrLayers(std::shared_ptr<pdf::PDFDocument>& document, const QList<int>& forcePages, OcrRun& run,
+OcrPreparation prepareOcrForAnonymization(pdf::PDFDocument& document, const std::atomic_bool* cancel)
+{
+    using Writer = pdf::PDFOCRTextLayerWriter;
+    OcrPreparation preparation;
+    std::unique_ptr<pdf::PDFDocumentBuilder> builder;
+    const auto* catalog = document.getCatalog();
+    for (int index = 0; index < int(catalog->getPageCount()); ++index)
+    {
+        if (cancel && cancel->load())
+        {
+            return {};
+        }
+        const auto layer = Writer::readLayerInfo(&document, index);
+        if (!layer.isPresent || (layer.isContentOwn && layer.isFontOwn && layer.isDataOwn && layer.fingerprintMatches))
+        {
+            continue;
+        }
+        if (layer.isContentOwn)
+        {
+            if (!builder)
+            {
+                builder = std::make_unique<pdf::PDFDocumentBuilder>(&document);
+            }
+            if (Writer::removeLayer(builder.get(), &document, index))
+            {
+                preparation.refreshPages.insert(index);
+                continue;
+            }
+        }
+        preparation.blockedPages.insert(index);
+    }
+    if (builder && !preparation.refreshPages.isEmpty())
+    {
+        document = builder->build();
+    }
+    return preparation;
+}
+
+QString addOcrLayers(std::shared_ptr<pdf::PDFDocument>& document, const QList<int>& forcePages,
+                     const OcrPreparation& preparation, OcrRun& run,
                      const std::function<void(int)>& pageStarted, const std::atomic_bool* cancel)
 {
+    run.staleLayerPages = int(preparation.refreshPages.size() + preparation.blockedPages.size());
     std::set<int> stalePages;
     PageDrawContext context(document);
     const pdf::PDFCatalog* catalog = document->getCatalog();
@@ -92,6 +132,11 @@ QString addOcrLayers(std::shared_ptr<pdf::PDFDocument>& document, const QList<in
             return QObject::tr("Cancelled.");
         }
         pageStarted(index);
+        if (preparation.blockedPages.contains(index))
+        {
+            continue;
+        }
+        const bool refreshing = preparation.refreshPages.contains(index);
         // Skipped: pages with a current PDF Ninja layer, pages with enough text of their own (reported when they hold
         // images; recognized when the user asked for them), and pages without images whose only content is a little
         // text. A scan with a digital page number, header or stamp is recognized; the words over that text are
@@ -120,7 +165,7 @@ QString addOcrLayers(std::shared_ptr<pdf::PDFDocument>& document, const QList<in
                 }
             }
         }
-        else if (existing.searchable)
+        else if (!refreshing && existing.searchable)
         {
             if (!existing.hasImages)
             {
@@ -132,7 +177,7 @@ QString addOcrLayers(std::shared_ptr<pdf::PDFDocument>& document, const QList<in
                 continue;
             }
         }
-        else if (!existing.hasImages && !existing.textRectangles.empty())
+        else if (!refreshing && !existing.hasImages && !existing.textRectangles.empty())
         {
             continue;
         }

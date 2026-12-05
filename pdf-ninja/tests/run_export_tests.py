@@ -955,8 +955,7 @@ def t_ocr_skipped_report():
 
 
 def t_ocr_stale_layer():
-    """M5: a PDF Ninja layer is kept only while it matches its page. A scan page edited after the export (a second
-    scanned image added) is recognized again: the new visible text becomes searchable, the old text stays once."""
+    """M5 and R1: refresh an edited scan in OCR-only and mixed exports, or warn if its old layer was flattened."""
     require('pdftotext', 'pdftoppm', 'qpdf')
     source = scan_page_fixture('ocr-stale', [b'BT /F1 28 Tf 40 300 Td (Obstgarten im Herbst) Tj ET'], [b''])
     pages = [{'source': 0, 'page': 0}]
@@ -996,8 +995,32 @@ def t_ocr_stale_layer():
     assert render(edited, 1, 72, 'stale-before') == render(output2, 1, 72, 'stale-after'), 'pixels changed'
     repeated, _ = export('ocr-stale-repeat', [output2], pages, ocr=True)
     assert repeated['ok'] and repeated['ocrPages'] == 0 and repeated['ocrCurrentLayers'] == 1, repeated
-    return ('edited scan page: old layer detected as stale and replaced; new scan text searchable, old text once, '
-            'pixels unchanged; the new layer is current on the next export')
+
+    # Replace the scan image entirely. The retained page's old search words must disappear when another page is redacted.
+    replaced_body, changed = re.subn(rb'(/Im0\s+)\d+ 0 R', lambda match: match[1] + b'%d 0 R' % size, body, count=1)
+    assert changed == 1, body[:400]
+    replaced = FX / 'ocr-stale-replaced-scan.pdf'
+    replaced.write_bytes(qdf_update(qdf, {number: replaced_body, size: image}))
+    assert tool('text', replaced, 0)['ownLayerStale'] and 'Obstgarten' in text(replaced), replaced
+
+    mask_source = native_page('ocr-stale-mask', [b'BT /F1 28 Tf 40 250 Td (Beispieltext) Tj ET'])
+    mixed_pages = [{'source': 0, 'page': 0, 'masks': [[30, 230, 290, 280]]}, {'source': 1, 'page': 0}]
+    mixed, mixed_output = export('ocr-stale-mixed', [mask_source, replaced], mixed_pages, ocr=True)
+    assert mixed['ok'] and mixed['rasterized'] == 1 and mixed['ocrStaleLayers'] == 1, mixed
+    assert '1' in mixed['ocrWords'] and not mixed['warnings'], mixed
+    found = text(mixed_output, 2)
+    assert 'Wiese und Blumen' in found and 'Obstgarten' not in found, found
+    assert render(replaced, 1, 72, 'stale-replaced') == render(mixed_output, 2, 72, 'stale-mixed'), 'pixels changed'
+
+    flattened = FX / 'ocr-stale-flattened-scan.pdf'
+    run(['qpdf', '--coalesce-contents', replaced, flattened])
+    assert tool('text', flattened, 0)['ownLayerStale'], flattened
+    blocked, blocked_output = export('ocr-stale-blocked', [mask_source, flattened], mixed_pages, ocr=True)
+    assert blocked['ok'] and blocked['ocrStaleLayers'] == 1 and '1' not in blocked['ocrWords'], blocked
+    assert any('Outdated OCR text' in warning and '2' in warning for warning in blocked['warnings']), blocked
+    assert render(flattened, 1, 72, 'stale-flattened') == render(blocked_output, 2, 72, 'stale-blocked'), 'pixels changed'
+    return ('OCR-only refresh retains each visible word once; mixed export refreshes the replaced scan and warns on '
+            'a flattened layer on page 2; retained page pixels are unchanged')
 
 
 def qdf_update(qdf: bytes, objects: dict[int, bytes]) -> bytes:
