@@ -110,12 +110,12 @@ On that computer Codex found `HKCU\Control Panel\Desktop\AutoEndTasks` = 1. With
   * Negative control: with `ui/js/insertplace.js`, `ui/js/main.js` and `ui/js/visual.js` of beta.8 (`74ad610`), all 5 new tests fail.
   * The one failure is W9 (`wishes.test.mjs`), as before in this container. In the first full run "review of alpha.20, finding 1" also failed once with a timeout (30 s). It passed alone (twice), with its file and in a second full run.
   * CMake build without warnings, `ctest` 2 of 2 (core 129 checks, `resource_boundary`), `node tools/check-resources.mjs`: ok.
+  * In a disposable checkout of the commit with `html-school-editor/` removed: `insert-fits`, `insert-place` and `boundary` tests, 19 of 19 pass. The full suite was not run there.
   * Publication check with the generic rules: 522 files, 0 findings. The private deny-list is not available here.
 * **NOT MEASURED:**
   * Windows: release and test build, the native WebView2 checks, the exe hash;
   * the publication check with the private deny-list;
   * an independent review;
-  * the run without `html-school-editor/`;
   * still open from beta.8: real scaling at 100 % and 125 %, school computers and network drives, pasting from other programs.
 
 ### After 1.0.0-beta.8 (2026-12-05): resource boundary checks (issue #40)
