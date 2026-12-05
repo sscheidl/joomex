@@ -1,6 +1,6 @@
 # Changelog
 
-## 1.1.0-dev
+## 1.1.0 – 2026-12-05
 
 * Added optional searchable PDF export with bundled German and English Tesseract models. OCR uses the final page
   images after redaction and skips pages with searchable text.
@@ -33,6 +33,9 @@
 * Finding M5: a text layer added by PDF Ninja is skipped only while it still matches its page (PDF4QT fingerprint of
   the page content). After an edit of the page, the page is recognized again and the writer replaces the old layer;
   the export reports such pages.
+* Follow-up finding R1: a searchable export that redacts one page refreshes verified stale OCR on other, edited
+  pages. When old OCR text is mixed into other page content and cannot be safely separated, the export warns and
+  names the affected pages. Regression test O05 covers both outcomes.
 * Finding M4: the `SOURCE.txt` written into the corresponding-source archive no longer claims that the archive
   holds everything for a rebuild. It lists what the build fetches in addition (vcpkg at the baseline commit, the
   other libraries with their versions, the OCR models with revision, URLs and SHA-256), how each input is verified,

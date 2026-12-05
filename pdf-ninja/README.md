@@ -1,11 +1,10 @@
 # PDF Ninja
 
-A small offline Windows program for scanned school documents: put pages in order and permanently remove
-selected areas (white rectangles) before the document is passed on, for example to an external OCR service.
+A small offline Windows program to arrange scanned school documents, permanently redact selected areas, and add
+searchable text.
 
-**Status: 1.1.0-dev** adds local OCR to the stable 1.0.0 release. Version 1.0.0 was built and tested on Windows CI
-and reviewed twice independently (`docs/reviews/`). Check every result yourself before passing it on. PDF Ninja makes
-no claim of GDPR compliance or certified anonymization.
+**Version 1.1.0** adds offline OCR for printed German and English. Check every result yourself before passing it on.
+PDF Ninja makes no claim of GDPR compliance or certified anonymization.
 
 **License:** PDF Ninja is MIT. The executable contains Qt, linked statically under the LGPL-3.0; whoever passes the
 EXE on passes on the corresponding-source archive of the same build with it (`docs/LICENSES.md`). The GitHub release
@@ -50,8 +49,9 @@ characters of text of its own counts as searchable and is not recognized. If suc
 lists it after saving, with the number of characters, and offers **Recognize these pages too**: the file is saved
 again, and the scanned text on those pages becomes searchable while the words over the existing text are still left
 out. A text layer PDF Ninja added earlier is kept only while the page is unchanged; if the page was edited since (for
-example another scan pasted on it), the page is recognized again and the old layer replaced. The recognizer works on
-the finished pages, including pages after redaction, and keeps the visible PDF intact.
+example another scan pasted on it), PDF Ninja refreshes its text layer even when another page is redacted in the
+same export. It names pages whose old OCR text cannot be safely separated from other page content. The recognizer
+works on the finished pages, including pages after redaction, and keeps the visible PDF intact.
 The German and English models are bundled, so OCR runs locally without a network connection. The export can be cancelled,
 and the status bar reports how many pages received text and how long recognition took.
 
