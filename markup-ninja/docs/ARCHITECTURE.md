@@ -78,6 +78,18 @@ The plan, with the owner's decisions, is in [STAGE2.md](STAGE2.md). When a page 
   * The native icon `src/win/markup-ninja.ico` becomes resource `APPICON` through `src/win/app.rc.in`. The path is absolute in the generated script, and the resource is rebuilt when only the icon changes.
   * The picture files are pinned in `branding-assets.json` (see RULES.md and `scripts/check_publication.py`).
 
+## Resource boundary (issue #40)
+
+`ui/resources.json` is the one list of the files of the interface. CMake builds the resource script from it (Windows), and `tools/stage-ui.mjs` stages the same files for the tests. Markup Ninja depends on nothing outside its folder, and three layers keep it so:
+
+| Layer | Where | What it refuses |
+| --- | --- | --- |
+| CMake, when it configures | `CMakeLists.txt`, before the Linux build stops | a manifest source that is absolute, outside the folder by its path or by its real path (links followed), or missing; on every platform |
+| Staging | `tools/stage-ui.mjs` | a manifest source outside the folder |
+| Check | `tools/check-resources.mjs`, run by `ctest` as `resource_boundary` (when Node is found) and by `tests/ui/boundary.test.mjs` | all of the above; a served path that is not clean; an import of a served script (also over several lines, also `import()`) that names no served file, or is not relative; a local file that a page, the style sheet or a script names (`src`, `href`, `url()`, `"assets/…"`, `"js/…"`) and that is not served; an import of the tools and tests that leaves the folder; a relative path into the frozen editor's folder in any source, script, test, manifest or build file (documentation may name it) |
+
+`tests/ui/boundary.test.mjs` runs the check on this folder and on disposable copies into which one such dependency at a time is put back.
+
 ## User interface (WebView2 #1)
 
 Layout (from 0.1.0-alpha.17): a header of two rows (`#topFiles` for project and files, `#topEdit` for editing, with the formatting tools of `visual.js` in `#visualCommands`), then the project list, the page pane (`#pvPane`, with `#pvSlot` for the edit frame or the native page view) and the code pane (`#srcPane`). The divider (`#split`) sits between page and code and sets the page pane's share of the work area. While the page cannot be edited, the formatting controls are switched off, not hidden. "Bild einfügen" inserts into the page or into the code, wherever the pupil wrote last (`lastPane`; the edit frame reports its focus). Symbols are one inline SVG sprite in `index.html`.

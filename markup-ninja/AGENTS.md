@@ -14,7 +14,11 @@ These rules are binding for every contributor and every agent working in this fo
 
 * Work on a branch and merge by pull request, as RULES.md requires. No merge, release or new CI workflow without the owner's explicit approval.
 * Every behaviour change needs a test with a concrete expectation.
-* The single-file editor in `../html-school-editor/` is frozen (owner, 2026-11-30). Markup Ninja owns the modules in `ui/js/shared/` (see [module origins](docs/MODULE_ORIGINS.md)). Keep build, test and runtime inputs independent of the frozen editor. The build and UI test staging both use `ui/resources.json`. Verify independence by building and testing in a disposable checkout with `html-school-editor/` absent.
+* **Markup Ninja stands alone (owner's decision of 2026-11-30, issue #40).** The single-file editor in the folder `html-school-editor/` of this repository is frozen and kept as historical code only. Markup Ninja owns the modules in `ui/js/shared/` (see [module origins](docs/MODULE_ORIGINS.md)).
+  * Nothing that Markup Ninja builds, tests, stages or runs may come from outside this folder, and nothing from the frozen folder: no source in `ui/resources.json`, no import, no build or test path, no copy step, no fallback.
+  * Every source in `ui/resources.json` names a file inside this folder. CMake refuses another one when it configures (on every platform); `tools/stage-ui.mjs` refuses it when it stages.
+  * `tools/check-resources.mjs` must pass. It is the test `resource_boundary` of `ctest` and `tests/ui/boundary.test.mjs` of the interface tests; it also checks imports, the files the interface names, and paths into the frozen folder. Weakening it, or making an exception in it, needs the owner's approval.
+  * Verify independence by building and testing in a disposable checkout with `html-school-editor/` absent. Nothing in the frozen folder is changed; documentation may name it as history.
 * A new version number for every changed exe that leaves the repository.
 * Third-party components only for a demonstrated need; pin version, source, licence and SHA-256 in `dependencies.json`. Never commit downloaded packages or built binaries.
 

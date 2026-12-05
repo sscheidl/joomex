@@ -79,6 +79,22 @@ On that computer Codex found `HKCU\Control Panel\Desktop\AutoEndTasks` = 1. With
 
 ## Corrections
 
+### After 1.0.0-beta.8 (2026-12-05): resource boundary checks (issue #40)
+
+* **What:** the architecture checks of `505a0e5` (branch `refactor/markup-ninja-standalone`), carried over onto `main` at `026cde1`. Markup Ninja already ran without `html-school-editor/` (the modules moved in beta.6); what was missing were the checks that keep it so:
+  * CMake refuses, when it configures and on every platform, a source in `ui/resources.json` that is absolute, lies outside this folder by its path or by its real path, or is missing (`CMakeLists.txt`, before the Linux build stops).
+  * `tools/stage-ui.mjs` refuses a source outside this folder.
+  * `tools/check-resources.mjs` (new) checks those sources, the imports of the served scripts, the files the pages, the style sheet and the scripts name, the imports of tools and tests, and relative paths into the frozen folder in code, tests, manifests and build files. It runs as the `ctest` test `resource_boundary` (when Node is found) and through `tests/ui/boundary.test.mjs` (new, 3 tests, no browser).
+  * AGENTS.md, BUILD.md, ARCHITECTURE.md ("Resource boundary") and ACCEPTANCE.md (X-12) describe the rule.
+* **Adapted from `505a0e5`:** version labels removed (the program is unchanged, so the version stays 1.0.0-beta.8 and no exe is built for a release); AGENTS.md refers to [module origins](MODULE_ORIGINS.md) as `main` does, not to the `PROVENANCE.md` of that branch; X-12 without the beta.6 comparison, which `main` has already passed.
+* **MEASURED 2026-12-05 on Linux** (container; CMake 3.28.3, g++ 13.3.0, Node 22.23.5, Playwright 1.63.0 with Chromium 158.0.8127.88), in a disposable checkout of `4888d08` with `html-school-editor/` removed:
+  * Fresh CMake configuration and build; `ctest`: 2 of 2 pass (`core_tests` with 129 checks, `resource_boundary`).
+  * `node tools/check-resources.mjs`: ok.
+  * Interface: 127 tests, 126 pass (the 3 of `boundary.test.mjs` are new). The one failure is W9, as before in this container (a picture the mock does not serve is not shown by this Chromium; on Windows it passes, see 1.0.0-beta.8).
+  * **Negative check:** `/js/shared/util.js` in `ui/resources.json` set back to the frozen editor's `src/js/util.js`, once with the frozen folder missing and once with it restored: the CMake configuration stops (exit 1, "lies outside Markup Ninja"), the staging refuses (exit 1), `check-resources.mjs` reports it and the imports of `util.js` that are then not served (exit 1). With the manifest restored, the check passes again.
+  * `html-school-editor/` unchanged (`git diff` against `main` empty). Publication checker tests pass; publication check with the generic rules: 511 files, 0 findings. The private deny-list is not available here.
+* **NOT MEASURED:** Windows (fresh Release and test builds without the frozen folder, `ctest` with `resource_boundary`, the interface suite, the negative check with CMake and the staging there), the publication check with the private deny-list. Owner's condition: Windows and Linux results before the merge.
+
 ### 1.0.0-beta.8 (2026-12-04): assisted insertions stay inside the body (issue #52)
 
 * **Finding** (classroom observation and owner's decision of 2026-12-04, issue #52): "Bild einfügen" without a chosen place sometimes put the `<img>` in front of `<html>`. **Cause (confirmed by a test against beta.7):** the header button sends the picture to the code when the page was not the last place written in (`lastPane` starts as `'code'`, `ui/js/main.js`), and the code field's caret of a page that was never clicked is offset 0, in front of the doctype; the picture was inserted there. The page's own toolbar refused a missing place ("Klicke zuerst …"), and pasting a picture or link over a misplaced picture replaced it in place, so the pasted object stood outside the body too.
