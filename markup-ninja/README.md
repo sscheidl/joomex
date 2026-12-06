@@ -2,7 +2,11 @@
 
 A small Windows program in which pupils of about 12–13 years learn HTML: the code in the middle and the page on the right, exactly as Microsoft Edge shows it, and they write in either. Pictures and links are found relative to the page, as in a browser, because the page is loaded from its real place in the pupil's project folder.
 
-**State:** [1.0.0](https://github.com/sscheidl/joomex/releases/tag/markup-ninja-v1.0.0), released 2026-12-06. Download the portable Windows x64 program `MarkupNinja.exe` and its checksums from the release. Since Beta 8, the picture command in the code checks whether a placement fits, including table rows, character references and selections across tag boundaries. The page view supports editing misplaced pictures and links and moving complete objects through the clipboard. The editor opens with dark toolbars. The HTML file menu shows the file in Explorer or, after confirmation, moves it into the Windows Recycle Bin (where a drive has none, the file stays and the editor says why). The print command prints the current source text with the file name and page numbers. See [docs/STATUS.md](docs/STATUS.md) for the release checks and open findings and [docs/BUILD.md](docs/BUILD.md) for build instructions.
+**[Markup Ninja 1.0.0 — Windows release and downloads](https://github.com/sscheidl/joomex/releases/tag/markup-ninja-v1.0.0)**
+
+Released 2026-12-06. The release page contains the portable Windows x64 program `MarkupNinja.exe` and its checksums.
+
+Since Beta 8, the picture command in the code checks whether a placement fits, including table rows, character references and selections across tag boundaries. The page view supports editing misplaced pictures and links and moving complete objects through the clipboard. The editor opens with dark toolbars. The HTML file menu shows the file in Explorer or, after confirmation, moves it into the Windows Recycle Bin (where a drive has none, the file stays and the editor says why). The print command prints the current source text with the file name and page numbers. See [docs/STATUS.md](docs/STATUS.md) for the release checks and open findings and [docs/BUILD.md](docs/BUILD.md) for build instructions.
 
 | Document | Content |
 | --- | --- |

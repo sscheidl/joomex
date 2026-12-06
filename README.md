@@ -2,6 +2,8 @@
 
 Independently written Joomla extensions: modules, plugins, templates.
 
+**[Markup Ninja 1.0.0 — Windows release and downloads](https://github.com/sscheidl/joomex/releases/tag/markup-ninja-v1.0.0)**
+
 | Folder | Content | Status |
 | --- | --- | --- |
 | [`pdf-book/`](pdf-book/) | `mod_pdfbook`: PDF flipbook module for Joomla 6, built on PDF.js 6.5.438 | Alpha, not for production |
