@@ -4,7 +4,7 @@ import { tokenize } from './shared/tokenizer.js';
 import { withTitle } from './shared/format.js';
 import { patchAttrs } from './shared/util.js';
 import { createPageClipboard } from './clipboard.js';
-import { AT_BODY_END, NO_BODY, PROBE, bodyBounds, bodyEndFor, fits, linkTag, pictureTag, tableMarkup } from './insertplace.js';
+import { AT_BODY_END, NO_BODY, NO_PHRASING, PROBE, bodyBounds, bodyEndFor, fits, linkTag, pictureTag, tableMarkup } from './insertplace.js';
 import {
   blockOf, caretState, changeLink, closestTag, dropEmptyLists, getRange, insertImage, insertLink, insertPlainText, insertTable,
   isEditableAt, linkAround, linkProblem, opensNewTab, removeLinks, setAlign, setBlock, setColor, stepCell, tableAt, toggleInline, toggleList, changeImage,
@@ -39,7 +39,12 @@ const NOTES = {
   haslink: 'In deiner Markierung ist schon ein Link. Markiere nur Text ohne Link, oder setze den Cursor in den Link, um ihn zu ändern.',
   multi: 'Ein Link geht nur innerhalb eines Absatzes. Markiere Text in einem Absatz.',
   gone: 'Der Link hat sich inzwischen geändert. Klicke noch einmal hinein.',
+  button: 'In deiner Markierung ist ein Knopf oder ein Eingabefeld. Ein Link darf so etwas nicht enthalten. Markiere nur Text.',
+  linkplace: 'Hier darf kein Link stehen, zum Beispiel in einem Knopf oder direkt in einer Liste. Markiere Text in einem Absatz.',
 };
+// Elements one can click or type in: HTML allows none of them inside a link (review of 1.0.0, issue #63). A link
+// inside the selection is refused before this ('haslink').
+const INTERACTIVE = 'a[href], button, details, embed, iframe, label, select, textarea, input:not([type="hidden" i]), audio[controls], video[controls], img[usemap], object[usemap], [tabindex]';
 const CHANGED = 'Deine Seite hat sich inzwischen geändert. Darum ist nichts eingefügt. Versuche es noch einmal.';
 
 export function createVisualEditor(els, editor, actions) {
@@ -256,28 +261,29 @@ export function createVisualEditor(els, editor, actions) {
     // No valid place in the body (none chosen, a misplaced picture or link chosen, a selection over several
     // parts, a place where the object is not valid HTML): the end of the body; the misplaced object stays where
     // it is (issue #52).
-    bodyEnd()?.(item.html);
+    // bodyEnd gives false without an unambiguous body (the pupil is told) and null for a page not shown as written
+    const insert = bodyEnd();
+    if (insert) insert(item.html);
   }
 
   // The place [a, b] of the code that a picture or link from the clipboard (`html`) replaces, or null if the page
   // has no valid place for it: a chosen picture or link in the content of the body, or a caret or a selection
   // within one mapped text node, which have unambiguous splice points. If the code has an unambiguous body
-  // (insertplace.js), the object must fit there (fits: valid HTML in its place, 1.0.0); otherwise only places the
-  // page maps to its body as written count.
+  // (insertplace.js), the object must fit there (fits: valid HTML in its place, 1.0.0). Without an unambiguous body
+  // there is no place (review of 1.0.0, issue #63: as in the code; bodyEnd then tells the pupil, NO_BODY).
   function pastePlace(range, selected, html) {
-    if (!range) return null;
     const bounds = bodyBounds(view.src);
+    if (!range || !bounds) return null;
     if (selected) {
       const { start, end } = selected.node;
-      if (bounds) return fits(view.src, bounds, start, end, html).ok ? [start, end] : null;
-      return info.get(selected.element)?.t ? [start, end] : null;
+      return fits(view.src, bounds, start, end, html).ok ? [start, end] : null;
     }
     if (!capture() || (!range.collapsed && (range.startContainer !== range.endContainer || range.startContainer.nodeType !== 3))) return null;
     if (!info.get(range.startContainer)?.t) return null;
     const a = srcOffsetOf(view, info, range.startContainer, range.startOffset);
     const b = srcOffsetOf(view, info, range.endContainer, range.endOffset);
     if (!Number.isInteger(a) || !Number.isInteger(b) || a < 0 || a > b) return null;
-    return !bounds || fits(view.src, bounds, a, b, html).ok ? [a, b] : null;
+    return fits(view.src, bounds, a, b, html).ok ? [a, b] : null;
   }
 
   function commit(kind, onlyInserts = false) {
@@ -358,6 +364,33 @@ export function createVisualEditor(els, editor, actions) {
   }
 
   // A remembered place in the page is valid only for the page as it is now shown (an undo step rebuilds it).
+  // Review of 1.0.0, issue #63 (P2): the page's commands put a new picture, line break or link into the element
+  // that holds the caret, and the browser takes it there; the code would then hold markup that is not valid HTML
+  // where it stands (a link or picture directly in a <ul>, a link around or inside a button). '' if the new element
+  // fits at `range`; 'place' if its parent does not take it (NO_PHRASING of insertplace.js, the same list as for the
+  // code, an <svg> or <math>, and for a link a <button>); 'button' if a new link would hold an element one can click.
+  function insertProblem(range, link) {
+    for (const node of link ? [range.startContainer, range.endContainer] : [range.endContainer]) {
+      const parent = node.nodeType === 1 ? node : node.parentElement;
+      if (!parent || NO_PHRASING.has(parent.localName)) return 'place';
+      for (let el = parent; el && el !== doc.body; el = el.parentElement) {
+        if (el.localName === 'svg' || el.localName === 'math' || (link && el.localName === 'button')) return 'place';
+      }
+    }
+    const root = range.commonAncestorContainer;
+    if (link && !range.collapsed && root.nodeType === 1 && Array.from(root.querySelectorAll(INTERACTIVE)).some((el) => range.intersectsNode(el))) return 'button';
+    return '';
+  }
+  // The same for a new link as a note of NOTES ('' if it fits).
+  const linkPlaceNote = (range) => ({ place: 'linkplace', button: 'button' })[insertProblem(range, true)] || '';
+  // Without an unambiguous body the code inserts nothing (NO_BODY); the page does the same at a chosen place
+  // (review of 1.0.0, issue #63, the view difference the owner left open). True, and the pupil is told, if so.
+  function noBody() {
+    if (bodyBounds(view.src)) return false;
+    actions.message(NO_BODY, true);
+    return true;
+  }
+
   const placeValid = (saved) => !!saved && current() && saved.owner === owner && saved.view === view && saved.path === owner.path
     && doc.body.contains(saved.range.startContainer) && doc.body.contains(saved.range.endContainer);
 
@@ -683,6 +716,9 @@ export function createVisualEditor(els, editor, actions) {
     if (repair && command === 'unlink') { removeRepair(repair, true); return; }
     if (INSERTS.has(command) && !placeValid(saved)) { await insertAtBodyEnd(command); return; }
     if (!saved) { run(() => 'none', saved); return; }
+    if (INSERTS.has(command) && command !== 'link' && noBody()) return;          // a link may be changed: linkCommand
+    // a picture or line break where it would not be valid HTML: the end of the body, as for no place (issue #63)
+    if ((command === 'image' || command === 'br') && insertProblem(saved.range, false)) { await insertAtBodyEnd(command); return; }
     if (INLINE.includes(command)) run(() => toggleInline(env, command), saved);
     else if (['p', 'h1', 'h2', 'h3'].includes(command)) run(() => setBlock(env, command), saved);
     else if (command === 'ul' || command === 'ol') run(() => toggleList(env, command), saved);
@@ -693,7 +729,7 @@ export function createVisualEditor(els, editor, actions) {
       run(() => { const r = setColor(env, command === 'color-remove' ? '' : color); keepHexColors(); return r; }, saved);
     }
     else if (command === 'image') {
-      actions.picture((src, size) => run((range) => insertPicture(range, src, size), saved));
+      actions.picture((src, size) => run((range) => (insertProblem(range, false) ? 'place' : insertPicture(range, src, size)), saved));
     } else if (command === 'link') {
       await linkCommand(saved);
     } else if (command === 'table') {
@@ -746,7 +782,10 @@ export function createVisualEditor(els, editor, actions) {
   async function linkCommand(saved, recoveredLink, repair) {
     if (!repair && !placeValid(saved)) { run(() => 'none', saved); return; }
     const a = repair ? recoveredLink : linkAround(doc, saved.range);
-    const problem = a ? '' : linkProblem(doc, saved.range);
+    if (!a && noBody()) return;
+    const problem = a ? '' : linkProblem(doc, saved.range) || linkPlaceNote(saved.range);
+    // a new link at a caret where it would not be valid HTML: the end of the body, as for no place (issue #63)
+    if (problem === 'linkplace' && saved.range.collapsed) { await insertAtBodyEnd('link'); return; }
     if (problem) { actions.message(NOTES[problem], true); return; }
     const written = a ? a.getAttribute(HREF_HOLDER) || '' : '';
     const wasMail = /^mailto:/i.test(written);
@@ -764,7 +803,7 @@ export function createVisualEditor(els, editor, actions) {
       if (value.newTab !== wasNewTab) attrs.target = value.newTab ? '_blank' : null;
       setSourceAttributes(repair.node, place, attrs);
     } else if (a) run((range) => (a.isConnected && linkAround(doc, range) === a ? changeLink(env, a, href, value.newTab) : 'gone'), saved);
-    else run((range) => linkProblem(doc, range) || insertLink(env, range, href, '', value.newTab), saved);
+    else run((range) => linkProblem(doc, range) || linkPlaceNote(range) || insertLink(env, range, href, '', value.newTab), saved);
   }
 
   // The address for a new link, or '' if it is not valid. An e-mail address gets "mailto:" in front.

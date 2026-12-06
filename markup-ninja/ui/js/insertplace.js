@@ -27,10 +27,17 @@ import { escapeAttr, escapeText, words } from './shared/util.js';
 //   parser places into the implied body (tree.js, locateBody): from the first node after the head's content to
 //   </html> or the end of the text. `implied` is true.
 // * Anything else (only one of the two tags, one of them twice, </body> first): null.
+// Body tags inside a <template> do not count either: they belong to the template's content, which the page does not
+// show (review of 1.0.0, issue #63: the only <body> … </body> pair in a <template> of the head took the fallback
+// there). A <template> left open makes the tags behind it its content as well.
 export function bodyBounds(src, tokens = tokenize(src)) {
-  let open = null, close = null, opens = 0, closes = 0;
+  let open = null, close = null, opens = 0, closes = 0, inTemplate = 0;
   for (const t of tokens) {
-    if (t.name !== 'body') continue;
+    if (t.name === 'template') {
+      if (t.type === 'start') inTemplate++; else if (t.type === 'end' && inTemplate) inTemplate--;
+      continue;
+    }
+    if (t.name !== 'body' || inTemplate) continue;
     if (t.type === 'start') { opens++; open = t; } else if (t.type === 'end') { closes++; close = t; }
   }
   if (opens === 0 && closes === 0) {
@@ -70,7 +77,7 @@ export function validPlace(src, bounds, a, b = a) {
 
 // Parents in which a picture, a link or a line break is not valid HTML: the browser moves it out (table parts,
 // select) or does not show it (lists, media, a picture element), and the head.
-const NO_PHRASING = words('html head table thead tbody tfoot tr colgroup select optgroup option ul ol menu dl hgroup picture audio video frameset');
+export const NO_PHRASING = words('html head table thead tbody tfoot tr colgroup select optgroup option ul ol menu dl hgroup picture audio video frameset');
 // Parents in which a table is valid HTML (flow content); elsewhere (a paragraph, a heading, a link, a caption …)
 // it is not, and in a paragraph the browser would end the paragraph in front of it.
 const FLOW = words('body div section article aside nav main header footer address blockquote li dd dt td th figure figcaption form fieldset details dialog search template center');
@@ -131,6 +138,12 @@ function fitsIn(src, tokens, out, outTokens, a, b, markup, quirks) {
   // the page around the new markup is the same: no element ended early, moved or added by the browser's rules
   if (shape(before, a, b, (s) => (s >= b ? s + delta : s)) !== shape(after, a, end, (s) => s)) return { ok: false };
   const first = /^\s*<([A-Za-z][A-Za-z0-9]*)/.exec(markup)?.[1]?.toLowerCase();
+  // the new element is really an element of the page where it is written, not text of an open comment or of an
+  // unfinished tag at the end of the code (review of 1.0.0, issue #63: the fallback went into "<!-- …" and the
+  // editor said it was inserted)
+  const at = a + markup.indexOf('<');
+  const made = (node) => (node.children || []).some((c) => c.type === 'el' && (c.start === at ? c.name === first : c.start < at && at < c.end && made(c)));
+  if (first && !made(after)) return { ok: false, comment: outTokens.some((t) => t.type === 'comment' && t.start < at && at < t.end) };
   let node = after, inside = null;
   for (;;) {
     const next = (node.children || []).find((c) => c.type === 'el' && c.start <= a && a < c.end && !(c.start === a && c.name === first));
@@ -198,7 +211,7 @@ export function placeFor(src, place, markup) {
 export function bodyEndFor(src, bounds, markup) {
   const ins = bodyEndInsert(src, bounds, markup);
   const end = fits(src, bounds, ins.at, ins.at, ins.text);
-  return end.ok ? ins : { refused: openAtEnd(end.open) };
+  return end.ok ? ins : { refused: end.comment ? OPEN_COMMENT : openAtEnd(end.open) };
 }
 
 // A stand-in for the markup of a command, to check the end of the body before a dialog opens.
@@ -207,6 +220,7 @@ export const PROBE = { image: '<img>', br: '<br>', link: '<a></a>', table: '<tab
 // What the pupil reads when nothing could be inserted, and when the end of the body was used.
 export const NO_BODY = 'Nichts eingefügt: Im HTML-Code ist nicht klar, wo <body> … </body> ist. Prüfe diese beiden Tags.';
 export const AT_BODY_END = 'Am Ende deiner Seite eingefügt, weil keine passende Stelle gewählt war.';
+export const OPEN_COMMENT = 'Nichts eingefügt: Am Ende deiner Seite ist ein Kommentar <!-- nicht mit --> geschlossen. Prüfe den HTML-Code.';
 export const openAtEnd = (name) => name
   ? 'Nichts eingefügt: Am Ende deiner Seite ist <' + name + '> noch nicht geschlossen. Prüfe den HTML-Code.'
   : 'Nichts eingefügt: Am Ende deiner Seite passt das nicht in den HTML-Code. Prüfe den HTML-Code.';
