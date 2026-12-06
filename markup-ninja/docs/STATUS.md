@@ -79,6 +79,27 @@ On that computer Codex found `HKCU\Control Panel\Desktop\AutoEndTasks` = 1. With
 
 ## Corrections
 
+### After 1.0.1 (2026-12-06, not released): the follow-up findings of the review of 1.0.0 (issue #63)
+
+* **Decision** (owner, 2026-12-06): correct all findings that the independent review of 1.0.0 left in #63 (see 1.0.0 below). The finding about the link command matters most for class. The other two need markup that pupils rarely write. The version stays `1.0.1` in this change; a release needs a new number (RULES.md).
+* **P2, the page view's commands** (`ui/js/visual.js`, `insertProblem`): before, the commands put a new link, picture or line break into the element that holds the caret, and the page took it there. A caret directly in a list, for example in front of `<li>` of `<ul><li>Vogel</li></ul>`, gave `<ul><a …>…</a><li>`. A selection of `Vor<button type="button">Taste</button>Nach` became a link around the button. Now the command checks first:
+  * A new picture, line break or link whose parent does not take it goes to the end of the body with the known hint, as for no place. That covers lists, table rows and the other parents of `NO_PHRASING` in `insertplace.js` (the list used for the code), an `<svg>` or `<math>`, and for a link a `<button>`.
+  * A link around a selection that holds an element one can click or type in (a button, an input field, `details`, `label` …) is refused before the dialog, with a hint, as a selection that holds a link already was. A selection of plain text is still linked.
+  * The picture case was found while correcting: `Bild einfügen` at the same caret gave `<ul><img …><li>`.
+* **P2, the end of the body as fallback** (`ui/js/insertplace.js`):
+  * Body tags inside a `<template>` no longer count for `bodyBounds`, because they belong to the template's content. The only `<body>` … `</body>` pair inside a `<template>` of the head no longer takes the fallback there. A `<template>` left open makes the tags behind it its content, so the body is then not unambiguous (`NO_BODY`).
+  * `fits` also checks that the new element really stands in the page where it is written, not in the text of a comment. With an open comment at the end of the code the fallback is refused with a new hint: "Nichts eingefügt: Am Ende deiner Seite ist ein Kommentar <!-- nicht mit --> geschlossen. Prüfe den HTML-Code." A tag left unfinished at the end of the code is dropped by the browser, so the picture still goes in front of it, as before.
+* **The view difference left open in #63:** without an unambiguous body (for example `</body>` left out), the page view now inserts nothing at a chosen place either, as the code does. That covers the line break, link and picture commands and pasting a picture or link of the editor's clipboard, and the pupil reads `NO_BODY`. Typing, pasting plain text and changing an existing link still work.
+* **Found while testing:** pasting a picture or link without an unambiguous body and without a place threw `TypeError: bodyEnd(...) is not a function` in the page (also in 1.0.1). `bodyEnd()` returns `false` there, which `?.` does not catch. It is now checked. The pupil reads `NO_BODY`.
+* **MEASURED 2026-12-06 without the native program** (Windows 11 build 26300, Node 24.22.1, Playwright 1.62.1 with headless Chromium 151, mock core):
+  * Interface: 146 tests, 146 pass. The 5 tests of `tests/ui/issue63-followup.test.mjs` are new:
+    * the fallback cases in Node, the parsed pages in Chromium;
+    * link, picture and line break directly in a list, in the white space of a list and of a table row (a caret in the list item is still used);
+    * a selection with a button and a caret in a button;
+    * the three insert commands and pasting a link without `</body>`; typing still works.
+  * `node tools/check-resources.mjs`: ok.
+* **NOT MEASURED:** a Windows build, a native check in WebView2, an independent review.
+
 ### 1.0.1 (released 2026-12-06): no unneeded `&nbsp;` after Enter in the page view
 
 * **Report** (owner, 2026-12-06, screenshot from class): pupils made paragraphs in the page view from plain text lines in the code. Every new paragraph ended in `&nbsp;`, and the next one got one more space of indentation (`<p>\n  Astronomische Phänomene&nbsp;</p>`, `<p>\n   Viele …`, `<p>\n    Themenübersicht&nbsp;</p>` …).
