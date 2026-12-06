@@ -1,5 +1,5 @@
 import { FILE_HOLDER, HREF_HOLDER, analyze, decodeText, previewPosOf, renderView, srcElementRange, srcOffsetOf } from './shared/project.js';
-import { rescueHidden, serializeBody } from './shared/serialize.js';
+import { BLOCKS, rescueHidden, serializeBody } from './shared/serialize.js';
 import { tokenize } from './shared/tokenizer.js';
 import { withTitle } from './shared/format.js';
 import { patchAttrs } from './shared/util.js';
@@ -487,13 +487,20 @@ export function createVisualEditor(els, editor, actions) {
   }
 
   let splitPlan = null;  // { type, block, tail, head, text }: decided in beforeinput, carried out in input
+  let splitSource = null; // { data, written, text }: the text node at the caret before a split (see keepWrittenNbsp)
   let typedSpace = null; // { text, at }: the source place right after a space the pupil typed in the page
   // `typed`: the space the pupil has just typed in front of the caret (typedBeforeCaret, taken before leaveLink).
   function planSplit(type, typed) {
     splitPlan = null;
+    splitSource = null;
     const range = getRange(doc);
     if (!range || !range.collapsed) return;
     const c = range.startContainer, o = range.startOffset;
+    if (c.nodeType === 3 && c.data.includes(NBSP)) {
+      const written = new Set();
+      for (let i = 0; i < c.data.length; i++) if (c.data[i] === NBSP && writtenNbsp(c, i, typed)) written.add(i);
+      if (written.size) splitSource = { data: c.data, written, text: editor.text };
+    }
     // Text directly in the body counts as well: Enter there makes paragraphs of it (a page written as plain text).
     const block = blockOf(c, doc.body);
     if (keepsSpaces(block)) return;
@@ -549,6 +556,49 @@ export function createVisualEditor(els, editor, actions) {
       cut(br.previousSibling, plan.tail, true);
       cut(br.nextSibling, plan.head, false);
     }
+  }
+
+  // The engine splits the text node at the caret: one part stays in the node, the other goes into a new text node.
+  // The writer takes a new text node for typed text and writes a no-break space between two letters as an ordinary
+  // space, so "5&nbsp;km" in front of the split became "5 km" (found with the native check, 2026-12-06; also in
+  // 1.0.0). A new text node that is a part of the split node keeps the no-break spaces the code had there.
+  function keepWrittenNbsp() {
+    const source = splitSource;
+    splitSource = null;
+    if (!source || source.text !== editor.text) return;
+    const walker = doc.createTreeWalker(doc.body, 4 /* NodeFilter.SHOW_TEXT */);
+    for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+      const d = n.data;
+      if (info.has(n) || !d.includes(NBSP)) continue;
+      let lead = 0, trail = 0;
+      while (lead < d.length && splitSpace(d[lead])) lead++;
+      while (trail < d.length - lead && splitSpace(d[d.length - 1 - trail])) trail++;
+      const core = d.slice(lead, d.length - trail);
+      // the start or the end of the split node; white space at the edges is the split's own (tidySplit)
+      const at = !core ? -1 : source.data.startsWith(core) ? 0 : source.data.endsWith(core) ? source.data.length - core.length : -1;
+      if (at < 0) continue;
+      let all = true;
+      for (let i = 0; i < core.length && all; i++) if (core[i] === NBSP && !source.written.has(at + i)) all = false;
+      if (all) info.set(n, { t: null, keepNbsp: true });
+    }
+  }
+
+  // Enter in text directly in the body: the engine puts the rest of that text into a new paragraph and moves the
+  // blocks behind it into that paragraph as well (a <p> of the code inside the new <p>). HTML cannot hold that: the
+  // code got a nested <p> and a closing tag too many (found with the native check, 2026-12-06; also in 1.0.0).
+  // Those blocks go back behind the new paragraph, as they stood in the code.
+  function unnestBlocks() {
+    const range = getRange(doc);
+    if (!range) return;
+    const block = blockOf(range.startContainer, doc.body);
+    if (block === doc.body || block.parentNode !== doc.body || block.localName !== 'p' || info.has(block)) return;
+    const kids = Array.from(block.childNodes);
+    const first = kids.findIndex((k) => k.nodeType === 1 && BLOCKS.has(k.localName));
+    if (first < 0) return;
+    const keep = saveCaret();
+    const after = block.nextSibling;
+    for (const k of kids.slice(first)) doc.body.insertBefore(k, after);
+    restoreCaret(keep);
   }
 
   // Enter at the end of a link: the new paragraph is not part of the link. The caret goes behind the link
@@ -936,9 +986,10 @@ export function createVisualEditor(els, editor, actions) {
     });
     doc.addEventListener('input', (e) => {
       if (composing) return;
-      if (e.inputType === 'insertParagraph') { dropEmptyLists(env); dropEmptyLinks(); }
+      if (e.inputType === 'insertParagraph') { dropEmptyLists(env); dropEmptyLinks(); unnestBlocks(); }
       if (e.inputType === 'insertParagraph' || e.inputType === 'insertLineBreak') {
         tidySplit(e.inputType);
+        keepWrittenNbsp();
         dropBrowserBreakPad(e.inputType);
       }
       commit(inputKind || 'vis-type', TYPING.test(e.inputType));

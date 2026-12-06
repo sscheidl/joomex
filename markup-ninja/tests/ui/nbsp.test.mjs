@@ -155,6 +155,38 @@ test('a no-break space written in the code stays, also next to a split at a line
   for (const u of [ui, ui2, ui3]) assert.deepEqual(u.errors, []);
 });
 
+test('native check: a written no-break space in front of a split stays, between letters as well', async () => {
+  // the engine puts the part in front of the caret into a new text node; the writer wrote "5 km" (also in 1.0.0)
+  const cases = [
+    ['  <p>Strecke: 5&nbsp;km\n    weit</p>\n', 'weit', 'Enter', '\n  <p>Strecke: 5&nbsp;km</p>\n  <p>weit</p>\n'],
+    ['  <p>Strecke: 5&nbsp;km weit</p>\n', 'weit', 'Enter', '\n  <p>Strecke: 5&nbsp;km</p>\n  <p>weit</p>\n'],
+    ['  <p>Strecke: 5&nbsp;km weit</p>\n', 'weit', 'Shift+Enter', '\n  <p>Strecke: 5&nbsp;km<br>weit</p>\n'],
+    ['  <p>Lauf 5&nbsp;km weit</p>\n', '5', 'Enter', '\n  <p>Lauf</p>\n  <p>5&nbsp;km weit</p>\n'],
+  ];
+  for (const [source, word, key, want] of cases) {
+    const ui = await openPage(source);
+    await caret(ui, word);
+    await ui.page.keyboard.press(key);
+    assert.equal(await body(ui), want, source + ' ' + key);
+    assert.deepEqual(ui.errors, []);
+    await ui.page.close();
+  }
+});
+
+test('native check: Enter in plain text in front of a paragraph of the code leaves that paragraph outside the new one', async () => {
+  // the engine moved the <p> behind the text into the new paragraph: the code got <p> inside <p> and one </p>
+  // too many (also in 1.0.0)
+  const ui = await openPage('  Mondphasen\n  Sonnenfinsternis\n  <p>Weitere <a href="astro.html">Informationen</a></p>\n');
+  await caret(ui, 'Sonnen');
+  await ui.page.keyboard.press('Enter');
+  await ui.page.keyboard.type('Die ');
+  const text = await body(ui);
+  assert.equal(text, '\n  <p>\n  Mondphasen</p>\n  <p>\n  Die Sonnenfinsternis\n  </p><p>Weitere <a href="astro.html">Informationen</a></p>\n');
+  assert.equal(text.match(/<p>/g).length, text.match(/<\/p>/g).length, 'as many <p> as </p>');
+  assert.deepEqual(await ui.frame.locator('body > p').evaluateAll((ps) => ps.map((p) => p.textContent.trim())), ['Mondphasen', 'Die Sonnenfinsternis', 'Weitere Informationen']);
+  assert.deepEqual(ui.errors, []);
+});
+
 test('switching between the code and the page: lines written in the code, split in the page, written on in the code', async () => {
   const ui = await openPage(PLAIN);
   // a line added in the code shows in the page

@@ -1,7 +1,7 @@
 // Markup Ninja's own copy of html-school-editor/src/js/serialize.js, taken on 2026-11-30 from the frozen
 // single-file editor 1.0.0-beta.3 (SHA-256 of the original: 4c82a66b3da7c9f419be42b8f55066ad157d845840f3bd5e7e35ceee03f93868).
 // The single-file editor is no longer developed (owner, 2026-11-30); changes for Markup Ninja are made here only.
-// Changes since the copy: attachedRun and movedOn (1.0.0-beta.5, BUG-001).
+// Changes since the copy: attachedRun and movedOn (1.0.0-beta.5, BUG-001); keepNbsp (after 1.0.0, 2026-12-06).
 //
 // Preview DOM -> source text.
 //
@@ -253,7 +253,8 @@ function movedOn(ctx, c, edge, before) {
 function emitText(ctx, c, inf) {
   const src = ctx.src, t = inf && inf.t;
   const fresh = !t || !!t.raw;
-  const data = fresh && !(t && t.raw) ? tidySpaces(c.data, 0, c.data.length, neighbourChar(c, true), neighbourChar(c, false)) : c.data;
+  // keepNbsp: a part of a text node of the code that the engine split off (visual.js, keepWrittenNbsp)
+  const data = fresh && !(t && t.raw) && !(inf && inf.keepNbsp) ? tidySpaces(c.data, 0, c.data.length, neighbourChar(c, true), neighbourChar(c, false)) : c.data;
   const mine = ctx.points.filter((p) => p.out == null && p.node === c);
   if (fresh) {
     if (t) ctx.s += src.slice(t.lead, t.start);
