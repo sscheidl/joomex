@@ -99,7 +99,17 @@ On that computer Codex found `HKCU\Control Panel\Desktop\AutoEndTasks` = 1. With
     * the three insert commands and pasting a link without `</body>`; typing still works.
   * Negative control: with `ui/js/visual.js` and `ui/js/insertplace.js` of 1.0.1 (`37c8a4f`), 4 of the 5 new tests fail. The fifth checks the expected results of the first in Chromium and passes with both.
   * `node tools/check-resources.mjs`: ok.
-* **NOT MEASURED:** a Windows build, a native check in WebView2, an independent review.
+* **Review:** Codex reviewed `2f57533` (PR #70, triggered by opening it) with no findings.
+* **MEASURED 2026-12-06 on Windows x64** (build 26300, WebView2 158.0.4370.61, Visual Studio 2022 Build Tools, WebView2 SDK 1.0.4314.35 from a local copy, SHA-256 as pinned): Release and test build of `2f57533` without warnings, both CTest targets pass. Release SHA-256 `747e0a3b45f50cb64c88792485181bd0bbfb53f8c6ccb68ef82a25bf1405892b` (1,362,944 bytes), test build `3b3a22553349ed5d31c6fbd2abda5bab2624604cb8e54f8d59f611ec829ab274` (1,372,160 bytes); both still carry the version 1.0.1. The test build was driven through DevTools, one disposable page per case:
+  * `<ul><li>Vogel</li></ul>`, the caret in front of `<li>`, "Link einfügen": the link before `</body>`, the hint "Am Ende deiner Seite …", the list unchanged; one undo step restored the code.
+  * The caret in the white space of a table row, "Zeilenumbruch": `<br>` before `</body>`; one undo step.
+  * `Vor<button type="button">Taste</button>Nach` selected, "Link einfügen": no dialog, the hint about the button, the code unchanged. The caret inside "Taste": the link before `</body>`.
+  * The caret in the list item: the link in it (`Vogel<a href="igel.html">igel.html</a></li>`); Ctrl+S saved the code with CRLF line breaks.
+  * `</body>` left out, a chosen place in the paragraph: "Zeilenumbruch" and "Link einfügen" changed nothing and showed `NO_BODY`, without a dialog; typing a letter there still worked, and one undo step took it out.
+  * An open comment at the end of the code, no place, "Zeilenumbruch": nothing inserted, the hint about the comment.
+  * The only `<body>` pair inside a `<template>` of the head, no place, "Zeilenumbruch": `<br>` behind `<p>Text</p>`, in front of `</html>`; one undo step.
+  * The settings in `HKCU\Software\HtmlSchoolEditor` were restored after the check.
+* **NOT MEASURED:** "Bild einfügen" natively (it needs the Windows file chooser; covered in Chromium), pasting natively, scaling at 100 % and 125 %, physical keys and mouse, a re-review of the evidence above.
 
 ### 1.0.1 (released 2026-12-06): no unneeded `&nbsp;` after Enter in the page view
 
