@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.21)
-project(HtmlSchoolEditorWin VERSION 1.0.0 LANGUAGES CXX)
+project(HtmlSchoolEditorWin VERSION 1.0.1 LANGUAGES CXX)
 
 # The full version (with a pre-release label until 1.0.0); every exe that leaves the repository has its own.
 set(HSE_VERSION "${PROJECT_VERSION}")

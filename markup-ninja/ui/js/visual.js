@@ -1,5 +1,5 @@
 import { FILE_HOLDER, HREF_HOLDER, analyze, decodeText, previewPosOf, renderView, srcElementRange, srcOffsetOf } from './shared/project.js';
-import { rescueHidden, serializeBody } from './shared/serialize.js';
+import { BLOCKS, rescueHidden, serializeBody } from './shared/serialize.js';
 import { tokenize } from './shared/tokenizer.js';
 import { withTitle } from './shared/format.js';
 import { patchAttrs } from './shared/util.js';
@@ -18,6 +18,10 @@ const ALIGN = ['left', 'center', 'right', 'justify'];
 const SEEN = 'img, svg, video, audio, iframe, object, embed, input, select, textarea, button, hr, [data-se-box]';
 const LINK = new Set(['a']);
 const INLINE_FORMAT = new Set(['b', 'strong', 'i', 'em', 'u', 's', 'strike', 'sup', 'sub', 'mark', 'span', 'font']);
+// Elements whose start tag ends an open <p> when the HTML parser reads the code: the blocks of serialize.js and the
+// other ones of the HTML standard. Inside a paragraph of the page they would read back as a different page (review
+// of PR #67, P3: an <address> gave an empty paragraph from the closing tag).
+const ENDS_P = new Set([...BLOCKS, 'address', 'center', 'details', 'dialog', 'dir', 'fieldset', 'form', 'hgroup', 'listing', 'menu', 'plaintext', 'search', 'summary', 'xmp']);
 // A colour of the palette's grid or of the colour dialog, as the editor writes it (see keepHexColors).
 const HEX_COLOR = /^color: #[0-9a-f]{6}$/;
 // The size of a new picture in percent of the width, as the size step writes it (see insertPicture).
@@ -405,6 +409,10 @@ export function createVisualEditor(els, editor, actions) {
   // may go is decided before the input, at the place of the split, and only that is taken away afterwards: a
   // no-break space written in the code stays, and so does every space where the page keeps spaces (pre,
   // pre-wrap and the like). Review of alpha.20 by Codex (2026-11-28), finding 2.
+  // A line break of the code with its indentation at the split counts as such white space too (unneeded &nbsp;,
+  // 2026-12-06): the engine replaces it by one no-break space at the edge of a part, which the code then kept as
+  // "&nbsp;" at the end of the first part or as one more space of indentation in front of the second. The writer
+  // keeps the line break and indentation of the code itself (serialize.js, emitText).
 
   const NBSP = '\u00a0';
   const keepsSpaces = (el) => {
@@ -416,22 +424,35 @@ export function createVisualEditor(els, editor, actions) {
   function writtenNbsp(node, i, typedAt) {
     const inf = info.get(node);
     if (!inf || typeof inf.data !== 'string' || inf.data.length !== node.data.length || inf.data[i] !== NBSP) return false;
-    return !(typedAt && i === typedAt.index);  // the space the pupil has just typed here
+    return !(typedAt && typedAt.node === node && i === typedAt.index);  // the space the pupil has just typed here
   }
-  // How many spaces next to the caret may go: `back` before it, else after it. 0 if one of them is a written
-  // no-break space, or if they belong to the indentation of the code (a line break next to them).
+  // White space the page shows as at most one space (or not at all), and the no-break space the engine makes of it.
+  const splitSpace = (ch) => ch === NBSP || ch === ' ' || ch === '\t' || ch === '\n' || ch === '\r' || ch === '\f';
+  // The text node next to the caret (`back`: in front of it) with the offset of the caret in it, also inside a link
+  // or a formatting element that ends (starts) there; null if anything else stands there.
+  function textBeside(c, o, back) {
+    if (c.nodeType === 3) return [c, o];
+    let n = c.childNodes[back ? o - 1 : o];
+    while (n && n.nodeType === 1 && (LINK.has(n.localName) || INLINE_FORMAT.has(n.localName))) n = back ? n.lastChild : n.firstChild;
+    return n && n.nodeType === 3 ? [n, back ? n.data.length : 0] : null;
+  }
+  // The space the pupil has just typed in front of the caret, as { node, index }, or null.
+  function typedBeforeCaret() {
+    const range = getRange(doc);
+    if (!typedSpace || typedSpace.text !== editor.text || typedSpace.at !== srcCaret() || !range || !range.collapsed) return null;
+    const b = textBeside(range.startContainer, range.startOffset, true);
+    return b && b[1] > 0 ? { node: b[0], index: b[1] - 1 } : null;
+  }
+  // The white space next to the caret that may go (`back`: in front of it), up to a written no-break space:
+  // { count, keep }, with `keep` the text of the node that stays on that side (all in front of the run for `back`,
+  // all behind it otherwise). null where the page keeps spaces.
   function spacesAt(node, offset, back, typedAt) {
-    if (!node || node.nodeType !== 3 || keepsSpaces(node.parentElement)) return 0;
+    if (!node || node.nodeType !== 3 || keepsSpaces(node.parentElement)) return null;
     const d = node.data;
     let i = offset;
-    if (back) while (i > 0 && (d[i - 1] === ' ' || d[i - 1] === NBSP)) i--;
-    else while (i < d.length && (d[i] === ' ' || d[i] === NBSP)) i++;
-    const [from, to] = back ? [i, offset] : [offset, i];
-    if (from === to) return 0;
-    const beyond = back ? d[from - 1] : d[to];
-    if (beyond !== undefined && /[\t\n\r\f]/.test(beyond)) return 0;
-    for (let k = from; k < to; k++) if (d[k] === NBSP && writtenNbsp(node, k, typedAt)) return 0;
-    return to - from;
+    if (back) while (i > 0 && splitSpace(d[i - 1]) && !writtenNbsp(node, i - 1, typedAt)) i--;
+    else while (i < d.length && splitSpace(d[i]) && !writtenNbsp(node, i, typedAt)) i++;
+    return back ? { count: offset - i, keep: d.slice(0, i) } : { count: i - offset, keep: d.slice(i) };
   }
 
   // Whether the browser shows nothing of `range` inside `block`: no text but white space it collapses (a block that
@@ -470,28 +491,42 @@ export function createVisualEditor(els, editor, actions) {
   }
 
   let splitPlan = null;  // { type, block, tail, head, text }: decided in beforeinput, carried out in input
+  let splitSource = null; // { data, written, text }: the text node at the caret before a split (see keepWrittenNbsp)
   let typedSpace = null; // { text, at }: the source place right after a space the pupil typed in the page
-  function planSplit(type) {
+  // `typed`: the space the pupil has just typed in front of the caret (typedBeforeCaret, taken before leaveLink).
+  function planSplit(type, typed) {
     splitPlan = null;
+    splitSource = null;
     const range = getRange(doc);
     if (!range || !range.collapsed) return;
     const c = range.startContainer, o = range.startOffset;
-    const before = c.nodeType === 3 ? [c, o] : c.childNodes[o - 1]?.nodeType === 3 ? [c.childNodes[o - 1], c.childNodes[o - 1].data.length] : null;
-    const after = c.nodeType === 3 ? [c, o] : c.childNodes[o]?.nodeType === 3 ? [c.childNodes[o], 0] : null;
+    if (c.nodeType === 3 && c.data.includes(NBSP)) {
+      const written = new Set();
+      for (let i = 0; i < c.data.length; i++) if (c.data[i] === NBSP && writtenNbsp(c, i, typed)) written.add(i);
+      if (written.size) splitSource = { data: c.data, written, text: editor.text };
+    }
+    // Text directly in the body counts as well: Enter there makes paragraphs of it (a page written as plain text).
     const block = blockOf(c, doc.body);
-    if (block === doc.body || keepsSpaces(block)) return;
-    const typed = typedSpace && typedSpace.text === editor.text && typedSpace.at === srcCaret() && before ? { index: before[1] - 1 } : null;
-    const tail = before ? spacesAt(before[0], before[1], true, typed) : 0;
-    const head = after ? spacesAt(after[0], after[1], false, null) : 0;
-    if (tail || head) splitPlan = { type, block, tail, head, text: editor.text };
+    if (keepsSpaces(block)) return;
+    const before = textBeside(c, o, true), after = textBeside(c, o, false);
+    const tail = before && spacesAt(before[0], before[1], true, typed);
+    const head = after && spacesAt(after[0], after[1], false, null);
+    // The engine may leave what it keeps of the run at either part, as it was, as fewer characters (one no-break
+    // space for a line break with its indentation) or with a no-break space added; also behind the caret when the
+    // run was in front of it. So each part keeps the text it had next to the run (tail, head) and loses the white
+    // space between that text and the split. A side without a text node next to the caret is left alone.
+    if ((tail ? tail.count : 0) + (head ? head.count : 0)) splitPlan = { type, block, tail: tail && tail.keep, head: head && head.keep, text: editor.text };
   }
 
-  // Takes `count` spaces from the end (or start) of a text node, if they are there.
-  function cut(node, count, end) {
-    if (!node || node.nodeType !== 3 || !count) return;
-    const d = node.data, part = end ? d.slice(d.length - count) : d.slice(0, count);
-    if (part.length !== count || /[^ \u00a0]/.test(part)) return;
-    node.data = end ? d.slice(0, d.length - count) : d.slice(count);
+  // Cuts a text node at the end (`end`) or start of a part back to `keep`, the text it had on that side of the
+  // run: only if it still begins (ends) with `keep` and nothing but white space follows (precedes) it.
+  function cut(node, keep, end) {
+    if (!node || node.nodeType !== 3 || typeof keep !== 'string') return;
+    const d = node.data;
+    if (d.length <= keep.length || !(end ? d.startsWith(keep) : d.endsWith(keep))) return;
+    const rest = end ? d.slice(keep.length) : d.slice(0, d.length - keep.length);
+    for (const ch of rest) if (!splitSpace(ch)) return;
+    node.data = keep;
   }
 
   // After the input: only if the split happened where it was planned (the block of the caret was split into it
@@ -504,8 +539,19 @@ export function createVisualEditor(els, editor, actions) {
     if (!range || !range.collapsed) return;
     if (type === 'insertParagraph') {
       const block = blockOf(range.startContainer, doc.body);
-      if (block === doc.body || block === plan.block || block.previousElementSibling !== plan.block || !isEditableAt(block)) return;
-      cut(textAtEdge(plan.block, true), plan.tail, true);
+      if (block === doc.body || block === plan.block || !isEditableAt(block)) return;
+      if (plan.block === doc.body) {
+        // Text directly in the body: the engine puts the part behind the caret into a new paragraph; the part in
+        // front of it stays in the body as it is, or goes into a new paragraph of its own.
+        const prev = block.previousSibling;
+        if (block.parentNode !== doc.body || info.has(block) || !prev) return;
+        if (prev.nodeType === 3) cut(prev, plan.tail, true);
+        else if (prev.nodeType === 1 && prev.localName === 'p' && !info.has(prev)) cut(textAtEdge(prev, true), plan.tail, true);
+        else return;
+      } else {
+        if (block.previousElementSibling !== plan.block) return;
+        cut(textAtEdge(plan.block, true), plan.tail, true);
+      }
       cut(textAtEdge(block, false), plan.head, false);
     } else {
       const { startContainer: c, startOffset: o } = range;
@@ -514,6 +560,51 @@ export function createVisualEditor(els, editor, actions) {
       cut(br.previousSibling, plan.tail, true);
       cut(br.nextSibling, plan.head, false);
     }
+  }
+
+  // The engine splits the text node at the caret: one part stays in the node, the other goes into a new text node.
+  // The writer takes a new text node for typed text and writes a no-break space between two letters as an ordinary
+  // space, so "5&nbsp;km" in front of the split became "5 km" (found with the native check, 2026-12-06; also in
+  // 1.0.0). A new text node that is a part of the split node keeps the no-break spaces the code had there.
+  function keepWrittenNbsp() {
+    const source = splitSource;
+    splitSource = null;
+    if (!source || source.text !== editor.text) return;
+    const walker = doc.createTreeWalker(doc.body, 4 /* NodeFilter.SHOW_TEXT */);
+    for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+      const d = n.data;
+      if (info.has(n) || !d.includes(NBSP)) continue;
+      let lead = 0, trail = 0;
+      while (lead < d.length && splitSpace(d[lead])) lead++;
+      while (trail < d.length - lead && splitSpace(d[d.length - 1 - trail])) trail++;
+      const core = d.slice(lead, d.length - trail);
+      // the start or the end of the split node; white space at the edges is the split's own (tidySplit)
+      const at = !core ? -1 : source.data.startsWith(core) ? 0 : source.data.endsWith(core) ? source.data.length - core.length : -1;
+      if (at < 0) continue;
+      let all = true;
+      for (let i = 0; i < core.length && all; i++) if (core[i] === NBSP && !source.written.has(at + i)) all = false;
+      if (all) info.set(n, { t: null, keepNbsp: true });
+    }
+  }
+
+  // Enter in text directly in the body: the engine puts the rest of that text into a new paragraph and moves the
+  // blocks behind it into that paragraph as well (a <p> of the code inside the new <p>). HTML cannot hold that: the
+  // code got a nested <p> and a closing tag too many (found with the native check, 2026-12-06; also in 1.0.0).
+  // Those blocks go back behind the new paragraph, as they stood in the code: the new paragraph ends at the text of
+  // the caret, at the first element that ends a <p> in the code (ENDS_P), and that element and all after it stay
+  // siblings behind it (review of PR #67, P3, for <address> and the other non-BLOCKS ones).
+  function unnestBlocks() {
+    const range = getRange(doc);
+    if (!range) return;
+    const block = blockOf(range.startContainer, doc.body);
+    if (block === doc.body || block.parentNode !== doc.body || block.localName !== 'p' || info.has(block)) return;
+    const kids = Array.from(block.childNodes);
+    const first = kids.findIndex((k) => k.nodeType === 1 && ENDS_P.has(k.localName));
+    if (first < 0) return;
+    const keep = saveCaret();
+    const after = block.nextSibling;
+    for (const k of kids.slice(first)) doc.body.insertBefore(k, after);
+    restoreCaret(keep);
   }
 
   // Enter at the end of a link: the new paragraph is not part of the link. The caret goes behind the link
@@ -689,7 +780,7 @@ export function createVisualEditor(els, editor, actions) {
   // "Zeilenumbruch": a <br> at the caret, exactly as Shift+Enter makes it, as a step of its own.
   function lineBreak() {
     inputKind = 'cmd';
-    planSplit('insertLineBreak');  // execCommand may not send beforeinput
+    planSplit('insertLineBreak', typedBeforeCaret());  // execCommand may not send beforeinput
     try { doc.execCommand('insertLineBreak'); } finally { inputKind = null; }
     return 'input';
   }
@@ -894,15 +985,17 @@ export function createVisualEditor(els, editor, actions) {
         e.preventDefault();
         actions.message('Hier ist schon ein leerer Absatz. Schreib zuerst etwas hinein.');
       } else if (type === 'insertParagraph' || type === 'insertLineBreak') {
+        const typed = typedBeforeCaret();  // before leaveLink moves the caret behind the link
         if (type === 'insertParagraph') leaveLink();
-        planSplit(type);
+        planSplit(type, typed);
       }
     });
     doc.addEventListener('input', (e) => {
       if (composing) return;
-      if (e.inputType === 'insertParagraph') { dropEmptyLists(env); dropEmptyLinks(); }
+      if (e.inputType === 'insertParagraph') { dropEmptyLists(env); dropEmptyLinks(); unnestBlocks(); }
       if (e.inputType === 'insertParagraph' || e.inputType === 'insertLineBreak') {
         tidySplit(e.inputType);
+        keepWrittenNbsp();
         dropBrowserBreakPad(e.inputType);
       }
       commit(inputKind || 'vis-type', TYPING.test(e.inputType));
