@@ -97,6 +97,7 @@ On that computer Codex found `HKCU\Control Panel\Desktop\AutoEndTasks` = 1. With
     * link, picture and line break directly in a list, in the white space of a list and of a table row (a caret in the list item is still used);
     * a selection with a button and a caret in a button;
     * the three insert commands and pasting a link without `</body>`; typing still works.
+  * Negative control: with `ui/js/visual.js` and `ui/js/insertplace.js` of 1.0.1 (`37c8a4f`), 4 of the 5 new tests fail. The fifth checks the expected results of the first in Chromium and passes with both.
   * `node tools/check-resources.mjs`: ok.
 * **NOT MEASURED:** a Windows build, a native check in WebView2, an independent review.
 
