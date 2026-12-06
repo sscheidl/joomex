@@ -79,9 +79,9 @@ On that computer Codex found `HKCU\Control Panel\Desktop\AutoEndTasks` = 1. With
 
 ## Corrections
 
-### After 1.0.1 (2026-12-06, not released): the follow-up findings of the review of 1.0.0 (issue #63)
+### 1.0.2 (2026-12-06): the follow-up findings of the review of 1.0.0 (issue #63)
 
-* **Decision** (owner, 2026-12-06): correct all findings that the independent review of 1.0.0 left in #63 (see 1.0.0 below). The finding about the link command matters most for class. The other two need markup that pupils rarely write. The version stays `1.0.1` in this change; a release needs a new number (RULES.md).
+* **Decision** (owner, 2026-12-06): correct all findings that the independent review of 1.0.0 left in #63 (see 1.0.0 below). The finding about the link command matters most for class. The other two need markup that pupils rarely write. Released as 1.0.2 (owner's decision of 2026-12-06, after Codex's check below); `HSE_VERSION` is `1.0.2`.
 * **P2, the page view's commands** (`ui/js/visual.js`, `insertProblem`): before, the commands put a new link, picture or line break into the element that holds the caret, and the page took it there. A caret directly in a list, for example in front of `<li>` of `<ul><li>Vogel</li></ul>`, gave `<ul><a …>…</a><li>`. A selection of `Vor<button type="button">Taste</button>Nach` became a link around the button. Now the command checks first:
   * A new picture, line break or link whose parent does not take it goes to the end of the body with the known hint, as for no place. That covers lists, table rows and the other parents of `NO_PHRASING` in `insertplace.js` (the list used for the code), an `<svg>` or `<math>`, and for a link a `<button>`.
   * A link around a selection that holds an element one can click or type in (a button, an input field, `details`, `label` …) is refused before the dialog, with a hint, as a selection that holds a link already was. A selection of plain text is still linked.
@@ -109,7 +109,8 @@ On that computer Codex found `HKCU\Control Panel\Desktop\AutoEndTasks` = 1. With
   * An open comment at the end of the code, no place, "Zeilenumbruch": nothing inserted, the hint about the comment.
   * The only `<body>` pair inside a `<template>` of the head, no place, "Zeilenumbruch": `<br>` behind `<p>Text</p>`, in front of `</html>`; one undo step.
   * The settings in `HKCU\Software\HtmlSchoolEditor` were restored after the check.
-* **NOT MEASURED:** "Bild einfügen" natively (it needs the Windows file chooser; covered in Chromium), pasting natively, scaling at 100 % and 125 %, physical keys and mouse, a re-review of the evidence above.
+* **Codex's release check** (reported by the owner, 2026-12-06; Windows 11 build 26300.10075, WebView2 158.0.4370.61): a Windows x64 Release build of `61978f0` with the version raised to 1.0.2 locally, in a clean checkout without `html-school-editor/`. CTest passed 2 of 2, and the started exe showed 1.0.2. An SVG chosen in the Windows file chooser appeared in the intended paragraph. Ctrl+C and Ctrl+V put it into a second paragraph. One Ctrl+Z restored the code from before the paste, `5&nbsp;km` included. Codex's exe had SHA-256 `39555662dd8fbb98f3b7eed74a9ec88c8181a8727703d8a41b3918bd4c8bd62a`. The release exe is a build of its own from the merge commit, so its hash differs (see the release entry).
+* **NOT MEASURED:** scaling at 100 % and 125 %, physical keys and mouse, school computers and network drives.
 
 ### 1.0.1 (released 2026-12-06): no unneeded `&nbsp;` after Enter in the page view
 
