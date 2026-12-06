@@ -10,7 +10,7 @@ Independently written Joomla extensions: modules, plugins, templates.
 | [`research/legacy-flipbook/`](research/legacy-flipbook/) | Sanitized behaviour analysis of a legacy commercial flipbook module that `mod_pdfbook` replaces | Findings, no original material |
 | [`html-school-editor/`](html-school-editor/) | Offline single-file HTML learning editor for classroom use (stand-alone, not a Joomla extension), with its task brief and acceptance contract | Beta 1.0.0-beta.3 for an accompanied classroom trial ([release](https://github.com/sscheidl/joomex/releases/tag/html-school-editor-v1.0.0-beta.3)); not a final release |
 | [`markup-ninja/`](markup-ninja/) | **Markup Ninja**, the successor of the single-file editor for Windows: native C++ program with the WebView2 engine; pages and pictures load from their real place in the pupil's project folder | **1.0.0**, stable ([release](https://github.com/sscheidl/joomex/releases/tag/markup-ninja-v1.0.0)); pupils edit the code or the page directly; built and measured on Windows; school computers and network drives not yet measured |
-| [`pdf-ninja/`](pdf-ninja/) | **PDF Ninja**, a portable Windows tool to arrange and redact scanned PDFs and make them searchable with offline OCR | **1.1.0**, stable ([release](https://github.com/sscheidl/joomex/releases/tag/pdf-ninja-v1.1.0)) |
+| [`pdf-ninja/`](pdf-ninja/) | **PDF Ninja**, a portable Windows tool to arrange and redact scanned PDFs and make them searchable with offline OCR | [**PDF Ninja 1.1.0 — GitHub release**](https://github.com/sscheidl/joomex/releases/tag/pdf-ninja-v1.1.0) |
 
 Binding rules for this repository, including the publication check: [RULES.md](RULES.md).
 

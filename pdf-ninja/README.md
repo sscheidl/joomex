@@ -3,6 +3,11 @@
 A small offline Windows program to arrange scanned school documents, permanently redact selected areas, and add
 searchable text.
 
+## Download for Windows x64
+
+[Download PDF Ninja 1.1.0 (EXE)](https://github.com/sscheidl/joomex/releases/download/pdf-ninja-v1.1.0/PDF-Ninja.exe)
+ · [GitHub release with source, licenses, and SHA-256 checksums](https://github.com/sscheidl/joomex/releases/tag/pdf-ninja-v1.1.0)
+
 **Version 1.1.0** adds offline OCR for printed German and English. Check every result yourself before passing it on.
 PDF Ninja makes no claim of GDPR compliance or certified anonymization.
 
