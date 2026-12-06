@@ -79,6 +79,24 @@ On that computer Codex found `HKCU\Control Panel\Desktop\AutoEndTasks` = 1. With
 
 ## Corrections
 
+### After 1.0.0 (2026-12-06): no unneeded `&nbsp;` after Enter in the page view
+
+* **Report** (owner, 2026-12-06, screenshot from class): pupils made paragraphs in the page view from plain text lines in the code. Every new paragraph ended in `&nbsp;`, and the next one got one more space of indentation (`<p>\n  Astronomische Phänomene&nbsp;</p>`, `<p>\n   Viele …`, `<p>\n    Themenübersicht&nbsp;</p>` …).
+* **Cause** (reproduced with the mock core in Chromium): Enter in front of a word that starts a line of the code. At the split the editing engine replaces the line break with its indentation by one no-break space at the edge of a part, at the end of the first part or at the start of the second. The cleanup of B3 (`planSplit`, `tidySplit` in `ui/js/visual.js`) left white space alone when a line break of the code stood next to it, and it did not look at text directly in the body or at the end of a link text. So the writer kept the no-break space as `&nbsp;`, or as one more space in front of the line break it restores (`serialize.js`, `emitText`).
+* **Rule now** (`ui/js/visual.js`):
+  * Before the input, the white space at the caret counts up to a written no-break space, line breaks and indentation of the code included.
+  * The text that stays next to it on each side is remembered. After the split each part is cut back to that text, but only if nothing but white space stands between that text and the split. Otherwise nothing changes.
+  * This also covers text directly in the body, the last text of a link or formatting element next to the caret, and a space typed at the end of a link text before Enter (it is taken before `leaveLink` moves the caret).
+  * Unchanged on purpose: a no-break space written in the code stays; so does white space where the page keeps it (`pre`, `pre-wrap` …). The line break and indentation of the code are written by the writer as before, so a paragraph made from a line of plain text stays `<p>\n  Text</p>`. No existing code is cleaned up.
+* **Not changed:** a space typed at the end of a paragraph without Enter (the pupil clicks elsewhere) still stays as `&nbsp;`. The engine needs it while typing, so that the caret stands behind the space. Taking it away when the caret leaves the paragraph would change the code without an edit; it is left to the owner.
+* **Version:** unchanged, `HSE_VERSION` stays `1.0.0` (owner's decision of 2026-12-06). No exe is built for this change.
+* **MEASURED 2026-12-06 without the native program** (Windows 11 build 26300, Node 24.22.1, Playwright 1.62.1 with headless Chromium 151.0.7922.34, mock core):
+  * Interface: 138 tests, 138 pass. The 5 tests of `tests/ui/nbsp.test.mjs` are new: the classroom case (plain text in the body and in one paragraph, caret at the word and in front of the line break); headings, list items and Shift+Enter; links (in front of, behind, a space typed at the end of the link text); written `&nbsp;` next to a split; lines written in the code, split in the page and written on in the code.
+  * Negative control: with `ui/js/visual.js` of 1.0.0 (`79c5bb1`), all 5 new tests fail.
+  * `node tools/check-resources.mjs`: ok.
+  * Publication check with the private deny-list: 523 files, 41 deny-list terms, 0 findings.
+* **NOT MEASURED:** the native program with WebView2, the CMake build and `ctest` for this change, and a check in a disposable checkout without `html-school-editor/`.
+
 ### 1.0.0 (released 2026-12-06): placement checks for assisted insertions (issue #63)
 
 * **Owner's decision** (2026-12-05, issue #63): pupils may hand in wrong or broken code, and finding and correcting it is their task. The editor lets them correct it in both views. It never corrects broken code, and it must never itself be the cause of defective code, because pupils must not get a worse mark for that. beta.9 is dropped: the next version is the release 1.0.0.
