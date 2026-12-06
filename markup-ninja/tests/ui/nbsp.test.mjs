@@ -187,6 +187,32 @@ test('native check: Enter in plain text in front of a paragraph of the code leav
   assert.deepEqual(ui.errors, []);
 });
 
+test('Enter in plain text in front of other blocks of the code: the split ends at the text, the blocks stay behind it', async () => {
+  // review of PR #67, P3 (also in 1.0.0): the engine moved an <address> behind the text into the new paragraph, and
+  // reading the code back made an empty paragraph from the </p>. The rule is the one of the HTML parser: every
+  // element whose start tag ends a <p> stays a sibling behind the new paragraph, followed by all after it.
+  const blocksBehind = [
+    ['  Alpha\n  Beta\n  <address>Kontakt</address>\n', '\n  <p>\n  Alpha</p>\n  <p>\n  Beta\n  </p><address>Kontakt</address>\n', ['address']],
+    ['  Alpha\n  Beta\n  <address>Kontakt</address>\n  <p>Ende</p>\n', '\n  <p>\n  Alpha</p>\n  <p>\n  Beta\n  </p><address>Kontakt</address>\n  <p>Ende</p>\n', ['address', 'p']],
+    ['  Alpha\n  Beta\n  <details><summary>Mehr</summary>Text</details>\n', '\n  <p>\n  Alpha</p>\n  <p>\n  Beta\n  </p><details><summary>Mehr</summary>Text</details>\n', ['details']],
+    ['  Alpha\n  Beta\n  <form><fieldset>Name</fieldset></form>\n', '\n  <p>\n  Alpha</p>\n  <p>\n  Beta\n  </p><form><fieldset>Name</fieldset></form>\n', ['div']], // the page shows a <form> as a stand-in <div> (project.js); the code keeps <form>
+  ];
+  for (const [code, want, after] of blocksBehind) {
+    const ui = await openPage(code);
+    await caret(ui, 'Beta');
+    await ui.page.keyboard.press('Enter');
+    const text = await body(ui);
+    assert.equal(text, want, code);
+    assert.equal(text.match(/<p>/g).length, text.match(/<\/p>/g).length, 'as many <p> as </p>: ' + code);
+    const kids = await ui.frame.locator('body').evaluate((b) => Array.from(b.children, (k) => k.localName + ':' + k.textContent.trim()));
+    assert.deepEqual(kids.slice(0, 2), ['p:Alpha', 'p:Beta'], code);
+    assert.deepEqual(kids.slice(2).map((k) => k.split(':')[0]), after, code);
+    assert.equal(await ui.frame.locator('p:empty').count(), 0, 'no empty paragraph: ' + code);
+    assert.deepEqual(ui.errors, []);
+    await ui.page.close();
+  }
+});
+
 test('switching between the code and the page: lines written in the code, split in the page, written on in the code', async () => {
   const ui = await openPage(PLAIN);
   // a line added in the code shows in the page

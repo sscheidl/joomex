@@ -18,6 +18,10 @@ const ALIGN = ['left', 'center', 'right', 'justify'];
 const SEEN = 'img, svg, video, audio, iframe, object, embed, input, select, textarea, button, hr, [data-se-box]';
 const LINK = new Set(['a']);
 const INLINE_FORMAT = new Set(['b', 'strong', 'i', 'em', 'u', 's', 'strike', 'sup', 'sub', 'mark', 'span', 'font']);
+// Elements whose start tag ends an open <p> when the HTML parser reads the code: the blocks of serialize.js and the
+// other ones of the HTML standard. Inside a paragraph of the page they would read back as a different page (review
+// of PR #67, P3: an <address> gave an empty paragraph from the closing tag).
+const ENDS_P = new Set([...BLOCKS, 'address', 'center', 'details', 'dialog', 'dir', 'fieldset', 'form', 'hgroup', 'listing', 'menu', 'plaintext', 'search', 'summary', 'xmp']);
 // A colour of the palette's grid or of the colour dialog, as the editor writes it (see keepHexColors).
 const HEX_COLOR = /^color: #[0-9a-f]{6}$/;
 // The size of a new picture in percent of the width, as the size step writes it (see insertPicture).
@@ -586,14 +590,16 @@ export function createVisualEditor(els, editor, actions) {
   // Enter in text directly in the body: the engine puts the rest of that text into a new paragraph and moves the
   // blocks behind it into that paragraph as well (a <p> of the code inside the new <p>). HTML cannot hold that: the
   // code got a nested <p> and a closing tag too many (found with the native check, 2026-12-06; also in 1.0.0).
-  // Those blocks go back behind the new paragraph, as they stood in the code.
+  // Those blocks go back behind the new paragraph, as they stood in the code: the new paragraph ends at the text of
+  // the caret, at the first element that ends a <p> in the code (ENDS_P), and that element and all after it stay
+  // siblings behind it (review of PR #67, P3, for <address> and the other non-BLOCKS ones).
   function unnestBlocks() {
     const range = getRange(doc);
     if (!range) return;
     const block = blockOf(range.startContainer, doc.body);
     if (block === doc.body || block.parentNode !== doc.body || block.localName !== 'p' || info.has(block)) return;
     const kids = Array.from(block.childNodes);
-    const first = kids.findIndex((k) => k.nodeType === 1 && BLOCKS.has(k.localName));
+    const first = kids.findIndex((k) => k.nodeType === 1 && ENDS_P.has(k.localName));
     if (first < 0) return;
     const keep = saveCaret();
     const after = block.nextSibling;
