@@ -1,8 +1,6 @@
 # Status
 
-**Next version:** 1.0.0, the first release version (owner's decision of 2026-12-05, issue #63), in development on a branch, not built for Windows, not reviewed: an assisted insertion is never the cause of a defect in the pupil's code (see Corrections, 1.0.0).
-
-**Current version:** 1.0.0-beta.8, released (PR #54, measured on Windows 2026-12-04; merged and released before the independent review by the owner's decision; Codex's review afterwards: ACCEPTED, see 1.0.0-beta.8). Assisted insertions (pictures, new links, tables, line breaks, pictures and links from the editor's clipboard) no longer put markup outside the `<body>` of the code (issue #52, see Corrections). It builds on 1.0.0-beta.7, in which the page view keeps source-mapped content editable when the browser relocates malformed markup, and it can cut, copy and paste whole links and pictures. The 1.0.0-beta.6 migration remains a separate change. See [module origins](MODULE_ORIGINS.md).
+**Current release:** [1.0.0](https://github.com/sscheidl/joomex/releases/tag/markup-ninja-v1.0.0), 2026-12-06, merge commit `995099c730aab99e7fe599652e979ecd179128f4` (PR #64). `MarkupNinja.exe` for Windows x64 is 1,351,168 bytes. SHA-256 `991dbbbebe5c6a91d3a463a55a681af43aa91589fada386210015fa3bc877f8e`. All five GitHub asset digests matched the local files. See the 1.0.0 entry below for test results and the independent post-release review of [#63](https://github.com/sscheidl/joomex/issues/63).
 
 **Published pre-release:** [1.0.0-beta.8](https://github.com/sscheidl/joomex/releases/tag/markup-ninja-v1.0.0-beta.8), 2026-12-04, merge commit `a751ae0b3a02706c2a86d466197d461951fab73b` (PR #54). `MarkupNinja.exe` 1,344,512 bytes, SHA-256 `45c3d14712eab5ad08741d68938dd507fb143b03e2e37849d0468b6ec4b201b8`; the downloaded assets match `SHA256SUMS.txt`. Published by the owner's decision before the independent review; Codex's review afterwards accepted it (issue #52). The previous pre-release is [1.0.0-beta.5](https://github.com/sscheidl/joomex/releases/tag/markup-ninja-v1.0.0-beta.5) (2026-11-30, `acea46a`).
 
@@ -81,7 +79,7 @@ On that computer Codex found `HKCU\Control Panel\Desktop\AutoEndTasks` = 1. With
 
 ## Corrections
 
-### 1.0.0 (in development, 2026-12-05): an insertion never causes a defect (issue #63)
+### 1.0.0 (released 2026-12-06): placement checks for assisted insertions (issue #63)
 
 * **Owner's decision** (2026-12-05, issue #63): pupils may hand in wrong or broken code, and finding and correcting it is their task. The editor lets them correct it in both views. It never corrects broken code, and it must never itself be the cause of defective code, because pupils must not get a worse mark for that. beta.9 is dropped: the next version is the release 1.0.0.
 * **Finding** (Codex's review of beta.8, edge cases; reproduced with `placeFor` of `a751ae0`): a chosen place was used whenever it lay in the body content and outside tags. So beta.8 wrote:
@@ -112,11 +110,14 @@ On that computer Codex found `HKCU\Control Panel\Desktop\AutoEndTasks` = 1. With
   * CMake build without warnings, `ctest` 2 of 2 (core 129 checks, `resource_boundary`), `node tools/check-resources.mjs`: ok.
   * In a disposable checkout of the commit with `html-school-editor/` removed: `insert-fits`, `insert-place` and `boundary` tests, 19 of 19 pass. The full suite was not run there.
   * Publication check with the generic rules: 522 files, 0 findings. The private deny-list is not available here.
-* **NOT MEASURED:**
-  * Windows: release and test build, the native WebView2 checks, the exe hash;
-  * the publication check with the private deny-list;
-  * an independent review;
-  * still open from beta.8: real scaling at 100 % and 125 %, school computers and network drives, pasting from other programs.
+* **MEASURED 2026-12-06 on Windows x64** (build 26300.10075, WebView2 158.0.4370.61, Visual Studio 2022, Node 24.22.1, Playwright 1.62.1): fresh Release and test builds of `995099c` without `html-school-editor/`. Both passed 2/2 CTest targets (129 core checks and the resource boundary check). All 133 UI tests with the mock core passed. The test executable SHA-256 was `c77ad8f2aebc6872371391283369563faddf82b075a4aff828c1fe78ca0e72b0`.
+  * Native smoke on the test build: a new link without a caret went to the body end and could be undone. Visual typing saved exact UTF-8/CRLF text. The picture command declined an insertion with an open table and left source editing available.
+  * Publication: the source scan passed with 0 findings in 522 files and 41 private deny-list terms. The standard `--zip` checker did not recognize the Markup Ninja package format. The owner approved release after a separate check of the archive inventory, the executable and licences, all checksums, and the same deny-list. That check reported 0 findings.
+* **Independent post-release review, 2026-12-06, `995099c`: FOLLOW-UP NEEDED.** With Chromium 151 and the mock core, 26 targeted regression tests passed. Separate probes confirmed that an image requested between `<tr>` and `<td>`, inside `&nbsp` without a semicolon, or over parts of two elements goes to the body end and keeps the original markup. Undo restored the exact source. The following findings remain in [#63](https://github.com/sscheidl/joomex/issues/63) for 1.0.1.
+  * **P2, direct link command in the page view.** With the caret at the start of `<ul><li>Vogel</li></ul>` in the page view, the Link command writes `<a>` as a direct child of `<ul>`. With the text `Vor<button type="button">Taste</button>Nach` selected in a paragraph, the same command wraps the button in the link. Both results were reproduced in native WebView2, with exact one-step undo. The direct visual path accepts a mapped range and checks for existing links, while the result can still violate the parent's content model or contain an interactive descendant. Validate the new link and its children before committing the source. `ui/js/visual.js:593` and `ui/js/shared/commands.js:362`. [HTML list model](https://html.spec.whatwg.org/multipage/grouping-content.html#the-ul-element) and [HTML link model](https://html.spec.whatwg.org/multipage/text-level-semantics.html#the-a-element).
+  * **P2, fallback can report an insertion into an invisible position.** Open `<!doctype html><title>T</title><p>Text</p><!-- open` with no chosen position and insert a picture. The tag is appended inside the comment, and the editor reports success. With `<head><template><body><p>Vorlage</p></body></template></head>` as the only literal body pair and a paragraph after the head, it inserts inside the inactive template. Both were reproduced with the mock core and Chromium's parsed document, which showed no new image in the body. One Undo restored the exact source. At the fallback, verify that the body belongs to the document and that the insertion actually produces the intended element there. `ui/js/insertplace.js:30`, `ui/js/insertplace.js:49`, and `ui/js/insertplace.js:127`.
+  * With an explicit `<body>` and an omitted closing tag, pasting a link at a mapped visual caret still inserts it. The code-picture path refused an ambiguous body. This is the view difference recorded as optional in the owner's [#63 decision](https://github.com/sscheidl/joomex/issues/63#issuecomment-7444288250).
+* **NOT MEASURED:** full native Windows acceptance, real scaling at 100% and 125%, school computers and network drives, and pasting from other programs.
 
 ### After 1.0.0-beta.8 (2026-12-05): resource boundary checks (issue #40)
 
