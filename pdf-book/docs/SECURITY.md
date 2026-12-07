@@ -4,11 +4,11 @@ Status: 2026-11-12 (0.1.0-alpha.3). Binding target requirements from the owner's
 
 ## Starting point (legacy module)
 
-The legacy commercial module bundles PDF.js 1.10.100, jQuery 1.11.0 and Three.js r81. Mozilla lists PDF.js up to and including 4.1.392 as affected by [CVE-2024-4367](https://github.com/mozilla/pdf.js/security/advisories/GHSA-wgrm-67xf-hhpq); 4.2.67 contained the fix at the time. This is not a recommendation to use that version. With eval support enabled, a crafted PDF can run JavaScript in the context of the embedding page. The examined inline call of the legacy module lacks the documented countermeasure, and the bundled library defaults to `true`.
+The legacy commercial module bundles outdated libraries, among them a PDF.js release that predates current security fixes such as the one for [CVE-2024-4367](https://github.com/mozilla/pdf.js/security/advisories/GHSA-wgrm-67xf-hhpq) (with eval support enabled, a crafted PDF can run JavaScript in the context of the embedding page). The detailed observations on the legacy package stay in the local analysis case.
 
-This is a risk assessment based on version and source evidence. The live site, possible local changes, CSP and actual exploitability were not tested. No malicious PDF was run.
+This is a risk assessment based on version and source evidence. Actual exploitability was not tested. No malicious PDF was run.
 
-Other documented renewal points: settings interpolated directly into JavaScript/HTML, custom JavaScript emitted verbatim, outdated Joomla classes, a vendor update endpoint, missing CMap files. The new development replaces these mechanisms. Evidence: [legacy findings](../../research/legacy-flipbook/FINDINGS.md).
+Other renewal points: output encoding of settings, settings that contain script, outdated Joomla classes, a vendor update endpoint, missing CMap files. The new development replaces these mechanisms. Evidence: [legacy findings](../../research/legacy-flipbook/FINDINGS.md).
 
 ## Threat model
 
