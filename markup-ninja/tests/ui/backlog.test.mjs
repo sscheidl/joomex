@@ -1,5 +1,5 @@
-// Release 1.0.3: findings B-1 and B-2 of docs/BACKLOG.md. MOCK of the C++ core as in ui.test.mjs. Both tests
-// failed against the interface of 1.0.2 before the correction (negative control, see docs/STATUS.md).
+// Release 1.0.3: findings B-1, B-2, B-4 and B-5 of docs/BACKLOG.md. MOCK of the C++ core as in ui.test.mjs. All
+// tests failed against the interface of 1.0.2 before the correction (negative control, see docs/STATUS.md).
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { chromium, openUi, b64, PROJECT } from './harness.mjs';
@@ -25,6 +25,33 @@ async function caret(ui, selector, at, n = 0) {
     el.ownerDocument.getSelection().setBaseAndExtent(el.firstChild, a, el.firstChild, a);
   }, at);
 }
+// The caret at the end of the visible text of the `n`th list item (in an empty item: at its start).
+async function caretAtItemEnd(ui, n) {
+  await ui.frame.locator('li').nth(n).evaluate((el) => {
+    el.ownerDocument.defaultView.focus();
+    el.ownerDocument.body.focus();
+    const t = el.firstChild, sel = el.ownerDocument.getSelection();
+    if (!t) { sel.setBaseAndExtent(el, 0, el, 0); return; }
+    const at = t.data.replace(/[ \t\n\f\r]+$/, '').length;
+    sel.setBaseAndExtent(t, at, t, at);
+  });
+}
+const HEAD = '<!DOCTYPE html>\r\n<title>T</title>\r\n';
+// Opens HEAD + body, presses Enter `enters` times at the end of item `n`, types "Neu"; returns the code (LF) and
+// the code after one undo step.
+async function leaveList(body, n, enters = 2) {
+  const ui = await openPage(HEAD + body);
+  await caretAtItemEnd(ui, n);
+  for (let i = 0; i < enters; i++) await ui.page.keyboard.press('Enter');
+  await ui.page.keyboard.type('Neu');
+  const code = (await ui.text()).slice(lf(HEAD).length);
+  const nested = await ui.frame.locator('ul > ul, ul > ol, ol > ul, ol > ol').count();
+  await ui.page.keyboard.press('Control+z');
+  const undone = (await ui.text()).slice(lf(HEAD).length);
+  assert.deepEqual(ui.errors, []);
+  return { code, nested, undone };
+}
+const lf = (s) => s.replace(/\r\n/g, '\n');
 const unsaved = async (ui) => (await ui.last('unsaved')).value;
 
 test('B-1: a typed title counts as unsaved for logoff until it is taken in or put back', async () => {
@@ -71,4 +98,39 @@ test('B-2: leaving a list with Enter twice leaves no line of spaces in the list'
     assert.deepEqual(ui.errors, []);
   }
 });
-const lf = (s) => s.replace(/\r\n/g, '\n');
+
+test('B-4: Enter twice in a middle item splits the list without an indented closing tag', async () => {
+  const cases = [
+    ['<ul>\r\n  <li>Eins</li>\r\n  <li>Zwei</li>\r\n</ul>\r\n<p>Ende</p>\r\n', 0,
+      '<ul>\n  <li>Eins</li>\n</ul>\n<p>Neu</p>\n<ul>\n  <li>Zwei</li>\n</ul>\n<p>Ende</p>\n'],
+    ['<ol>\r\n  <li>Eins</li>\r\n  <li>Zwei</li>\r\n  <li>Drei</li>\r\n</ol>\r\n', 1,
+      '<ol>\n  <li>Eins</li>\n  <li>Zwei</li>\n</ol>\n<p>Neu</p>\n<ol>\n  <li>Drei</li>\n</ol>\n'],
+  ];
+  for (const [body, n, expected] of cases) {
+    const { code, undone } = await leaveList(body, n);
+    assert.equal(code, expected);
+    assert.equal(undone, lf(body), 'one undo step gives the code back');
+  }
+});
+
+test('B-5: Enter twice in an inner list makes an item of the outer list, never a list directly in a list', async () => {
+  const cases = [
+    // the last inner item, written compactly and written with indentation, with an outer item behind it
+    ['<ol>\r\n  <li>Eins</li>\r\n  <li>Drei<ul>\r\n    <li>Tief</li>\r\n  </ul></li>\r\n</ol>\r\n', 2, 2,
+      '<ol>\n  <li>Eins</li>\n  <li>Drei<ul>\n    <li>Tief</li>\n  </ul></li>\n  <li>Neu</li>\n</ol>\n'],
+    ['<ol>\r\n  <li>Drei\r\n    <ul>\r\n      <li>Tief</li>\r\n    </ul>\r\n  </li>\r\n  <li>Vier</li>\r\n</ol>\r\n', 1, 2,
+      '<ol>\n  <li>Drei\n    <ul>\n      <li>Tief</li>\n    </ul>\n  </li>\n  <li>Neu</li>\n  <li>Vier</li>\n</ol>\n'],
+    // a middle inner item: the items behind it stay inner items, now of the new item
+    ['<ol>\r\n  <li>Drei<ul>\r\n    <li>A</li>\r\n    <li>B</li>\r\n  </ul></li>\r\n</ol>\r\n', 1, 2,
+      '<ol>\n  <li>Drei<ul>\n    <li>A</li>\n  </ul></li>\n  <li>Neu\n    <ul><li>B</li></ul>\n  </li>\n</ol>\n'],
+    // the only inner item, already empty: the inner list goes
+    ['<ol>\r\n  <li>Drei\r\n    <ul>\r\n      <li></li>\r\n    </ul>\r\n  </li>\r\n</ol>\r\n', 1, 1,
+      '<ol>\n  <li>Drei\n  </li>\n  <li>Neu</li>\n</ol>\n'],
+  ];
+  for (const [body, n, enters, expected] of cases) {
+    const { code, nested, undone } = await leaveList(body, n, enters);
+    assert.equal(code, expected);
+    assert.equal(nested, 0, 'no list directly inside a list in the page');
+    assert.equal(undone, lf(body), 'one undo step gives the code back');
+  }
+});

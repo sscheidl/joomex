@@ -646,17 +646,21 @@ export function createVisualEditor(els, editor, actions) {
   // Enter in an empty list item ends the list: the engine takes the item out and joins the white space in front of
   // it with the white space behind it. The code kept the indentation of the item as a line of spaces in the list
   // ("  <li>Zwei</li>\n  \n</ul>"; BACKLOG.md, B-2). The white space in front of the item goes with it, so the
-  // list ends as it did before the item was added. Only that joined white space changes, nothing else of the code.
-  let leftItem = null;  // { item, before, after, a, b }: the empty item and the white space around it (planLeaveList)
+  // list ends as it did before the item was added. In a middle item the engine splits the list in two, and the
+  // first part kept the indentation of the next item in front of its closing tag ("  </ul>"; B-4); it gets the
+  // white space the list ended with. Only that white space changes, nothing else of the code. A new text node takes
+  // the place of the old one: for a changed text node of the code, the writer keeps the white space of the code.
+  const emptyItem = (item) => !/[^ \t\n\f\r]/.test(item.textContent) && !item.querySelector(SEEN);
+  let leftItem = null;  // { item, before, after, a, b, end }: the empty item and the white space around it (planLeaveList)
   function planLeaveList() {
     leftItem = null;
     const range = getRange(doc);
     if (!range || !range.collapsed) return;
     const item = closestTag(range.startContainer, doc.body, LIST_ITEM);
-    if (!item || !LISTS.has(item.parentNode.localName) || /[^ \t\n\f\r]/.test(item.textContent) || item.querySelector(SEEN)) return;
-    const before = item.previousSibling, after = item.nextSibling;
+    if (!item || !LISTS.has(item.parentNode.localName) || !emptyItem(item)) return;
+    const before = item.previousSibling, after = item.nextSibling, last = item.parentNode.lastChild;
     if (!blankText(before) || !blankText(after)) return;
-    leftItem = { item, before, after, a: before.data, b: after.data };
+    leftItem = { item, before, after, a: before.data, b: after.data, end: blankText(last) ? last.data : null };
   }
   function joinListSpace() {
     const plan = leftItem;
@@ -664,7 +668,55 @@ export function createVisualEditor(els, editor, actions) {
     if (!plan || plan.item.isConnected) return;
     const { before, after } = plan;
     if (before.nextSibling === after && before.data === plan.a && after.data === plan.b) before.remove();  // now next to each other
-    else for (const t of [before, after]) if (t.isConnected && t.data === plan.a + plan.b) { t.data = plan.b; return; }  // already joined
+    else if (before.isConnected && before.data === plan.a && !before.nextSibling && LISTS.has(before.parentNode.localName)
+      && after.parentNode !== before.parentNode && plan.end !== null) before.replaceWith(plan.end);  // the list was split
+    else for (const t of [before, after]) if (t.isConnected && t.data === plan.a + plan.b) { t.replaceWith(plan.b); return; }  // already joined
+  }
+
+  // Enter in an empty item of an inner list (B-5): the engine moved the inner list out of the item that holds it,
+  // so the code got a <ul> directly inside the outer list, which HTML does not allow. The editor does this step
+  // itself, as word processors do: the empty item goes (with the white space in front of it, as above), and a new
+  // item follows the outer item, indented as that item is. Items behind the empty one stay inner items: they move
+  // into a list of the same kind inside the new item. Returns true if it did the step.
+  function leaveInnerList() {
+    const range = getRange(doc);
+    if (!range || !range.collapsed) return false;
+    const item = closestTag(range.startContainer, doc.body, LIST_ITEM);
+    const list = item?.parentNode, outer = list?.parentNode;
+    if (!item || !LISTS.has(list.localName) || outer.localName !== 'li' || !LISTS.has(outer.parentNode.localName)) return false;
+    if (!emptyItem(item) || !isEditableAt(item) || !isEditableAt(outer.parentNode)) return false;
+    const end = blankText(list.lastChild) ? list.lastChild.data : null;
+    const before = item.previousSibling;
+    if (blankText(before) && blankText(item.nextSibling)) before.remove();
+    let rest = null;
+    if (item.nextElementSibling) {  // the items behind it, with their white space
+      rest = doc.createElement(list.localName);
+      for (const { name, value } of Array.from(list.attributes)) if (name !== 'id' && name !== 'start') rest.setAttribute(name, value);
+      while (item.nextSibling) {
+        const n = item.nextSibling;
+        if (blankText(n)) n.remove(); else rest.appendChild(n);  // the writer indents the moved items anew
+      }
+      if (end !== null) list.appendChild(doc.createTextNode(end));
+    }
+    item.remove();
+    if (!list.firstElementChild) {  // it was the only item: the inner list goes too, with the white space in front of it
+      const prev = list.previousSibling, space = prev?.nodeType === 3 ? /[ \t\n\f\r]*$/.exec(prev.data)[0].length : 0;
+      if (space) prev.replaceWith(prev.data.slice(0, prev.data.length - space));  // new text: the writer lays it out
+      list.remove();
+    }
+    const fresh = doc.createElement('li');
+    fresh.appendChild(rest || doc.createElement('br'));
+    const parent = outer.parentNode, next = outer.nextSibling;
+    if (blankText(outer.previousSibling)) parent.insertBefore(doc.createTextNode(outer.previousSibling.data), next);
+    parent.insertBefore(fresh, next);
+    doc.getSelection().setBaseAndExtent(fresh, 0, fresh, 0);
+    commit('vis-type');
+    const at = rest && getRange(doc), li = at && closestTag(at.startContainer, doc.body, LIST_ITEM);
+    if (li && !/[^ \t\n\f\r]/.test(li.firstChild?.nodeType === 3 ? li.firstChild.data : 'x') && LISTS.has(li.firstElementChild?.localName)) {
+      caretPad = li.insertBefore(doc.createElement('br'), li.firstChild);  // a line for the caret in front of the
+      doc.getSelection().collapse(li, 0);                                   // inner list; it goes with the next change
+    }
+    return true;
   }
 
   // Enter at the end of a link: the new paragraph is not part of the link. The caret goes behind the link
@@ -1050,6 +1102,8 @@ export function createVisualEditor(els, editor, actions) {
       } else if (type === 'insertParagraph' && secondEmptyParagraph()) {
         e.preventDefault();
         actions.message('Hier ist schon ein leerer Absatz. Schreib zuerst etwas hinein.');
+      } else if (type === 'insertParagraph' && leaveInnerList()) {
+        e.preventDefault();
       } else if (type === 'insertParagraph' || type === 'insertLineBreak') {
         const typed = typedBeforeCaret();  // before leaveLink moves the caret behind the link
         if (type === 'insertParagraph') { leaveLink(); planLeaveList(); }

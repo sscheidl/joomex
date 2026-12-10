@@ -1,8 +1,8 @@
 # Backlog after 1.0.2
 
 Ideas and findings for the Windows program that are recorded but **not started**, unless an entry says otherwise.
-The owner decides (2026-12-10: no further development unless new defects appear; the same day: B-1 and B-2 corrected
-as 1.0.3, see [STATUS.md](STATUS.md)). Every entry says what was observed and how.
+The owner decides (2026-12-10: no further development unless new defects appear; the same day: B-1, B-2, B-4 and
+B-5 corrected as 1.0.3, see [STATUS.md](STATUS.md)). Every entry says what was observed and how.
 
 ## Ideas
 
@@ -67,19 +67,27 @@ space in front of the left item goes with it, and the list ends as it did before
 and `joinListSpace` in `ui/js/visual.js`). A blank line the pupil wrote in the list stays. Measured with the mock
 core in Chromium; the Windows program: NOT MEASURED.
 
-### B-4 Enter twice in a middle item: the closing tag is indented (cosmetic; found 2026-12-10, also in 1.0.2)
+### B-4 Enter twice in a middle item: the closing tag is indented (cosmetic; also in 1.0.2; corrected in 1.0.3)
 
 Enter twice at the end of a list item that is not the last one splits the list in two around a new paragraph. The
 first list then ends with `  </ul>` instead of `</ul>`: the indentation of the next item stays behind. Seen with the
-mock core in Chromium while correcting B-2; not corrected.
+mock core in Chromium while correcting B-2.
 
-### B-5 Enter twice in the last item of an inner list puts a list directly into a list (found 2026-12-10, also in 1.0.2)
+**Corrected in 1.0.3:** the first part gets the white space the list ended with (`joinListSpace` in
+`ui/js/visual.js`). Measured with the mock core in Chromium; the Windows program: NOT MEASURED.
+
+### B-5 Enter twice in an inner list puts a list directly into a list (also in 1.0.2; corrected in 1.0.3)
 
 `<ol>` … `<li>Drei<ul><li>Tief</li></ul></li>` `</ol>`, Enter twice at the end of "Tief", then typing "Neu": the engine
 moves the inner `<ul>` out of its item and makes a new item in the outer list. The code becomes `<li>Drei</li>`,
 `<ul>` … `</ul>`, `<li>Neu</li>`: a `<ul>` directly inside the `<ol>`, which HTML does not allow. Seen with the mock
-core in Chromium while correcting B-2; the Windows program: NOT MEASURED. Not corrected: it needs a rule for where
-the inner list goes, which is a decision. Nested lists are rare in class.
+core in Chromium while correcting B-2. A middle item of an inner list gave the same, with the inner list cut in two.
+
+**Corrected in 1.0.3** with the owner's rule of 2026-12-10, as word processors do it: the inner list stays in its
+item, and the new item follows that item in the outer list, indented as it is (`leaveInnerList` in
+`ui/js/visual.js`; the editor does this step itself instead of the engine). Items behind the empty one stay inner
+items, now of the new item. If the empty item was the only inner item, the inner list goes. Measured with the mock
+core in Chromium; the Windows program: NOT MEASURED.
 
 ### B-3 Bold without a selection (usability, works as built)
 

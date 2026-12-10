@@ -79,16 +79,19 @@ On that computer Codex found `HKCU\Control Panel\Desktop\AutoEndTasks` = 1. With
 
 ## Corrections
 
-### 1.0.3 (2026-12-10): two small findings of the backlog
+### 1.0.3 (2026-12-10): four small findings of the backlog
 
 * **Decision** (owner, 2026-12-10): correct the small findings of [BACKLOG.md](BACKLOG.md) as 1.0.3, without a larger test campaign and without a Codex review this time. `HSE_VERSION` is `1.0.3`.
-* **B-1, a typed title at logoff** (`ui/js/visual.js:1149`, `ui/js/main.js:312`, `:867`): a title typed in the title field and not yet confirmed now counts as unsaved in the report to the core (`reportUnsaved`), which the core uses for its question at a Windows logoff. The report follows the field on every input, on Enter and on Escape. The display "gespeichert" / "nicht gespeichert" still follows the code only. The close button already asked (`settlePage`).
-* **B-2, leaving a list** (`ui/js/visual.js:651`, `:661`, `:1055`, `:1061`): Enter twice at the end of a list left a line of spaces before `</ul>`. The engine takes the empty item out, and the white space in front of it and behind it came together. Now the white space in front of the left item goes with it. A blank line the pupil wrote in the list stays.
-* **B-3** (bold without a selection) is unchanged: it works as built. B-4 and B-5 were found while correcting B-2, are also in 1.0.2 and are not corrected (BACKLOG.md).
+* **B-1, a typed title at logoff** (`ui/js/visual.js:1203`, `ui/js/main.js:312`, `:867`): a title typed in the title field and not yet confirmed now counts as unsaved in the report to the core (`reportUnsaved`), which the core uses for its question at a Windows logoff. The report follows the field on every input, on Enter and on Escape. The display "gespeichert" / "nicht gespeichert" still follows the code only. The close button already asked (`settlePage`).
+* **B-2, leaving a list** (`ui/js/visual.js:655`, `:665`, `:1109`, `:1115`): Enter twice at the end of a list left a line of spaces before `</ul>`. The engine takes the empty item out, and the white space in front of it and behind it came together. Now the white space in front of the left item goes with it. A blank line the pupil wrote in the list stays.
+* **B-4, leaving a list in the middle** (same place): the first part of a split list ended with `  </ul>`; it now gets the white space the list ended with. Found while correcting B-2, also in 1.0.2.
+* **B-5, leaving an inner list** (`ui/js/visual.js:681`, `:1105`): Enter twice in an inner list moved that list out of its item, so the code got a `<ul>` directly in the `<ol>`, which HTML does not allow. Found while correcting B-2, also in 1.0.2. Owner's rule of 2026-12-10: as word processors do it, the inner list stays in its item and the new item follows in the outer list. The editor does this step itself instead of the engine; items behind the empty one stay inner items of the new item, and an inner list whose only item was the empty one goes. One undo step gives the code back.
+* **B-3** (bold without a selection) is unchanged: it works as built.
+* A changed text node of the code keeps the code's own white space in the writer (`engineTidied` in `serialize.js`). The corrections therefore replace such a white space node with a new one instead of changing it.
 * **MEASURED 2026-12-10 without the native program** (Linux container, Node 22.23.5, Playwright 1.63.0 with headless Chromium 158.0.8127.88, mock core):
-  * The 2 tests of `tests/ui/backlog.test.mjs` are new: B-1 (typing, Escape, Enter, saving) and B-2 (`<ul>` and `<ol>`, a blank line of the pupil kept, undo).
-  * Negative control: with `ui/js/main.js` and `ui/js/visual.js` of 1.0.2 (`dde7c1b`), both fail.
-  * Interface, one file after the other: 148 tests, 147 pass. W9 of `tests/ui/wishes.test.mjs` fails here with the code of 1.0.2 as well: the click on the picture times out because the picture of the mock project is not visible in this container's Chromium. It passed on Windows for 1.0.2, and the changes do not touch pictures.
+  * The 4 tests of `tests/ui/backlog.test.mjs` are new: B-1 (typing, Escape, Enter, saving), B-2 (`<ul>` and `<ol>`, a blank line of the pupil kept, undo), B-4 (two lists) and B-5 (the last inner item written compactly and with indentation, a middle inner item, the only inner item; no list directly in a list in the page; one undo step).
+  * Negative control: with `ui/js/main.js` and `ui/js/visual.js` of 1.0.2 (`dde7c1b`), all 4 fail.
+  * Interface, one file after the other: 150 tests, 149 pass. W9 of `tests/ui/wishes.test.mjs` fails here with the code of 1.0.2 as well: the click on the picture times out because the picture of the mock project is not visible in this container's Chromium. It passed on Windows for 1.0.2, and the changes do not touch pictures.
   * Run in parallel (Node's default), `backlog` and `beta2` each failed once more under load and passed when run alone.
   * `node tools/check-resources.mjs`: ok.
 * **NOT MEASURED:** the Windows build and the native program (see the release entry when it exists), logoff on Windows, scaling, school computers.
