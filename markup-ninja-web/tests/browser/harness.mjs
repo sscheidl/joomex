@@ -10,6 +10,7 @@ import path from 'node:path';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 import { unzipSync } from '../../media/vendor/fflate/browser.js';
+import { MOODLE_DENIED } from '../../tools/moodle-rules.mjs';
 
 const require = createRequire(import.meta.url);
 export const playwright = require('playwright');
@@ -68,6 +69,8 @@ export async function openContext(browser, { viewport = { width: 1280, height: 8
       try { opts = JSON.parse(url.searchParams.get('opts') || '{}'); } catch { /* none */ }
       return route.fulfill({ status: 200, contentType: 'text/html', body: playerPage(url.searchParams.get('src') || CONTENT + 'index.html', opts) });
     }
+    // as Moodle's recommended web server rules (and Mebis): addresses with /vendor/, /fixtures/, readme … are refused
+    if (url.origin === LMS && MOODLE_DENIED.test(url.pathname)) { refused.push(url.href); return route.fulfill({ status: 404, body: '' }); }
     if (url.origin === LMS && url.pathname.startsWith(new URL(CONTENT).pathname)) {
       const rel = decodeURIComponent(url.pathname.slice(new URL(CONTENT).pathname.length));
       const file = path.join(dir, rel);

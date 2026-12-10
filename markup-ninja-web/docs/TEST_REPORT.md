@@ -6,7 +6,7 @@ Date of the measurements: 2026-12-10.
 
 | File | Size | SHA-256 |
 | --- | --- | --- |
-| `markup-ninja-scorm-1.0.0.zip` | 195 596 bytes | `bd4f06b22c9eafa246ca9e2a60c76119186c193b01101b69b8340d902c1b3df9` |
+| `markup-ninja-scorm-1.0.0.zip` | 195 600 bytes | `6fd519e164a4fbf5d3765674f3173ac88208bc673f9faf3212d5a3d3b799b36b` |
 | `markup-ninja-beispielprojekt-1.0.0.zip` | 6 531 bytes | `affee6123cc5ae5a62079746be22403411e9adce4c08b1c65184dd40d239267e` |
 
 Both were built with `node tools/build.mjs`; two builds gave the same bytes (`verify-package.mjs --rebuild`), and a
@@ -26,7 +26,7 @@ browser tests unpack exactly this SCORM ZIP into a new temporary folder and run 
 | Network | None: the harness answers the requests of `lms.test` itself and refuses and records every other request. |
 
 Command: `npm test` (= build, `verify-package`, unit tests, browser tests). Result: **52 of 52 tests passed** (15 unit, 37 browser),
-`verify-package`: **571 of 571 checks passed** (573 with `--rebuild`). Run time about 40 s.
+`verify-package`: **619 of 619 checks passed** (621 with `--rebuild`). Run time about 40 s.
 
 ## Results by environment
 
@@ -64,7 +64,7 @@ Legend: **PASS** measured and passed, **FAIL** measured and failed, **NOT MEASUR
 | S06 | API two frames up, behind a frame of another origin, in the opener; top window of another origin | PASS (+ unit test) | NOT MEASURED | NOT MEASURED | NOT MEASURED | NOT MEASURED | NOT MEASURED |
 | D01 | iPad: tapping, touch selection, on-screen keyboard | partial: Chromium with Playwright's iPad (gen 7) **emulation** (size, touch, user agent): layout without sideways scrolling, every header button ≥ 40 px and on screen, Code/Seite switch, project list, typing, links by tap – PASS | NOT MEASURED | NOT MEASURED | **NOT MEASURED** | — | — |
 | D02 | iPad: download the ZIP, import it again through Files | partial: download and re-import in the same emulation – PASS; Safari's download and the Files app are not emulated | NOT MEASURED | NOT MEASURED | **NOT MEASURED** | — | — |
-| L01 | Final ZIP started in real Moodle or Mebis | — | — | — | — | **FAIL** | **reported by the owner** on 2026-12-10, package `bcb8e0c1…`: it uploads and the page frame appears, but on an iPad in Safari the program does not start (no version number, "Kein Projekt", buttons without effect; screenshot of the owner). Cause not known yet; see finding 7. Not measured by the implementer |
+| L01 | Final ZIP started in real Moodle or Mebis | — | — | — | — | **FAIL** | **reported by the owner** on 2026-12-10, package `bcb8e0c1…`: it uploads and the page frame appears, but on an iPad in Safari the program does not start (no version number, "Kein Projekt", buttons without effect; screenshot of the owner). Cause found with the start check (finding 7): Mebis refuses `vendor/fflate/browser.js`; fixed by `lib/fflate/`. The fixed package is not yet tested in Mebis |
 | L02 | Completion as pupil, status in the LMS report | — | — | — | — | **NOT MEASURED** | **NOT MEASURED** |
 
 Firefox: **NOT MEASURED** (not installed on the test machine). `MNW_BROWSER=webkit npm test` or
@@ -133,7 +133,7 @@ Found by the automated review of pull request #73 and confirmed in the code:
 3. Leaving the package without finishing sends `cmi.core.exit = "suspend"`, a commit and `LMSFinish` (best effort on
    `pagehide`); the status stays `incomplete` (S06). How Moodle or Mebis show such an attempt is NOT MEASURED.
 
-7. **Start in Mebis on an iPad (L01): FAIL, cause open.** The owner's screenshot (Safari on an iPad, current iPadOS
+7. **Start in Mebis (L01): FAIL, cause found and fixed, retest open.** The owner's screenshot (Safari on an iPad, current iPadOS
    by its look, package `bcb8e0c1…`) shows only the static page: the module script `js/app.js` did not run or
    stopped before its start section. In the mock LMS (Chromium, `.js` as `application/x-javascript` with `nosniff`)
    the same package starts. Suspected: the way Mebis delivers the `.js` files (content type, a redirect to another
@@ -141,6 +141,12 @@ Found by the automated review of pull request #73 and confirmed in the code:
    shows on the page what the browser reported when the program does not start, so the cause can be read on a
    tablet without a developer console. Also made robust: constructable style sheets (Safari 16.4+) are optional,
    `crypto.randomUUID` (Safari 15.4+) has a fallback; both simulated in Chromium (START04), not measured in Safari.
+   **Cause, found with the start check** (owner, Firefox 161 on Windows, package `bd4f06b2…`): of all program files
+   only `vendor/fflate/browser.js` did not load (and `js/project-zip.js`, which imports it). Moodle's documented web
+   server rules refuse every address containing `/vendor/` (also `/fixtures/`, `readme`, `.lock` …), also inside
+   `pluginfile.php`; Mebis evidently follows them. The library is now packaged as `lib/fflate/`. `verify-package`
+   refuses any package path that matches those rules (`tools/moodle-rules.mjs`), and the test harness answers such
+   addresses with 404, as Mebis does. The fixed package `6fd519e1…` is NOT yet measured in Mebis.
 8. **Findings of the Codex review (2026-12-10), fixed:**
    - WebKit runs no listener of the interface in a frame sandboxed without scripts: page-side edits did not reach
      the code (input could be lost unnoticed), view links did nothing. Found by Codex in Playwright-WebKit. Fixed by

@@ -12,7 +12,7 @@ index.html ── js/boot.js (classic script: start check; shows on the page why
                │  js/editor/shared/*.js        (copied from Markup Ninja, see MODULE_ORIGINS.md)
                ├─ js/editor/visual.js          (the page side; Markup Ninja's, with browser services instead of fixed hosts)
                ├─ js/project-store.js          (the project in memory: files, changes, blob addresses, export entries)
-               ├─ js/project-zip.js            (ZIP import with limits while decompressing; ZIP export) ── vendor/fflate
+               ├─ js/project-zip.js            (ZIP import with limits while decompressing; ZIP export) ── lib/fflate
                ├─ js/paths.js, css-check.js    (addresses relative to a page; CSS rules that load files)
                ├─ js/preview.js                (services for the page frames; read-only view; notes about addresses)
                ├─ js/browser-host.js           (file input, download)

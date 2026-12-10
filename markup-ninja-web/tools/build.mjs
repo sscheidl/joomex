@@ -85,8 +85,9 @@ export function build({ quiet = false } = {}) {
   const files = {};
   const src = path.join(ROOT, 'src');
   for (const rel of walk(src)) files[rel] = fs.readFileSync(path.join(src, rel));
-  files['vendor/fflate/browser.js'] = fs.readFileSync(path.join(ROOT, 'media/vendor/fflate/browser.js'));
-  files['vendor/fflate/LICENSE'] = fs.readFileSync(path.join(ROOT, 'media/vendor/fflate/LICENSE'));
+  // in the package under lib/, not vendor/: Moodle's recommended web server rules refuse every address with /vendor/
+  files['lib/fflate/browser.js'] = fs.readFileSync(path.join(ROOT, 'media/vendor/fflate/browser.js'));
+  files['lib/fflate/LICENSE'] = fs.readFileSync(path.join(ROOT, 'media/vendor/fflate/LICENSE'));
 
   // the pinned library must match dependencies.json
   const deps = JSON.parse(fs.readFileSync(path.join(ROOT, 'dependencies.json'), 'utf8'));

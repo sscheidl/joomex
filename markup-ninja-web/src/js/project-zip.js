@@ -1,11 +1,11 @@
 // Reading and writing a pupil's project as a plain ZIP (markup-ninja-web). The archive format and DEFLATE are done by
-// the pinned library fflate (vendor/fflate, see dependencies.json); this module only decides what may come in.
+// the pinned library fflate (lib/fflate in the package, from media/vendor/fflate; see dependencies.json); this module only decides what may come in.
 //
 // A project ZIP holds HTML, CSS and picture files in relative paths and an index.html at its root. Platform files
 // (__MACOSX/, .DS_Store, Thumbs.db, desktop.ini, AppleDouble "._" files) are ignored; any other file that does not
 // belong to version 1 refuses the whole import with its name. The limits of LIMITS hold also while decompressing:
 // a file stops being read as soon as it is larger than allowed. Nothing is taken over unless every check passed.
-import { Unzip, UnzipInflate, zipSync } from '../vendor/fflate/browser.js';
+import { Unzip, UnzipInflate, zipSync } from '../lib/fflate/browser.js';
 import { cleanPath, kindOf } from './paths.js';
 import { LIMITS, decodeText, pictureType, EXT_TYPE } from './project-store.js';
 import { cssLoads } from './css-check.js';

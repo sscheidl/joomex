@@ -15,6 +15,7 @@ import crypto from 'node:crypto';
 import { pathToFileURL } from 'node:url';
 import { unzipSync } from '../media/vendor/fflate/browser.js';
 import { ROOT, VERSION, build } from './build.mjs';
+import { MOODLE_DENIED } from './moodle-rules.mjs';
 
 const DIST = path.join(ROOT, 'dist');
 const SCORM = `markup-ninja-scorm-${VERSION}.zip`;
@@ -48,7 +49,7 @@ function wellFormed(text) {
 
 // ---------------------------------------------------------------- the SCORM package
 
-const ALLOWED = /\.(html|css|js|svg|xml|txt)$|^vendor\/fflate\/LICENSE$/;
+const ALLOWED = /\.(html|css|js|svg|xml|txt)$|^lib\/fflate\/LICENSE$/;
 
 function verifyScorm(bytes) {
   const entries = unzipSync(bytes);
@@ -59,6 +60,9 @@ function verifyScorm(bytes) {
   check(!names.some((n) => n.startsWith('/') || n.includes('\\') || n.split('/').some((s) => s === '..' || s === '.' || !s)), 'SCORM ZIP: an entry name is not a plain relative path');
   check(new Set(names.map((n) => n.toLowerCase())).size === names.length, 'SCORM ZIP: names differ only in case');
   for (const n of names) check(ALLOWED.test(n), 'SCORM ZIP: file type not allowed: ' + n);
+  // Moodle's recommended web server rules (nginx and Apache examples in Moodle's documentation) refuse every address
+  // that matches these patterns, also inside pluginfile.php: such a file would not load in Moodle or Mebis.
+  for (const n of names) check(!MOODLE_DENIED.test('/' + n), 'SCORM ZIP: refused by Moodle\'s web server rules: ' + n);
 
   const text = {};
   for (const n of names) {
@@ -138,7 +142,7 @@ function verifyScorm(bytes) {
   }
   // the pinned library: unchanged against dependencies.json
   const deps = JSON.parse(fs.readFileSync(path.join(ROOT, 'dependencies.json'), 'utf8'));
-  for (const f of deps.fflate.files) check(sha256(entries['vendor/fflate/' + (f.shipped_as || f.path)]) === f.sha256, 'vendor/fflate/' + f.path + ': SHA-256 differs from dependencies.json');
+  for (const f of deps.fflate.files) check(sha256(entries['lib/fflate/' + (f.shipped_as || f.path)]) === f.sha256, 'lib/fflate/' + f.path + ': SHA-256 differs from dependencies.json');
   check(/MIT License/.test(text['LICENSE.txt'] || '') && /fflate/.test(text['THIRD-PARTY-NOTICES.txt'] || ''), 'licence texts missing');
   return { entries, text };
 }
