@@ -1,0 +1,13 @@
+{
+  "name": "markup-ninja-web",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Markup Ninja in the browser, delivered as a SCORM 1.2 package. No npm dependencies: the tests use Node's own test runner and the Playwright that is installed on the test machine.",
+  "license": "MIT",
+  "type": "module",
+  "scripts": {
+    "build": "node tools/build.mjs",
+    "verify": "node tools/verify-package.mjs",
+    "test": "node tools/build.mjs && node tools/verify-package.mjs && node --test --test-concurrency=1 \"tests/unit/*.test.mjs\" \"tests/browser/*.test.mjs\""
+  }
+}

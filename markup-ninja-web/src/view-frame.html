@@ -1,0 +1,16 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'none'; style-src 'unsafe-inline' blob:; img-src data: blob:; font-src 'none'; media-src 'none'; connect-src 'none'; frame-src 'none'; object-src 'none'; base-uri https://projekt.invalid; form-action 'none'">
+<title>Deine Seite ansehen</title>
+<style>
+/* The read-only page view (markup-ninja-web). Links hold their address in data-se-href (never href); they look like
+   the browser's own links and are followed by the interface inside the project. :where() keeps the specificity at
+   zero, so every rule of the page for "a" still applies. */
+:where(a[data-se-href]) { color: #0000ee; text-decoration: underline; cursor: pointer; }
+[data-se-box] { display: inline-block; padding: 4px; border: 1px dashed #adb5bd; color: #495057; }
+</style>
+</head>
+<body></body>
+</html>

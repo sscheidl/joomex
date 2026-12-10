@@ -1,0 +1,261 @@
+:root {
+  /* Markup Ninja palette (owner's branding brief of 2026-11-27): light neutral chrome, deep teal for actions,
+     bright cyan only in the artwork. Contrast of text on its background at least 4.5:1, focus ring at least 3:1. */
+  --ink: #172536; --soft: #526579; --line: #c7d4df; --panel: #edf3f6; --accent: #0e7490; --accent-ink: #fff;
+  --accent-hover: #155e75; --hover-bg: #e4f2f4; --selected-bg: #d5f0f0; --focus-ring: #0d9488; --inactive: #8293a3;
+  --navy: #142033;
+  --warn-bg: #fff4d6; --warn-ink: #664d03; --code: 14px/20px Consolas, "Cascadia Mono", "Lucida Console", "Courier New", monospace;
+}
+* { box-sizing: border-box; }
+html, body { height: 100%; margin: 0; }
+body { display: flex; flex-direction: column; color: var(--ink); background: var(--panel); font: 15px/1.4 "Segoe UI", system-ui, Arial, sans-serif; overflow: hidden; }
+[hidden] { display: none !important; }
+
+button { font: inherit; color: var(--ink); background: var(--button-bg, #fff); border: 1px solid var(--line); border-radius: 6px; padding: 5px 11px; cursor: pointer; white-space: nowrap; }
+button:hover:not(:disabled) { border-color: var(--accent); background: var(--hover-bg); }
+button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-visible { outline: 3px solid var(--focus-ring); outline-offset: 1px; }
+button:disabled { color: var(--inactive); cursor: default; }
+button.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); font-weight: 600; }
+button.primary:hover:not(:disabled) { background: var(--accent-hover); border-color: var(--accent-hover); }
+button.primary:disabled { background: var(--primary-disabled-bg, #a6c8ce); border-color: var(--primary-disabled-bg, #a6c8ce); color: var(--primary-disabled-ink, #405866); }
+button.insert { background: var(--insert-bg, #e0f4f4); border-color: var(--insert-border, #78bec7); color: var(--accent-hover); font-weight: 600; }
+button.insert:hover:not(:disabled) { background: var(--insert-hover-bg, #c9eaec); border-color: var(--accent); }
+button.insert:disabled { background: var(--button-bg, #f1f7f8); border-color: var(--line); color: var(--inactive); }
+button.small { padding: 1px 8px; font-size: 13px; }
+
+/* Header: two rows across the window. Every control of both rows has the same height. */
+:root { --ctl: 30px; }
+#top { background: var(--toolbar-bg, #fff); color: var(--ink); border-bottom: 1px solid var(--line); }
+#top .bar { display: flex; align-items: center; gap: 8px; padding: 5px 12px; flex-wrap: wrap; }
+#topFiles { flex-wrap: nowrap; }
+#topEdit { border-top: 1px solid var(--line); background: var(--panel); }
+/* The 30 px logo toggles the editor frame's colour scheme. */
+.brand { display: flex; align-items: center; gap: 7px; margin-right: 4px; }
+#top #bTheme { flex: none; width: 30px; height: 30px; padding: 0; border: 0; background: transparent; }
+.brand img { flex: none; width: 30px; height: 30px; object-fit: contain; }
+.brandText { display: flex; flex-direction: column; line-height: 1.15; }
+.brand strong { font-size: 17px; color: var(--navy); white-space: nowrap; }
+.brand strong .w2 { color: var(--accent); }
+.brand small { font-size: 11px; color: var(--soft); }
+.group { display: inline-flex; align-items: center; gap: 3px; }
+#top .bar > .group, #visualTools > .group, #visualCommands > .group { padding-left: 8px; border-left: 1px solid var(--line); }
+#top .bar > .group:first-child { padding-left: 0; border-left: 0; }
+#visualTools, #visualCommands { display: contents; }  /* their groups wrap one by one in the second row */
+#top button, #top select, #pageTitle { height: var(--ctl); box-sizing: border-box; }
+#top button { display: inline-flex; align-items: center; gap: 6px; padding: 0 10px; }
+#top button.icon { width: var(--ctl); padding: 0; justify-content: center; }
+.ic { width: 18px; height: 18px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+button.primary .ic { stroke: var(--accent-ink); }
+.gl { font-size: 14px; line-height: 1; }
+.gl.bold { font-weight: 800; } .gl.italic { font-style: italic; font-family: Georgia, serif; } .gl.underline { text-decoration: underline; }
+.gl.mark { background: #ffec99; padding: 0 2px; border-radius: 2px; } .gl.p, .gl.h1, .gl.h2, .gl.h3 { font-weight: 700; font-size: 13px; }
+#top select { font: inherit; font-size: 14px; color: var(--ink); border: 1px solid var(--line); border-radius: 6px; background: #fff; padding: 0 6px; }
+#top select:disabled { color: var(--inactive); }
+.titleField label { font-size: 14px; color: var(--soft); margin-right: 4px; white-space: nowrap; }
+#pageTitle { width: 11em; max-width: 22vw; font: inherit; border: 1px solid var(--line); border-radius: 6px; padding: 0 7px; }
+#pageTitle:disabled { background: #f1f3f5; }
+#pageTitle[readonly] { background: #f8f9fa; color: var(--soft); }
+#visualCommands [aria-pressed="true"] { background: var(--selected-bg); border-color: var(--accent); }
+.doc { flex: 1 1 0; justify-content: flex-end; display: flex; gap: 10px; align-items: center; min-width: 0; }
+/* Narrow windows (for example 1366 pixels at 100 % or at 120 %): the first row keeps "Projektordner öffnen" and "Speichern"
+   with text, the other file buttons show their symbol with the tooltip and accessible name. */
+@media (max-width: 1400px) {
+  #bNew span, #bOpen span, #bSaveAs span, #bBrowser span, #bHelp span { display: none; }
+  #bNew, #bOpen, #bSaveAs, #bBrowser, #bHelp { width: var(--ctl); padding: 0 !important; justify-content: center; }
+  .brand small { display: none; }
+  /* the second row fits into one line also at 1138 CSS pixels (1366 at 120 %): the title field keeps its name
+     as tooltip, placeholder and accessible name, the groups move closer together */
+  .titleField label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  #pageTitle { width: 8em; }
+  #topEdit.bar { gap: 5px; padding-left: 8px; padding-right: 8px; }
+  #topEdit .group { gap: 2px; }
+  #top #topEdit > .group, #topEdit #visualTools > .group, #topEdit #visualCommands > .group { padding-left: 5px; }
+}
+
+/* Text colour: the "A" with the colour chosen last below it, and a narrow button that opens the palette. */
+.colorPick { position: relative; gap: 0 !important; }
+#bColor { flex-direction: column; gap: 0 !important; border-top-right-radius: 0; border-bottom-right-radius: 0; }
+.gl.color { font-weight: 800; font-size: 14px; line-height: 14px; }
+#colorBar { display: block; width: 16px; height: 4px; margin-top: 1px; border-radius: 1px; background: red; }
+#bColor:disabled #colorBar { opacity: .35; }
+#top button.drop { width: 16px; padding: 0; justify-content: center; font-size: 11px; border-left: 0; border-top-left-radius: 0; border-bottom-left-radius: 0; }
+#palette { position: fixed; z-index: 20; width: 292px; padding: 8px 10px 10px; background: #fff; border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 6px 24px rgba(0, 0, 0, .2); }
+#palette .palHead { margin: 2px 0 4px; font-size: 12px; font-weight: 600; color: var(--soft); }
+.palNamed { display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px; }
+.palGrid { display: grid; grid-template-columns: repeat(10, 1fr); gap: 3px; }
+#palette .swatch { height: 22px; padding: 0; border: 1px solid rgba(0, 0, 0, .25); border-radius: 3px; }
+#palette .swatch.named { height: 26px; display: flex; align-items: flex-end; overflow: hidden; }
+#palette .swatch.named span { width: 100%; font-size: 10.5px; line-height: 1.3; background: rgba(255, 255, 255, .85); color: var(--ink); }
+#palette .swatch:hover, #palette .swatch:focus-visible { outline: 2px solid var(--ink); outline-offset: 1px; }
+#palette .palWide { display: block; width: 100%; margin-top: 6px; font-size: 13px; padding: 3px 8px; text-align: left; }
+#colorInput { position: absolute; right: 0; top: 100%; width: 1px; height: 1px; opacity: 0; border: 0; padding: 0; pointer-events: none; }
+#docName { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 34ch; min-width: 7em; flex: 0 1 auto; }
+#docState { font-size: 13px; font-weight: 700; color: var(--saved-ink, #237235); white-space: nowrap; }
+#docState.dirty { color: var(--dirty-ink, #b53b0c); }
+#bRescue { font-size: 13px; background: var(--warn-bg); border-color: #f0c36d; color: var(--warn-ink); font-weight: 600; }
+#dlgBody p.path { font: var(--code); word-break: break-all; user-select: text; background: #f1f3f5; padding: 4px 8px; border-radius: 4px; }
+
+/* Project list on the left, the code in the middle, the page on the right (owner's decision of 2026-11-27, as in the
+   single-file editor); the divider sits between code and page. --left: the width of the code pane. */
+#work { flex: 1; min-height: 0; display: grid; grid-template-columns: var(--proj, 220px) minmax(0, var(--left, 45%)) 8px minmax(0, 1fr); }
+#work.folded { --proj: 34px; }
+#work.dragging textarea { pointer-events: none; }
+section, aside { display: flex; flex-direction: column; min-width: 0; min-height: 0; background: #fff; }
+aside { border-right: 1px solid var(--line); background: #f5f8fa; }
+.paneHead { display: flex; align-items: center; gap: 10px; padding: 6px 12px; border-bottom: 1px solid var(--line); background: var(--panel); min-height: 36px; }
+.paneHead button.small { margin-left: auto; display: inline-flex; align-items: center; gap: 5px; }
+#bPrint { margin-left: 0; }
+.paneHead button.small .ic { width: 15px; height: 15px; }
+.paneHead h2 { margin: 0; font-size: 15px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* the names of the code and the page stay whole; the hint next to them gives way first (owner's wish of 2026-11-28) */
+#srcPane .paneHead h2, #pvPane .paneHead h2 { flex-shrink: 0; }
+/* a very narrow pane (the divider dragged far): the buttons in its head show their symbol only, with their name in
+   the tooltip and for screen readers (review of beta.2, Codex, 2026-11-28) */
+#srcPane .paneHead, #pvPane .paneHead { container-type: inline-size; }
+@container (max-width: 330px) {
+  .paneHead button.small > span { display: none; }
+  .paneHead button.small { padding-left: 6px; padding-right: 6px; }
+}
+.helpVersion { margin: 0 0 6px; text-align: center; font-weight: 600; color: var(--soft); }
+#projectPane .paneHead { padding: 6px 6px 6px 12px; }
+#projectPane .paneHead h2 { flex: 1; }
+#work.folded #projectPane .paneHead { padding: 6px 2px; }
+#work.folded #projectPane h2, #work.folded #files { display: none; }
+.hint { font-size: 13px; color: var(--soft); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#split { background: var(--line); cursor: col-resize; touch-action: none; }
+#split:hover { background: var(--focus-ring); }
+
+#files { list-style: none; margin: 0; padding: 6px 0; overflow: auto; flex: 1; font-size: 14px; }
+#files li { padding: 2px 8px 2px calc(10px + var(--depth, 0) * 14px); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#files li.folder { color: var(--soft); font-weight: 600; }
+#files li.file { cursor: default; }
+#files li.page { cursor: pointer; color: var(--accent); }
+#files li.page:hover { background: var(--hover-bg); }
+#files li.current { background: var(--selected-bg); color: var(--accent-hover); font-weight: 600; }
+#files li .kind { display: inline-block; width: 1.3em; color: var(--soft); }
+#fileMenu { position: fixed; z-index: 21; padding: 4px; background: #fff; border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 6px 24px rgba(0, 0, 0, .2); }
+#fileMenu button { display: block; width: 100%; border: 0; text-align: left; }
+
+#findBar { display: flex; gap: 4px; align-items: center; padding: 4px 8px; border-bottom: 1px solid var(--line); background: #fff9db; }
+#findText { flex: 1; min-width: 6em; font: inherit; padding: 2px 6px; border: 1px solid var(--line); border-radius: 4px; }
+
+/* --code-size, --code-line and --gutter are set by the code zoom (editor.js setZoom); 14/20/46 pixels at 100 %. */
+#srcBox { position: relative; flex: 1; min-height: 0; overflow: hidden; font: var(--code-size, 14px) / var(--code-line, 20px) Consolas, "Cascadia Mono", "Lucida Console", "Courier New", monospace; background: #fff; }
+#gutter { position: absolute; left: 0; top: 0; bottom: 0; width: var(--gutter, 46px); overflow: hidden; background: var(--panel); color: var(--soft); text-align: right; user-select: none; border-right: 1px solid #dce5ec; }
+#gutterIn { padding: 8px 7px 8px 0; white-space: pre; }
+#hl, #src { position: absolute; left: var(--gutter, 46px); top: 0; width: calc(100% - var(--gutter, 46px)); height: 100%; margin: 0; border: 0; padding: 8px; font: inherit; letter-spacing: 0; white-space: pre; tab-size: 2; }
+#hl { overflow: hidden; pointer-events: none; color: var(--ink); }
+/* Marks behind the coloured text: search hits (all light, the current one strong) and the place of the page. */
+#marks { position: absolute; left: var(--gutter, 46px); top: 0; width: calc(100% - var(--gutter, 46px)); height: 100%; overflow: hidden; pointer-events: none; padding: 8px; }
+#marksIn { position: relative; }
+#marksIn > i { position: absolute; height: var(--code-line, 20px); border-radius: 2px; background: #ffe066; }
+#marksIn > i.now { background: #ff922b; }
+#marksIn > i.src { background: var(--selected-bg); box-shadow: inset 0 -2px 0 var(--focus-ring); }
+#hlIn { width: max-content; min-width: 100%; }
+#hlIn > div { height: var(--code-line, 20px); }
+#src { display: block; resize: none; outline: none; overflow: auto; background: transparent; color: transparent; -webkit-text-fill-color: transparent; caret-color: #000; overflow-wrap: normal; }
+#src::selection { background: rgba(14, 116, 144, .25); color: transparent; }
+#srcBox.plain #hl { display: none; }
+#srcBox.plain #src { color: var(--ink); -webkit-text-fill-color: var(--ink); }
+.tg { color: #0e7490; } .an { color: #c2410c; } .av { color: #237235; } .cm { color: #64748b; font-style: italic; }
+.dt { color: #64748b; } .en { color: #9c36b5; } .rw { color: #495057; } .er { color: #c92a2a; text-decoration: underline wavy; }
+
+#notes { border-bottom: 1px solid #ffe066; background: var(--warn-bg); color: var(--warn-ink); font-size: 14px; max-height: 40%; overflow: auto; }
+.notesHead { width: 100%; text-align: left; border: 0; border-radius: 0; background: transparent; color: inherit; font-weight: 600; padding: 4px 12px; }
+.notesHead:hover:not(:disabled) { background: #ffec99; }
+#noteList { margin: 0; padding: 0 12px 6px 30px; }
+#noteList li { margin: 2px 0; }
+#noteList code { font-family: Consolas, "Courier New", monospace; font-size: 13px; background: rgba(255, 255, 255, .6); padding: 0 3px; border-radius: 3px; }
+#noteList .line { border: 0; background: none; color: var(--accent); text-decoration: underline; padding: 0; font-size: 13px; }
+
+#pvSlot { position: relative; flex: 1; min-height: 0; background: #fff; }
+#visualFrame { position: absolute; inset: 0; border: 0; width: 100%; height: 100%; }
+#work.dragging #visualFrame { pointer-events: none; }
+#welcome { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; padding: 24px; color: var(--soft); }
+#welcome p { margin: 4px 0; }
+#welcome strong { color: var(--ink); font-size: 17px; }
+#welcome button { margin-top: 14px; }
+
+#bottom { display: flex; justify-content: space-between; gap: 12px; padding: 3px 12px; font-size: 13px; color: var(--soft); background: var(--status-bg, #f5f8fa); border-top: 1px solid var(--line); }
+#status { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#status.warn { color: var(--status-warn, #c92a2a); font-weight: 600; }
+
+/* Dark colours are scoped to the toolbar and status bar. */
+[data-theme="dark"] #top {
+  --toolbar-bg: #111b2c;
+  --panel: #26354b;
+  --button-bg: #26354b;
+  --line: #53677e;
+  --ink: #eff5fb;
+  --navy: #eff5fb;
+  --soft: #c0cfde;
+  --inactive: #9baec3;
+  --accent: #14b8a6;
+  --accent-ink: #111b2c;
+  --accent-hover: #60ddd0;
+  --hover-bg: #354963;
+  --selected-bg: #3a5269;
+  --focus-ring: #00d9d5;
+  --primary-disabled-bg: #354c57;
+  --primary-disabled-ink: #b0c6cf;
+  --insert-bg: #26354b;
+  --insert-border: #51798a;
+  --insert-hover-bg: #354963;
+  --saved-ink: #86dfa4;
+  --dirty-ink: #ffc093;
+}
+[data-theme="dark"] #top select,
+[data-theme="dark"] #pageTitle { background: var(--toolbar-bg); color: var(--ink); }
+[data-theme="dark"] button.primary:disabled .ic { stroke: currentColor; }
+[data-theme="dark"] #pageTitle::placeholder,
+[data-theme="dark"] #pageTitle[readonly],
+[data-theme="dark"] #pageTitle:disabled { color: var(--soft); }
+[data-theme="dark"] #bottom {
+  --status-bg: #111b2c;
+  --line: #53677e;
+  --soft: #c0cfde;
+  --status-warn: #ffabab;
+}
+
+dialog { border: 1px solid var(--line); border-radius: 10px; padding: 18px 20px; max-width: min(560px, 92vw); box-shadow: 0 8px 32px rgba(0, 0, 0, .25); color: var(--ink); }
+dialog::backdrop { background: rgba(33, 37, 41, .35); }
+dialog h3 { margin: 0 0 10px; font-size: 17px; }
+dialog p { margin: 6px 0; }
+/* A label above its field: 10px below it, so 6px stay visible when the focus ring (3px + 1px offset) is drawn
+   (1.0.0-beta.5, BUG-002). The same for a field inside its label. */
+dialog label { display: block; margin: 10px 0; font-weight: 600; font-size: 14px; }
+dialog label:not(.check) > input { display: block; margin-top: 10px; }
+dialog label:not(.check) + input, dialog label:not(.check) + select, dialog label:not(.check) + .fieldRow { margin-top: 0; }
+dialog input[type="text"], dialog select { width: 100%; font: inherit; padding: 5px 8px; border: 1px solid var(--line); border-radius: 6px; }
+/* the address and "Ziel suchen …" side by side; the field keeps most of the width */
+dialog .fieldRow { display: flex; gap: 8px; align-items: stretch; }
+dialog .fieldRow input[type="text"] { flex: 1 1 auto; min-width: 12em; width: auto; }
+dialog .fieldRow button { flex: 0 0 auto; }
+dialog .code { margin: 8px 0 0; padding: 6px 9px; border-radius: 6px; background: #f1f3f5; font-family: Consolas, "Courier New", monospace; font-size: 13px; overflow-wrap: anywhere; }
+dialog label.check { display: flex; align-items: center; gap: 8px; font-weight: 400; margin: 8px 0 0; }
+dialog label.check input { width: 18px; height: 18px; margin: 0; }
+dialog.help { max-width: min(660px, 92vw); width: 660px; max-height: 90vh; }
+.helpHero { display: block; width: 100%; max-width: 600px; height: auto; margin: 0 auto 10px; border-radius: 8px; object-fit: contain; }
+.helpText { max-height: min(62vh, 560px); overflow: auto; padding-right: 6px; font-size: 14px; }
+.helpText h4 { margin: 14px 0 4px; font-size: 15px; }
+.helpText ul { margin: 4px 0; padding-left: 20px; }
+.helpText li { margin: 2px 0; }
+.helpText pre { white-space: pre-wrap; font: 12px/1.4 Consolas, "Courier New", monospace; background: #f1f3f5; padding: 8px; border-radius: 6px; }
+.helpText kbd { font: 12px Consolas, monospace; background: #f1f3f5; border: 1px solid var(--line); border-radius: 3px; padding: 0 4px; }
+dialog p.note { font-size: 13px; color: var(--soft); }
+dialog .err { min-height: 1.2em; margin: 8px 0 0; color: #c92a2a; font-size: 14px; }
+.buttons { display: flex; justify-content: flex-end; gap: 8px; margin-top: 16px; flex-wrap: wrap; }
+
+@media screen { #printCode { display: none; } }
+/* Page margin boxes of our own (the file name comes from main.js) replace the automatic header and footer of the
+   print preview: at the same edge of the page, Chromium leaves its own out. */
+@page {
+  margin: 16mm 15mm 16mm 18mm;
+  @top-left { content: ""; font: 9pt Consolas, "Courier New", monospace; color: #444; }
+  @bottom-right { content: "Seite " counter(page) " von " counter(pages); font: 9pt "Segoe UI", sans-serif; color: #444; }
+}
+@media print {
+  html, body { display: block; height: auto; overflow: visible; background: #fff; color: #000; }
+  body > :not(#printCode) { display: none !important; }
+  #printCode { margin: 0; font: 10pt/1.45 Consolas, "Courier New", monospace; tab-size: 2; white-space: pre-wrap; overflow-wrap: anywhere; }
+}
