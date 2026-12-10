@@ -53,7 +53,7 @@ refused and recorded.
 | `media/vendor/fflate/` | The pinned ZIP library |
 | `tools/` | `build.mjs`, `make-images.mjs`, `verify-package.mjs` |
 | `tests/unit/`, `tests/browser/`, `tests/fixtures/` | Tests; the fixtures (pages with scripts, internet addresses) are never shipped |
-| `docs/` | [Plan and stage-0 inventory](docs/PLAN.md), [architecture](docs/ARCHITECTURE.md), [module origins](docs/MODULE_ORIGINS.md), [test report](docs/TEST_REPORT.md), [Anleitung für Mebis (Deutsch)](docs/MEbis_Anleitung.de.md) |
+| `docs/` | [Plan and stage-0 inventory](docs/PLAN.md), [architecture](docs/ARCHITECTURE.md), [module origins](docs/MODULE_ORIGINS.md), [test report](docs/TEST_REPORT.md), [review request](docs/REVIEW_REQUEST.md), [Anleitung für Mebis (Deutsch)](docs/MEbis_Anleitung.de.md) |
 
 ## Licence
 

@@ -64,7 +64,7 @@ Legend: **PASS** measured and passed, **FAIL** measured and failed, **NOT MEASUR
 | S06 | API two frames up, behind a frame of another origin, in the opener; top window of another origin | PASS (+ unit test) | NOT MEASURED | NOT MEASURED | NOT MEASURED | NOT MEASURED | NOT MEASURED |
 | D01 | iPad: tapping, touch selection, on-screen keyboard | partial: Chromium with Playwright's iPad (gen 7) **emulation** (size, touch, user agent): layout without sideways scrolling, every header button ≥ 40 px and on screen, Code/Seite switch, project list, typing, links by tap – PASS | NOT MEASURED | NOT MEASURED | **NOT MEASURED** | — | — |
 | D02 | iPad: download the ZIP, import it again through Files | partial: download and re-import in the same emulation – PASS; Safari's download and the Files app are not emulated | NOT MEASURED | NOT MEASURED | **NOT MEASURED** | — | — |
-| L01 | Final ZIP started in real Moodle or Mebis | — | — | — | — | **NOT MEASURED** | **NOT MEASURED** |
+| L01 | Final ZIP started in real Moodle or Mebis | — | — | — | — | **NOT MEASURED** | partial, **reported by the owner** on 2026-12-10: the package uploads and starts. Browser, display setting, editing and export not reported; NOT MEASURED by the implementer |
 | L02 | Completion as pupil, status in the LMS report | — | — | — | — | **NOT MEASURED** | **NOT MEASURED** |
 
 Firefox: **NOT MEASURED** (not installed on the test machine). `MNW_BROWSER=webkit npm test` or
@@ -135,7 +135,8 @@ Found by the automated review of pull request #73 and confirmed in the code:
 
 ## Gaps, concretely
 
-- **Real Moodle / Mebis (L01, L02): NOT MEASURED.** No test instance was available; no server was set up for this
+- **Real Moodle / Mebis (L01, L02): NOT MEASURED** by the implementer. The owner reported that the package uploads to
+  Mebis and starts (2026-12-10); the rest of L01 and all of L02 are open. No test instance was available; no server was set up for this
   step, as the work order says. The teacher's acceptance test is in [MEbis_Anleitung.de.md](MEbis_Anleitung.de.md),
   part 3. Open questions there: Mebis's display settings (height of the player), the exact name of the completion
   condition, and the report after "Übung beenden".
