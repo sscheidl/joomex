@@ -104,6 +104,7 @@ On that computer Codex found `HKCU\Control Panel\Desktop\AutoEndTasks` = 1. With
     * B-5, the last inner item, written with indentation: the inner `<ul>` stays in its item, `<li>Neu</li>` follows in the outer `<ol>` in front of the next outer item.
     * B-5, a middle inner item, written compactly: "B" became an inner item of the new item "Neu".
   * The settings in `HKCU\Software\HtmlSchoolEditor` were restored after the check.
+* **MEASURED 2026-12-10, independence** (same computer and tools as above): a fresh clone of `e23e127` with the folder `html-school-editor/` deleted, the WebView2 SDK package checked against the pinned SHA-256 again. Release build without warnings, version resource 1.0.3, SHA-256 `cdde2e45ea60414bd19719651084a98b43c65ec26d0539576bb6cdc666ee44c7` (1,369,088 bytes). The size equals the build above, the hash does not; neither exe contains a build path, so the builds are not bit-identical (presumably the linker's time stamp). CTest 2 of 2, `node tools/check-resources.mjs` ok, interface 150 of 150, the deny-list found nothing in the exe. A first attempt below `%TEMP%` was discarded because MSBuild warns (MSB8029) about build folders in the temporary folder.
 * **NOT MEASURED:** B-1 (a typed title at logoff) in the native program, physical keys and mouse, scaling, school computers and network drives.
 
 ### 1.0.2 (released 2026-12-06): the follow-up findings of the review of 1.0.0 (issue #63)
