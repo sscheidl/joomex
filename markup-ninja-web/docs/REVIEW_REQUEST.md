@@ -8,6 +8,24 @@ MEASURED (date, environment, browser and version, SHA-256 of the ZIP you tested)
 part cannot be done, record it as NOT REVIEWED / NOT MEASURED and complete the others. No merge and no release: the
 owner decides.
 
+## Round 2 (evening of 2026-12-10): check the fixes, then test the functions
+
+The first round found findings that are fixed now; the owner then found in Mebis why the program did not start.
+Review the current head of the branch (at least `efdd773`, ZIP `6fd519e1…`). Changes since the first round:
+
+| Commit | Change | What to check |
+| --- | --- | --- |
+| `e6f118c` | Start check `js/boot.js` (classic script before the modules): shows on the page why the program did not start; `CSSStyleSheet` optional, `crypto.randomUUID` fallback | It must never show after a normal start, never hide a real error, read or send no pupil data, and fit the page's content policy. START01–START04 |
+| `60811fc` | WebKit runs no listener of the interface in a frame sandboxed without scripts; `frameListenersWork` (`preview.js`) then reloads the frame **without** `sandbox`. Unreadable LMS status writes nothing; typed text and new pages keep the size limits; an unconfirmed page title counts as a change | **In real Playwright-WebKit:** does the fallback happen, do page-side edits reach the code, do view links work, and does **no** pupil script or handler run without the sandbox (U01/U02 fixtures, W02)? Is dropping the sandbox in WebKit acceptable, or is there a better way that keeps it? W01/W02 only SIMULATE WebKit in Chromium |
+| `da14b3f` | The library is packaged as `lib/fflate/` instead of `vendor/fflate/`; `tools/moodle-rules.mjs` holds Moodle's documented deny patterns; `verify-package` and the test harness apply them | Are the patterns complete for current Moodle (nginx and Apache examples)? Does any other package path, or any path a pupil project could produce at run time, match them? |
+
+Then the **function test** the owner could not do in Mebis for lack of time. Run it **locally** (mock LMS, Chromium,
+Firefox and WebKit), not in Mebis: edit in the code and on the page side, new page, link and "Ansehen", picture, find,
+undo/redo, theme, download and open the ZIP again (also the sample project `markup-ninja-beispielprojekt-1.0.0.zip`),
+"Übung beenden", leaving without finishing. Part B below lists the risks. Report per browser. Give the owner a short
+German list of what only Mebis can show (the completion in the course, the "new window" display, the iPad), so the
+owner can check it there.
+
 ## Why a security review
 
 The package runs on a **public learning platform (Mebis, Moodle)**. Moodle serves the files of a SCORM package from its
@@ -17,7 +35,9 @@ way for a pupil page to run script, would act with that pupil's Mebis session. P
 from the internet or from anywhere else: treat every imported project, page, picture and file name as **hostile
 input**.
 
-The owner reported on 2026-12-10 that the package uploads to Mebis and starts. Nothing else was measured there.
+In Mebis, packages up to `bd4f06b2…` did not start at all: Mebis refuses addresses with `/vendor/` (see round 2).
+With `6fd519e1…` the owner reported on 2026-12-10 that the program starts in Mebis in Edge and Firefox on Windows.
+Nothing else was measured there.
 
 ## Ground rules for the security part
 

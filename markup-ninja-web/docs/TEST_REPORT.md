@@ -64,7 +64,7 @@ Legend: **PASS** measured and passed, **FAIL** measured and failed, **NOT MEASUR
 | S06 | API two frames up, behind a frame of another origin, in the opener; top window of another origin | PASS (+ unit test) | NOT MEASURED | NOT MEASURED | NOT MEASURED | NOT MEASURED | NOT MEASURED |
 | D01 | iPad: tapping, touch selection, on-screen keyboard | partial: Chromium with Playwright's iPad (gen 7) **emulation** (size, touch, user agent): layout without sideways scrolling, every header button ≥ 40 px and on screen, Code/Seite switch, project list, typing, links by tap – PASS | NOT MEASURED | NOT MEASURED | **NOT MEASURED** | — | — |
 | D02 | iPad: download the ZIP, import it again through Files | partial: download and re-import in the same emulation – PASS; Safari's download and the Files app are not emulated | NOT MEASURED | NOT MEASURED | **NOT MEASURED** | — | — |
-| L01 | Final ZIP started in real Moodle or Mebis | — | — | — | — | NOT MEASURED | **partial PASS, reported by the owner** on 2026-12-10 with package `6fd519e1…`: in Mebis (Edge 158 on Windows, display "new window") the program starts, the practice project with pictures and CSS opens, the task dialog shows and the state reads "Lernplattform verbunden" (screenshot of the owner). Before, packages up to `bd4f06b2…` did not start (finding 7). Editing, download, "Übung beenden" and the iPad: not yet reported |
+| L01 | Final ZIP started in real Moodle or Mebis | — | — | — | — | NOT MEASURED | **partial PASS, reported by the owner** on 2026-12-10 with package `6fd519e1…`: in Mebis (Edge 158 on Windows, display "new window"; also Firefox on Windows) the program starts, the practice project with pictures and CSS opens, the task dialog shows and the state reads "Lernplattform verbunden" (screenshot of the owner). Before, packages up to `bd4f06b2…` did not start (finding 7). Editing, download, "Übung beenden" and the iPad: not yet reported |
 | L02 | Completion as pupil, status in the LMS report | — | — | — | — | **NOT MEASURED** | **NOT MEASURED** |
 
 Firefox: **NOT MEASURED** (not installed on the test machine). `MNW_BROWSER=webkit npm test` or
@@ -133,7 +133,7 @@ Found by the automated review of pull request #73 and confirmed in the code:
 3. Leaving the package without finishing sends `cmi.core.exit = "suspend"`, a commit and `LMSFinish` (best effort on
    `pagehide`); the status stays `incomplete` (S06). How Moodle or Mebis show such an attempt is NOT MEASURED.
 
-7. **Start in Mebis (L01): failed until `bd4f06b2…`; cause found and fixed; starts with `6fd519e1…` (Edge).** The owner's screenshot (Safari on an iPad, current iPadOS
+7. **Start in Mebis (L01): failed until `bd4f06b2…`; cause found and fixed; starts with `6fd519e1…` (Edge, Firefox).** The owner's screenshot (Safari on an iPad, current iPadOS
    by its look, package `bcb8e0c1…`) shows only the static page: the module script `js/app.js` did not run or
    stopped before its start section. In the mock LMS (Chromium, `.js` as `application/x-javascript` with `nosniff`)
    the same package starts. Suspected: the way Mebis delivers the `.js` files (content type, a redirect to another
@@ -146,7 +146,7 @@ Found by the automated review of pull request #73 and confirmed in the code:
    server rules refuse every address containing `/vendor/` (also `/fixtures/`, `readme`, `.lock` …), also inside
    `pluginfile.php`; Mebis evidently follows them. The library is now packaged as `lib/fflate/`. `verify-package`
    refuses any package path that matches those rules (`tools/moodle-rules.mjs`), and the test harness answers such
-   addresses with 404, as Mebis does. With the fixed package `6fd519e1…` the program starts in Mebis (owner, Edge 158 on Windows, 2026-12-10, see L01);
+   addresses with 404, as Mebis does. With the fixed package `6fd519e1…` the program starts in Mebis (owner, Edge 158 and Firefox on Windows, 2026-12-10, see L01);
    Safari on the iPad is not yet reported.
 8. **Findings of the Codex review (2026-12-10), fixed:**
    - WebKit runs no listener of the interface in a frame sandboxed without scripts: page-side edits did not reach
