@@ -14,7 +14,7 @@ Since Beta 8, the picture command in the code checks whether a placement fits, i
 | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | C++ core, two WebView2 views, how relative addresses work |
 | [docs/ACCEPTANCE.md](docs/ACCEPTANCE.md) | Acceptance criteria of stage 1 |
 | [docs/STAGE2.md](docs/STAGE2.md) | Plan for stage 2: editing on the page side, "Code aufräumen"; E1 decided (two views stay), E2 to E5 open |
-| [docs/BACKLOG.md](docs/BACKLOG.md) | Ideas and findings after 1.0.2, not started: "Code aufräumen", three small findings of 2026-12-10 |
+| [docs/BACKLOG.md](docs/BACKLOG.md) | Ideas and findings after 1.0.2: "Code aufräumen" (not started), the findings of 2026-12-10 (B-1, B-2, B-4 and B-5 corrected in 1.0.3) |
 | [docs/BUILD.md](docs/BUILD.md) | Building on Windows |
 | [docs/REVIEW_REQUEST.md](docs/REVIEW_REQUEST.md) | Review request for Codex: stage 1 code and the plan for stage 2 |
 

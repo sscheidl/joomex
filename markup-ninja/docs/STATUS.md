@@ -79,6 +79,34 @@ On that computer Codex found `HKCU\Control Panel\Desktop\AutoEndTasks` = 1. With
 
 ## Corrections
 
+### 1.0.3 (2026-12-10): four small findings of the backlog
+
+* **Decision** (owner, 2026-12-10): correct the small findings of [BACKLOG.md](BACKLOG.md) as 1.0.3, without a larger test campaign and without a Codex review this time. `HSE_VERSION` is `1.0.3`.
+* **B-1, a typed title at logoff** (`ui/js/visual.js:1203`, `ui/js/main.js:312`, `:867`): a title typed in the title field and not yet confirmed now counts as unsaved in the report to the core (`reportUnsaved`), which the core uses for its question at a Windows logoff. The report follows the field on every input, on Enter and on Escape. The display "gespeichert" / "nicht gespeichert" still follows the code only. The close button already asked (`settlePage`).
+* **B-2, leaving a list** (`ui/js/visual.js:655`, `:665`, `:1109`, `:1115`): Enter twice at the end of a list left a line of spaces before `</ul>`. The engine takes the empty item out, and the white space in front of it and behind it came together. Now the white space in front of the left item goes with it. A blank line the pupil wrote in the list stays.
+* **B-4, leaving a list in the middle** (same place): the first part of a split list ended with `  </ul>`; it now gets the white space the list ended with. Found while correcting B-2, also in 1.0.2.
+* **B-5, leaving an inner list** (`ui/js/visual.js:681`, `:1105`): Enter twice in an inner list moved that list out of its item, so the code got a `<ul>` directly in the `<ol>`, which HTML does not allow. Found while correcting B-2, also in 1.0.2. Owner's rule of 2026-12-10: as word processors do it, the inner list stays in its item and the new item follows in the outer list. The editor does this step itself instead of the engine; items behind the empty one stay inner items of the new item, and an inner list whose only item was the empty one goes. One undo step gives the code back.
+* **B-3** (bold without a selection) is unchanged: it works as built.
+* A changed text node of the code keeps the code's own white space in the writer (`engineTidied` in `serialize.js`). The corrections therefore replace such a white space node with a new one instead of changing it.
+* **MEASURED 2026-12-10 without the native program** (Linux container, Node 22.23.5, Playwright 1.63.0 with headless Chromium 158.0.8127.88, mock core):
+  * The 4 tests of `tests/ui/backlog.test.mjs` are new: B-1 (typing, Escape, Enter, saving), B-2 (`<ul>` and `<ol>`, a blank line of the pupil kept, undo), B-4 (two lists) and B-5 (the last inner item written compactly and with indentation, a middle inner item, the only inner item; no list directly in a list in the page; one undo step).
+  * Negative control: with `ui/js/main.js` and `ui/js/visual.js` of 1.0.2 (`dde7c1b`), all 4 fail.
+  * Interface, one file after the other: 150 tests, 149 pass. W9 of `tests/ui/wishes.test.mjs` fails here with the code of 1.0.2 as well: the click on the picture times out because the picture of the mock project is not visible in this container's Chromium. It passed on Windows for 1.0.2, and the changes do not touch pictures.
+  * Run in parallel (Node's default), `backlog` and `beta2` each failed once more under load and passed when run alone.
+  * `node tools/check-resources.mjs`: ok.
+* **MEASURED 2026-12-10 on Windows x64** (build 26300.10248, WebView2 158.0.4370.61, Visual Studio 2022 Build Tools, WebView2 SDK 1.0.4314.35 downloaded by `tools/fetch-webview2.ps1`, SHA-256 as pinned): Release and test build of `f0ccba3` without warnings, version resource 1.0.3. Release SHA-256 `77b3fc46aef928a036ae2454d5976ea4f3dfc5b092b465631dcf8317e91b5487` (1,369,088 bytes), test build `7fa8dedb12a56e36d1d9310f0de94235b394ce4180727930ed801d3054b809e6` (1,378,304 bytes). This is not a release exe; the release exe will be a build of its own from the merge commit.
+  * CTest: 2 of 2 pass (`core_tests`, `resource_boundary`).
+  * Interface (Node 24.22.1, Playwright 1.58.2 with headless Chromium 145.0.7632.6, mock core), one file after the other: 150 tests, 150 pass, W9 included.
+  * Publication check from the repository root with the private deny-list (41 terms): 604 files, 0 findings. The deny-list also found nothing in the release exe.
+  * The test build was driven through DevTools, one disposable page per case. Enter twice at the end of an item, then "Neu" typed, then one Ctrl+Z. In every case the code was exactly the one expected by `tests/ui/backlog.test.mjs`, the page had no list directly in a list, no script error occurred and one undo step restored the code:
+    * B-2, the end of a `<ul>`: `</ul>` without a line of spaces in front of it, then `<p>Neu</p>`.
+    * B-4, the middle item of an `<ol>` of three: two lists, the first ending with `</ol>` without indentation.
+    * B-5, the last inner item, written with indentation: the inner `<ul>` stays in its item, `<li>Neu</li>` follows in the outer `<ol>` in front of the next outer item.
+    * B-5, a middle inner item, written compactly: "B" became an inner item of the new item "Neu".
+  * The settings in `HKCU\Software\HtmlSchoolEditor` were restored after the check.
+* **MEASURED 2026-12-10, independence** (same computer and tools as above): a fresh clone of `e23e127` with the folder `html-school-editor/` deleted, the WebView2 SDK package checked against the pinned SHA-256 again. Release build without warnings, version resource 1.0.3, SHA-256 `cdde2e45ea60414bd19719651084a98b43c65ec26d0539576bb6cdc666ee44c7` (1,369,088 bytes). The size equals the build above, the hash does not; neither exe contains a build path, so the builds are not bit-identical (presumably the linker's time stamp). CTest 2 of 2, `node tools/check-resources.mjs` ok, interface 150 of 150, the deny-list found nothing in the exe. A first attempt below `%TEMP%` was discarded because MSBuild warns (MSB8029) about build folders in the temporary folder.
+* **NOT MEASURED:** B-1 (a typed title at logoff) in the native program, physical keys and mouse, scaling, school computers and network drives.
+
 ### 1.0.2 (released 2026-12-06): the follow-up findings of the review of 1.0.0 (issue #63)
 
 * **Decision** (owner, 2026-12-06): correct all findings that the independent review of 1.0.0 left in #63 (see 1.0.0 below). The finding about the link command matters most for class. The other two need markup that pupils rarely write. Released as 1.0.2 (owner's decision of 2026-12-06, after Codex's check below); `HSE_VERSION` is `1.0.2`.

@@ -309,7 +309,7 @@ function updateChrome() {
   const deleting = !!doc && state.deleting?.path === doc.path;
   els.docName.textContent = doc ? doc.path : '';
   const d = dirty();
-  reportUnsaved(!!doc && (d || state.sending !== null), !!doc);
+  reportUnsaved(!!doc && (d || visual.titlePending || state.sending !== null), !!doc);
   els.docState.textContent = !doc ? '' : state.sending !== null ? 'wird gespeichert …' : d ? 'nicht gespeichert' : 'gespeichert';
   els.docState.classList.toggle('dirty', !!doc && (d || state.sending !== null));
   document.title = (doc ? (d ? '● ' : '') + doc.name + ' – ' : '') + 'Markup Ninja';
@@ -862,6 +862,9 @@ els.bOpen.addEventListener('click', () => whenSettled('du eine andere Seite öff
 els.bNew.addEventListener('click', newPage);
 els.bSave.addEventListener('click', save);
 els.bSaveAs.addEventListener('click', saveAs);
+// A typed title counts as unsaved for the core's question at logoff as soon as it is typed (BACKLOG.md, B-1);
+// these run after the page view's own handlers, which take the title in or put the old one back.
+for (const type of ['input', 'change', 'blur']) els.pageTitle.addEventListener(type, () => updateChrome());
 // Undo and redo from the header keep the place the pupil was writing in (page or code): they do not take the
 // focus, so "Bild einfügen" afterwards still means that place.
 for (const [button, undo] of [[els.bUndo, true], [els.bRedo, false]]) {
