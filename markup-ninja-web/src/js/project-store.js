@@ -68,9 +68,21 @@ export function createProjectStore(name, files, urls = { create: (b) => URL.crea
     entries.set(path, e);
   }
 
+  // The bytes of a file as it would be exported: a changed or new page as UTF-8 text, every other file as it is.
+  const sizeOf = (e) => (e.kind === 'page' && (e.changed || !e.bytes) ? utf8.encode(e.raw).length + (e.bom ? 3 : 0) : e.bytes.length);
   const totalBytes = () => {
     let sum = 0;
-    for (const e of entries.values()) sum += e.changed ? utf8.encode(e.raw).length + (e.bom ? 3 : 0) : e.bytes.length;
+    for (const e of entries.values()) sum += sizeOf(e);
+    return sum;
+  };
+  // An upper bound of the size of the exported ZIP file: pictures are stored as they are, text is deflated (at worst
+  // a few bytes larger than stored), plus the headers of every entry and the end record. A project within this bound
+  // can always be opened again (LIMITS.zipBytes).
+  const zipBound = (extra = []) => {
+    let sum = 22;
+    for (const [path, size] of [...[...entries.values()].map((e) => [e.path, sizeOf(e)]), ...extra]) {
+      sum += size + 30 + 46 + 2 * utf8.encode(path).length + 2 * (5 * Math.ceil(size / 16384) + 16);
+    }
     return sum;
   };
   const dropUrl = (e) => { if (e.url) { urls.revoke(e.url); e.url = null; } };
@@ -152,6 +164,8 @@ export function createProjectStore(name, files, urls = { create: (b) => URL.crea
         if (other) continue;
         if (entries.size >= LIMITS.files) throw new Error('Ein Projekt darf höchstens ' + LIMITS.files + ' Dateien haben.');
         if (totalBytes() + bytes.length > LIMITS.totalBytes) throw new Error('Das Projekt würde größer als 30 MB.');
+        // the downloaded ZIP file must stay small enough to be opened again
+        if (zipBound([[path, bytes.length]]) > LIMITS.zipBytes) throw new Error('Mit diesem Bild würde die ZIP-Datei deines Projekts größer als 20 MB und ließe sich nicht mehr öffnen. Nimm ein kleineres Bild.');
         entries.set(path, { path, kind: 'picture', bytes, url: null, raw: null, originalRaw: null, bom: false, changed: true });
         revision++;
         return { path, reused: false, renamed: renamed || i > 1 };
@@ -173,6 +187,7 @@ export function createProjectStore(name, files, urls = { create: (b) => URL.crea
       }));
     },
     get totalBytes() { return totalBytes(); },
+    get zipBound() { return zipBound(); },
     folderOf,
     dispose() { disposed = true; for (const e of entries.values()) dropUrl(e); },
   };

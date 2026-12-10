@@ -15,7 +15,7 @@ Diese Anleitung hat drei Teile: das Lernpaket im Kurs anlegen (Lehrkraft), mit M
 SHA-256 zum Vergleich (zum Beispiel mit `Get-FileHash` unter Windows oder `shasum -a 256` auf dem Mac):
 
 ```
-00997386a3e36ede7558bb3b7990f078ee958029c4671bedf581cdd15f8bcc7b  markup-ninja-scorm-1.0.0.zip
+bcb8e0c1806f7d9875749a347752c396e3a0cbb4858dc04505fd30b4645b9159  markup-ninja-scorm-1.0.0.zip
 affee6123cc5ae5a62079746be22403411e9adce4c08b1c65184dd40d239267e  markup-ninja-beispielprojekt-1.0.0.zip
 ```
 

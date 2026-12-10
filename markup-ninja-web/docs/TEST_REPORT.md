@@ -6,7 +6,7 @@ Date of the measurements: 2026-12-10.
 
 | File | Size | SHA-256 |
 | --- | --- | --- |
-| `markup-ninja-scorm-1.0.0.zip` | 190 462 bytes | `00997386a3e36ede7558bb3b7990f078ee958029c4671bedf581cdd15f8bcc7b` |
+| `markup-ninja-scorm-1.0.0.zip` | 191 251 bytes | `bcb8e0c1806f7d9875749a347752c396e3a0cbb4858dc04505fd30b4645b9159` |
 | `markup-ninja-beispielprojekt-1.0.0.zip` | 6 531 bytes | `affee6123cc5ae5a62079746be22403411e9adce4c08b1c65184dd40d239267e` |
 
 Both were built with `node tools/build.mjs`; two builds gave the same bytes (`verify-package.mjs --rebuild`), and a
@@ -25,8 +25,8 @@ browser tests unpack exactly this SCORM ZIP into a new temporary folder and run 
 | LMS | **Mock LMS** (`tests/browser/mock-lms.js`): a strict SCORM 1.2 API object in a player page under `https://lms.test/mod/scorm/player.php`, package files under `https://lms.test/pluginfile.php/4711/mod_scorm/content/12/`, `.js` served as `application/x-javascript` with `nosniff`. It is **not** Moodle and **not** Mebis. |
 | Network | None: the harness answers the requests of `lms.test` itself and refuses and records every other request. |
 
-Command: `npm test` (= build, `verify-package`, unit tests, browser tests). Result: **42 of 42 tests passed**,
-`verify-package`: **560 of 560 checks passed** (562 with `--rebuild`). Run time about 37 s.
+Command: `npm test` (= build, `verify-package`, unit tests, browser tests). Result: **43 of 43 tests passed** (13 unit, 30 browser),
+`verify-package`: **560 of 560 checks passed** (562 with `--rebuild`). Run time about 40 s.
 
 ## Results by environment
 
@@ -109,6 +109,17 @@ A negative test (a changed ZIP with an `.exe`, a broken manifest, an internet pi
    connection is left unsaid on narrow screens (S04).
 4. A ZIP file cut off at the end could be accepted if its local entries were complete (`project-zip.js`). Fixed: the
    end record of the archive must be there and name the same number of entries (unit test Z04, browser test Z04).
+
+Found by the automated review of pull request #73 and confirmed in the code:
+
+5. A picture added by the pupil counted as 4 bytes towards the 30 MiB project limit (`project-store.js`, `totalBytes`
+   used the text branch for every changed file). Fixed: only pages are counted as text.
+6. Pictures that were each allowed could make the downloaded ZIP larger than 20 MiB (pictures are stored, not
+   deflated), and that download could not be opened again, although the project was shown as "heruntergeladen".
+   Fixed twice: **Bild einfügen** refuses a picture that would push an upper bound of the ZIP size over 20 MiB, and
+   **Projekt herunterladen** checks the created ZIP with the import rules; a ZIP that could not be opened again is
+   still downloaded, but the project stays "nicht heruntergeladen" and the pupil is told why (new unit test
+   "P08/Z04: added pictures count with their real size …").
 
 ## Notes
 

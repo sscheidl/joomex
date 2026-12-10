@@ -11,7 +11,7 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '.
 const PKG = path.join(ROOT, 'dist', 'package', 'js');
 const { resolveAddress, relativeAddress, cleanPath, kindOf } = await import(path.join(PKG, 'paths.js'));
 const { cssLoads } = await import(path.join(PKG, 'css-check.js'));
-const { readProjectZip, writeProjectZip } = await import(path.join(PKG, 'project-zip.js'));
+const { readProjectZip, writeProjectZip, exportProjectZip } = await import(path.join(PKG, 'project-zip.js'));
 const { createProjectStore, LIMITS } = await import(path.join(PKG, 'project-store.js'));
 const { createScorm, findApi } = await import(path.join(PKG, 'scorm12.js'));
 
@@ -165,6 +165,31 @@ test('P08: pictures of the same name are never replaced', () => {
   assert.throws(() => store.addPicture('x.png', u8('<svg/>')), /kein Bild/);
   assert.throws(() => store.addPicture('x.png', Uint8Array.from({ length: LIMITS.pictureBytes + 1 }, (_, i) => (i < 8 ? PNG[i] : 0))), /5 MB/);
   assert.ok(store.unexported);
+});
+
+// a picture of `n` bytes: a PNG signature, then bytes that do not compress
+const bigPng = (n, seed) => { const b = new Uint8Array(n); let x = seed * 2654435761 >>> 0; for (let i = 0; i < n; i++) { x = (x * 1664525 + 1013904223) >>> 0; b[i] = x >>> 24; } b.set(PNG.subarray(0, 8)); return b; };
+
+test('P08/Z04: added pictures count with their real size; a download always stays within the import limit', () => {
+  const store = createProjectStore('t', readProjectZip(zip({ 'index.html': PAGE })).files, urls);
+  const before = store.totalBytes;
+  store.addPicture('a.png', bigPng(4 * 1024 * 1024, 1));
+  assert.equal(store.totalBytes, before + 4 * 1024 * 1024, 'a new picture counts with its bytes');
+  store.addPicture('b.png', bigPng(4 * 1024 * 1024, 2));
+  store.addPicture('c.png', bigPng(4 * 1024 * 1024, 3));
+  store.addPicture('d.png', bigPng(4 * 1024 * 1024, 4));
+  // a fifth picture: still below 30 MB of files, but the stored pictures would make the ZIP larger than 20 MB
+  assert.throws(() => store.addPicture('e.png', bigPng(4 * 1024 * 1024, 5)), /größer als 20 MB/);
+  assert.ok(store.zipBound <= LIMITS.zipBytes);
+  const out = exportProjectZip(store.exportEntries());
+  assert.equal(out.ok, true, out.message);
+  assert.ok(out.bytes.length <= store.zipBound, 'the bound holds: ' + out.bytes.length + ' <= ' + store.zipBound);
+  assert.equal(readProjectZip(out.bytes).ok, true, 'the download opens again');
+  // an export that could not be opened again is reported (entries made directly, beyond what the store allows)
+  const tooBig = exportProjectZip([{ path: 'index.html', kind: 'page', bytes: u8(PAGE) },
+    ...[1, 2, 3, 4, 5].map((i) => ({ path: 'bilder/p' + i + '.png', kind: 'picture', bytes: bigPng(4.5 * 1024 * 1024, i) }))]);
+  assert.equal(tooBig.ok, false);
+  assert.match(tooBig.message, /größer als 20 MB/);
 });
 
 test('the export state: revision counts changes, only a created ZIP marks them exported', () => {

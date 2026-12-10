@@ -14,7 +14,7 @@ import { addressProblems, PROBLEM_TEXT } from './editor/checks.js';
 import { breaksOfRaw, createBreaks, lfOf } from './editor/breaks.js';
 import { NO_BODY, PROBE, pictureTag, placeFor } from './editor/insertplace.js';
 import { createProjectStore, LIMITS } from './project-store.js';
-import { readProjectZip, writeProjectZip } from './project-zip.js';
+import { readProjectZip, exportProjectZip } from './project-zip.js';
 import { pickFile, download, downloadName } from './browser-host.js';
 import { createServices, createPageView, fragmentTarget, hasFragment, addressNotes } from './preview.js';
 import { baseName, kindOf, relativeAddress, resolveAddress, segmentsOf } from './paths.js';
@@ -317,8 +317,8 @@ function exportProject() {
   if (!state.store) return false;
   if (!settle()) return false;
   const revision = state.store.revision;
-  let bytes;
-  try { bytes = writeProjectZip(state.store.exportEntries()); } catch (e) {
+  let bytes, check;
+  try { ({ bytes, ...check } = exportProjectZip(state.store.exportEntries())); } catch (e) {
     setStatus('ZIP-Datei nicht erstellt.', true);
     tell('Herunterladen hat nicht geklappt', 'Die ZIP-Datei konnte nicht erstellt werden. Dein Projekt ist noch hier im Editor.');
     return false;
@@ -328,6 +328,13 @@ function exportProject() {
   if (!r.ok) {
     setStatus('ZIP-Datei nicht erstellt.', true);
     tell('Herunterladen hat nicht geklappt', 'Der Browser hat den Download nicht angenommen. Dein Projekt ist noch hier im Editor. Versuche es noch einmal.');
+    return false;
+  }
+  if (!check.ok) {
+    // the download is kept (nothing is lost), but it is not counted as saved: it could not be opened again
+    setStatus('ZIP-Datei heruntergeladen, aber sie lässt sich so nicht wieder öffnen.', true);
+    tell('Projekt zu groß zum Wiederöffnen', 'Die ZIP-Datei ist heruntergeladen, aber Markup Ninja könnte sie nicht wieder öffnen: ' + check.message + ' Mach dein Projekt kleiner (zum Beispiel kleinere Bilder) und lade es dann noch einmal herunter.');
+    updateChrome();
     return false;
   }
   state.store.markExported(revision);

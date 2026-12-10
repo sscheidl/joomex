@@ -133,3 +133,11 @@ export function writeProjectZip(entries, mtime = new Date()) {
   for (const e of entries) input[e.path] = [e.bytes, { level: e.kind === 'picture' ? 0 : 6, mtime }];
   return zipSync(input);
 }
+
+// The ZIP file for "Projekt herunterladen", checked by the same rules as an import: a download that could not be
+// opened again (for example larger than 20 MB) is reported. Returns { bytes, ok, message }.
+export function exportProjectZip(entries, mtime) {
+  const bytes = writeProjectZip(entries, mtime);
+  const back = readProjectZip(bytes);
+  return { bytes, ok: back.ok, message: back.ok ? '' : back.message };
+}
