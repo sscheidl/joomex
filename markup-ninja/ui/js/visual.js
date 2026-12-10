@@ -17,6 +17,9 @@ const TYPING = /^insert(?:Text|CompositionText|Paragraph|LineBreak|ReplacementTe
 const ALIGN = ['left', 'center', 'right', 'justify'];
 const SEEN = 'img, svg, video, audio, iframe, object, embed, input, select, textarea, button, hr, [data-se-box]';
 const LINK = new Set(['a']);
+const LIST_ITEM = new Set(['li']);
+const LISTS = new Set(['ul', 'ol']);
+const blankText = (n) => !!n && n.nodeType === 3 && !/[^ \t\n\f\r]/.test(n.data);
 const INLINE_FORMAT = new Set(['b', 'strong', 'i', 'em', 'u', 's', 'strike', 'sup', 'sub', 'mark', 'span', 'font']);
 // Elements whose start tag ends an open <p> when the HTML parser reads the code: the blocks of serialize.js and the
 // other ones of the HTML standard. Inside a paragraph of the page they would read back as a different page (review
@@ -640,6 +643,30 @@ export function createVisualEditor(els, editor, actions) {
     restoreCaret(keep);
   }
 
+  // Enter in an empty list item ends the list: the engine takes the item out and joins the white space in front of
+  // it with the white space behind it. The code kept the indentation of the item as a line of spaces in the list
+  // ("  <li>Zwei</li>\n  \n</ul>"; BACKLOG.md, B-2). The white space in front of the item goes with it, so the
+  // list ends as it did before the item was added. Only that joined white space changes, nothing else of the code.
+  let leftItem = null;  // { item, before, after, a, b }: the empty item and the white space around it (planLeaveList)
+  function planLeaveList() {
+    leftItem = null;
+    const range = getRange(doc);
+    if (!range || !range.collapsed) return;
+    const item = closestTag(range.startContainer, doc.body, LIST_ITEM);
+    if (!item || !LISTS.has(item.parentNode.localName) || /[^ \t\n\f\r]/.test(item.textContent) || item.querySelector(SEEN)) return;
+    const before = item.previousSibling, after = item.nextSibling;
+    if (!blankText(before) || !blankText(after)) return;
+    leftItem = { item, before, after, a: before.data, b: after.data };
+  }
+  function joinListSpace() {
+    const plan = leftItem;
+    leftItem = null;
+    if (!plan || plan.item.isConnected) return;
+    const { before, after } = plan;
+    if (before.nextSibling === after && before.data === plan.a && after.data === plan.b) before.remove();  // now next to each other
+    else for (const t of [before, after]) if (t.isConnected && t.data === plan.a + plan.b) { t.data = plan.b; return; }  // already joined
+  }
+
   // Enter at the end of a link: the new paragraph is not part of the link. The caret goes behind the link
   // first (the browser would carry the link on), and links without text that the browser made in the new
   // paragraph go, keeping what is in them.
@@ -1025,13 +1052,13 @@ export function createVisualEditor(els, editor, actions) {
         actions.message('Hier ist schon ein leerer Absatz. Schreib zuerst etwas hinein.');
       } else if (type === 'insertParagraph' || type === 'insertLineBreak') {
         const typed = typedBeforeCaret();  // before leaveLink moves the caret behind the link
-        if (type === 'insertParagraph') leaveLink();
+        if (type === 'insertParagraph') { leaveLink(); planLeaveList(); }
         planSplit(type, typed);
       }
     });
     doc.addEventListener('input', (e) => {
       if (composing) return;
-      if (e.inputType === 'insertParagraph') { dropEmptyLists(env); dropEmptyLinks(); unnestBlocks(); }
+      if (e.inputType === 'insertParagraph') { dropEmptyLists(env); joinListSpace(); dropEmptyLinks(); unnestBlocks(); }
       if (e.inputType === 'insertParagraph' || e.inputType === 'insertLineBreak') {
         tidySplit(e.inputType);
         keepWrittenNbsp();
@@ -1117,6 +1144,9 @@ export function createVisualEditor(els, editor, actions) {
   return {
     get editing() { return editing; },
     get shown() { return shown; },
+    // A title typed in the field and not yet taken into the code (see flush): unsaved text for the core's
+    // question at logoff (BACKLOG.md, B-1).
+    get titlePending() { return els.pageTitle.value.replace(/\s+/g, ' ').trim() !== title; },
     flush,
     history: historyStep,
     // Runs a toolbar command at the last place in the page (used by "Bild einfügen" in the header). Without a

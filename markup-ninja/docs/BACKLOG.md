@@ -1,8 +1,8 @@
 # Backlog after 1.0.2
 
-Ideas and findings for the Windows program that are recorded but **not started**. Nothing here is planned for a
-release yet; the owner decides (2026-12-10: no further development unless new defects appear). Every entry says
-what was observed and how.
+Ideas and findings for the Windows program that are recorded but **not started**, unless an entry says otherwise.
+The owner decides (2026-12-10: no further development unless new defects appear; the same day: B-1 and B-2 corrected
+as 1.0.3, see [STATUS.md](STATUS.md)). Every entry says what was observed and how.
 
 ## Ideas
 
@@ -27,14 +27,14 @@ What exists:
   typing a heading, a paragraph and a list on the page side gave one element per line with two spaces per level. So
   the button would mainly tidy code the pupils type by hand.
 
-Suggested scope if it is started: version 1.1.0 (a new function), the button with the layout check, the tidy-up of
-B-2 below, tests with the mock core, and a Windows test build for the native check.
+Suggested scope if it is started: version 1.1.0 (a new function), the button with the layout check, tests with the
+mock core, and a Windows test build for the native check.
 
 ## Findings
 
 Found on 2026-12-10 while building the browser version. None of them loses a saved file.
 
-### B-1 A typed page title is not counted for logoff (low; found by reading, NOT MEASURED)
+### B-1 A typed page title is not counted for logoff (low; corrected in 1.0.3)
 
 `dirty()` (`ui/js/main.js:69`) compares only the code. A title typed in the title field and not yet confirmed with
 Enter is therefore not part of the report to the core (`reportUnsaved`, `ui/js/main.js:312`), which the core uses to
@@ -43,10 +43,15 @@ which applies the typed title first and then asks about unsaved changes. Possibl
 title text could be lost without a question. The browser version counts the typed title as a change since
 2026-12-10 (`get pending()` in its `visual.js`).
 
-### B-2 Leaving a list leaves a line with spaces in the code (cosmetic)
+**Corrected in 1.0.3:** a typed title counts as unsaved in that report from the first letter until it is taken
+into the code or put back with Escape (`titlePending` in `ui/js/visual.js`, used by `updateChrome` in
+`ui/js/main.js`). The display "gespeichert" / "nicht gespeichert" is unchanged; it still follows the code.
+
+### B-2 Leaving a list leaves a line with spaces in the code (cosmetic; corrected in 1.0.3)
 
 Observed in the browser version (same shared modules, headless Chromium): Enter twice at the end of a list ends the
-list, and the code keeps an empty line with only spaces before `</ul>`. The Windows program: NOT MEASURED.
+list, and the code keeps an empty line with only spaces before `</ul>`. Seen the same way in the interface of 1.0.2
+with its mock core. The Windows program: NOT MEASURED.
 
 ```html
   <ul>
@@ -55,6 +60,26 @@ list, and the code keeps an empty line with only spaces before `</ul>`. The Wind
     
   </ul>
 ```
+
+**Corrected in 1.0.3.** Cause, seen in the page's nodes: the engine takes the empty item out, so the white space in
+front of it (`\n  `) and the white space behind it (`\n`) come together, and the writer wrote both. Now the white
+space in front of the left item goes with it, and the list ends as it did before the item was added (`planLeaveList`
+and `joinListSpace` in `ui/js/visual.js`). A blank line the pupil wrote in the list stays. Measured with the mock
+core in Chromium; the Windows program: NOT MEASURED.
+
+### B-4 Enter twice in a middle item: the closing tag is indented (cosmetic; found 2026-12-10, also in 1.0.2)
+
+Enter twice at the end of a list item that is not the last one splits the list in two around a new paragraph. The
+first list then ends with `  </ul>` instead of `</ul>`: the indentation of the next item stays behind. Seen with the
+mock core in Chromium while correcting B-2; not corrected.
+
+### B-5 Enter twice in the last item of an inner list puts a list directly into a list (found 2026-12-10, also in 1.0.2)
+
+`<ol>` … `<li>Drei<ul><li>Tief</li></ul></li>` `</ol>`, Enter twice at the end of "Tief", then typing "Neu": the engine
+moves the inner `<ul>` out of its item and makes a new item in the outer list. The code becomes `<li>Drei</li>`,
+`<ul>` … `</ul>`, `<li>Neu</li>`: a `<ul>` directly inside the `<ol>`, which HTML does not allow. Seen with the mock
+core in Chromium while correcting B-2; the Windows program: NOT MEASURED. Not corrected: it needs a rule for where
+the inner list goes, which is a decision. Nested lists are rare in class.
 
 ### B-3 Bold without a selection (usability, works as built)
 
