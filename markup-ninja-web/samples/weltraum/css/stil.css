@@ -1,0 +1,36 @@
+/* Stil für das Übungsprojekt „Weltraum“ */
+body {
+  font-family: Verdana, Arial, sans-serif;
+  max-width: 720px;
+  margin: 0 auto;
+  padding: 16px;
+  background-color: #f4f6fb;
+  color: #1b2340;
+  line-height: 1.5;
+}
+
+h1 {
+  color: #283c8c;
+  border-bottom: 3px solid #f2b705;
+}
+
+h2 {
+  color: #3b5bdb;
+}
+
+a {
+  color: #1c4fd8;
+}
+
+img {
+  max-width: 100%;
+  height: auto;
+  border-radius: 8px;
+}
+
+.nav {
+  font-size: 14px;
+  background-color: #e3e8f7;
+  padding: 6px 10px;
+  border-radius: 6px;
+}

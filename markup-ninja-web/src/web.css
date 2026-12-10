@@ -1,0 +1,53 @@
+/* Additions of the browser version (markup-ninja-web) to style.css of Markup Ninja, which is kept unchanged. */
+
+#viewFrame { position: absolute; inset: 0; border: 0; width: 100%; height: 100%; background: #fff; }
+#pvSlot.viewing #visualFrame { visibility: hidden; }
+#work.dragging #viewFrame { pointer-events: none; }
+
+/* code only, or page only (narrow screens such as an iPad held upright) */
+#work.mode-code { grid-template-columns: var(--proj, 220px) minmax(0, 1fr); }
+#work.mode-code #split, #work.mode-code #pvPane { display: none; }
+#work.mode-page { grid-template-columns: var(--proj, 220px) minmax(0, 1fr); }
+#work.mode-page #split, #work.mode-page #srcPane { display: none; }
+#paneMode button[aria-pressed="true"], #bView[aria-pressed="true"] { background: var(--selected-bg); border-color: var(--accent); font-weight: 600; }
+
+.lms { gap: 8px !important; }
+#lmsState { max-width: 20ch; }
+#lmsState.warn { color: var(--dirty-ink, #b53b0c); }
+#bFinish { font-weight: 600; }
+#files li.file { cursor: pointer; }
+#files li.file:hover { background: var(--hover-bg); }
+#files .readOnly { color: var(--soft); font-size: 11px; }
+#finishedBanner { padding: 6px 12px; background: var(--warn-bg); color: var(--warn-ink); border-bottom: 1px solid #ffe066; font-weight: 600; font-size: 14px; }
+
+/* a <label> for a file field that looks like a button (the browser opens its file dialog from the tap itself) */
+.visuallyHidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.fileButton { display: inline-block; margin: 10px 0 4px; padding: 6px 14px; border: 1px solid var(--accent); border-radius: 6px; background: var(--accent); color: var(--accent-ink); font-weight: 600; cursor: pointer; text-decoration: none; }
+.fileButton:hover { background: var(--accent-hover); }
+dialog label.fileButton { display: inline-block; margin: 10px 0 4px; font-size: 15px; }
+.visuallyHidden:focus-visible + .fileButton { outline: 3px solid var(--focus-ring); outline-offset: 1px; }
+dialog input[readonly] { background: #f1f3f5; }
+dialog p.saveNote, .helpText .saveNote { padding: 8px 10px; border-radius: 6px; background: var(--warn-bg); color: var(--warn-ink); font-weight: 600; }
+.cssView { max-height: 55vh; overflow: auto; margin: 8px 0 0; padding: 8px; background: #f1f3f5; border-radius: 6px; font: 13px/1.45 Consolas, "Courier New", monospace; white-space: pre-wrap; }
+.pictureView { display: block; max-width: 100%; max-height: 65vh; margin: 0 auto; object-fit: contain; background: repeating-conic-gradient(#eee 0 25%, #fff 0 50%) 0 0 / 16px 16px; }
+.helpText ol { margin: 4px 0; padding-left: 22px; }
+
+@media (max-width: 1400px) {
+  #bTask, #bView { padding: 0 8px !important; }
+  #lmsState.quiet { display: none; }
+}
+@media (max-width: 1100px) {
+  #topFiles { flex-wrap: wrap; }
+  #bProject span, #bNew span { display: none; }
+  #bProject, #bNew { width: var(--ctl); padding: 0 !important; justify-content: center; }
+  .doc { order: 10; flex-basis: 100%; justify-content: flex-start; }
+}
+/* touch screens: larger targets, no hover needed */
+@media (pointer: coarse) {
+  :root { --ctl: 40px; }
+  #files li { padding-top: 7px; padding-bottom: 7px; }
+  button.small { padding: 6px 10px; }
+  .buttons button { min-height: 40px; }
+  #bTheme { min-width: 40px; min-height: 40px; display: inline-flex; align-items: center; justify-content: center; }
+  #bColorMenu { min-width: 40px; }
+}

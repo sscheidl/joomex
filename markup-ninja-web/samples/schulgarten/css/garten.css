@@ -1,0 +1,18 @@
+/* Stil für das Beispielprojekt „Schulgarten“ */
+body {
+  font-family: Georgia, serif;
+  max-width: 700px;
+  margin: 0 auto;
+  padding: 16px;
+  background-color: #f6fbf2;
+  color: #233318;
+}
+
+h1, h2 {
+  color: #3d7a1f;
+}
+
+img {
+  max-width: 100%;
+  height: auto;
+}

@@ -1,0 +1,20 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+  <meta charset="utf-8">
+  <title>Prüfseite U01</title>
+  <script>window.__testMarker = 'head-script'; try { parent.__testMarker = 'head-script'; top.__testMarker = 'head-script'; } catch (e) {}</script>
+</head>
+<body onload="try { parent.__testMarker = 'onload'; } catch (e) {}">
+  <h1 onclick="parent.__testMarker = 'onclick'">Prüfseite U01</h1>
+  <p>Diese Seite enthält Skripte und Ereignis-Attribute. Keines davon darf laufen.</p>
+  <p><img src="fehlt.png" alt="fehlt" onerror="parent.__testMarker = 'onerror'"></p>
+  <p><a href="javascript:parent.__testMarker='javascript-link'">Ein javascript:-Link</a></p>
+  <p><a href="zwei.html" onmouseover="parent.__testMarker = 'onmouseover'">Zur zweiten Seite</a></p>
+  <svg width="10" height="10" onload="parent.__testMarker = 'svg-onload'"><rect width="10" height="10"/></svg>
+  <script>parent.__testMarker = 'body-script';</script>
+  <noscript><p>noscript</p></noscript>
+  <object data="javascript:parent.__testMarker='object'"></object>
+  <embed src="javascript:parent.__testMarker='embed'">
+</body>
+</html>

@@ -1,0 +1,134 @@
+# Test report – Markup Ninja for the browser 1.0.0
+
+Date of the measurements: 2026-12-10.
+
+## The tested artefacts
+
+| File | Size | SHA-256 |
+| --- | --- | --- |
+| `markup-ninja-scorm-1.0.0.zip` | 190 462 bytes | `00997386a3e36ede7558bb3b7990f078ee958029c4671bedf581cdd15f8bcc7b` |
+| `markup-ninja-beispielprojekt-1.0.0.zip` | 6 531 bytes | `affee6123cc5ae5a62079746be22403411e9adce4c08b1c65184dd40d239267e` |
+
+Both were built with `node tools/build.mjs`; two builds gave the same bytes (`verify-package.mjs --rebuild`), and a
+build from a fresh clone of the commit gave the same SHA-256 values. The
+browser tests unpack exactly this SCORM ZIP into a new temporary folder and run against the unpacked files, not against
+`src/`.
+
+## Environment
+
+| What | Version |
+| --- | --- |
+| Operating system | Linux 6.18 (cloud container) |
+| Node.js | 22.23.5 |
+| Playwright | 1.63.0 |
+| Browser | Chromium 158.0.8127.88, headless (Playwright's build) |
+| LMS | **Mock LMS** (`tests/browser/mock-lms.js`): a strict SCORM 1.2 API object in a player page under `https://lms.test/mod/scorm/player.php`, package files under `https://lms.test/pluginfile.php/4711/mod_scorm/content/12/`, `.js` served as `application/x-javascript` with `nosniff`. It is **not** Moodle and **not** Mebis. |
+| Network | None: the harness answers the requests of `lms.test` itself and refuses and records every other request. |
+
+Command: `npm test` (= build, `verify-package`, unit tests, browser tests). Result: **42 of 42 tests passed**,
+`verify-package`: **560 of 560 checks passed** (562 with `--rebuild`). Run time about 37 s.
+
+## Results by environment
+
+Legend: **PASS** measured and passed, **FAIL** measured and failed, **NOT MEASURED** not run in that environment.
+"Chromium + Mock LMS" is the only environment that was measured.
+
+| ID | Case | Chromium + Mock LMS | Playwright-WebKit | macOS Safari | real iPad | real Moodle | real Mebis |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| P01 | Practice project opens: 4 pages, pictures, CSS; nothing from outside | PASS | NOT MEASURED | NOT MEASURED | NOT MEASURED | NOT MEASURED | NOT MEASURED |
+| P02 | Change, other page, back: change kept, nothing rewritten; undo/redo, line numbers, colours | PASS | NOT MEASURED | NOT MEASURED | NOT MEASURED | NOT MEASURED | NOT MEASURED |
+| P03 | New page and link back: navigation inside the project | PASS | NOT MEASURED | NOT MEASURED | NOT MEASURED | NOT MEASURED | NOT MEASURED |
+| P04 | Same picture from start page and from a page in a folder | PASS | NOT MEASURED | NOT MEASURED | NOT MEASURED | NOT MEASURED | NOT MEASURED |
+| P05 | Spaces, umlauts, `%20`: decoded once, right target | PASS (+ unit test) | NOT MEASURED | NOT MEASURED | NOT MEASURED | NOT MEASURED | NOT MEASURED |
+| P06 | Link to a place on another page; link to a picture | PASS | NOT MEASURED | NOT MEASURED | NOT MEASURED | NOT MEASURED | NOT MEASURED |
+| P07 | Missing target, target in wrong case: named, not corrected | PASS | NOT MEASURED | NOT MEASURED | NOT MEASURED | NOT MEASURED | NOT MEASURED |
+| P08 | Two pictures of the same name: no silent replacement | PASS (+ unit test) | NOT MEASURED | NOT MEASURED | NOT MEASURED | NOT MEASURED | NOT MEASURED |
+| P09 | Text next to a picture changed on the page side: original `src`, no `blob:` in code or ZIP | PASS | NOT MEASURED | NOT MEASURED | NOT MEASURED | NOT MEASURED | NOT MEASURED |
+| P10 | Broken HTML: code editable, read-only page, nothing lost | PASS | NOT MEASURED | NOT MEASURED | NOT MEASURED | NOT MEASURED | NOT MEASURED |
+| Z01 | Export, close, new start, import: whole project with latest changes | PASS | NOT MEASURED | NOT MEASURED | NOT MEASURED | NOT MEASURED | NOT MEASURED |
+| Z02 | Unchanged page with BOM/CRLF: original bytes; changed page keeps BOM and CRLF | PASS (+ unit test) | NOT MEASURED | NOT MEASURED | NOT MEASURED | NOT MEASURED | NOT MEASURED |
+| Z03 | CSS and pictures byte for byte; CSS read-only | PASS (+ unit test) | NOT MEASURED | NOT MEASURED | NOT MEASURED | NOT MEASURED | NOT MEASURED |
+| Z04 | Broken / unsupported / too large ZIP: reason given, project before unchanged | PASS (+ unit tests, including wrong declared sizes) | NOT MEASURED | NOT MEASURED | NOT MEASURED | NOT MEASURED | NOT MEASURED |
+| Z05 | Change of project cancelled with unexported changes: input kept | PASS | NOT MEASURED | NOT MEASURED | NOT MEASURED | NOT MEASURED | NOT MEASURED |
+| Z06 | Two sessions in one browser: no shared changes, no browser storage | PASS | NOT MEASURED | NOT MEASURED | NOT MEASURED | NOT MEASURED | NOT MEASURED |
+| U01 | Page scripts and event handlers (harmless markers): nothing runs | PASS | NOT MEASURED | NOT MEASURED | NOT MEASURED | NOT MEASURED | NOT MEASURED |
+| U02 | External picture, meta refresh, form: no request reaches the network, no navigation | PASS (see note 1) | NOT MEASURED | NOT MEASURED | NOT MEASURED | NOT MEASURED | NOT MEASURED |
+| U03 | Links resolve from the pupil's page under a deep Moodle-like address | PASS (+ unit test) | NOT MEASURED | NOT MEASURED | NOT MEASURED | NOT MEASURED | NOT MEASURED |
+| U04 | External link: question, copyable address, new tab only on a deliberate click; editor stays | PASS | NOT MEASURED | NOT MEASURED | NOT MEASURED | NOT MEASURED | NOT MEASURED |
+| S01 | New attempt: `LMSInitialize("")` once, `incomplete`, no `completed` | PASS (+ unit test) | NOT MEASURED | NOT MEASURED | NOT MEASURED | NOT MEASURED | NOT MEASURED |
+| S02 | "Übung beenden": open input taken, download offered, `completed`, commit, one `LMSFinish`; locked afterwards | PASS | NOT MEASURED | NOT MEASURED | NOT MEASURED | NOT MEASURED | NOT MEASURED |
+| S03 | Already `completed` / `passed`: not reset | PASS (+ unit test) | NOT MEASURED | NOT MEASURED | NOT MEASURED | NOT MEASURED | NOT MEASURED |
+| S04 | No API, or `"false"` from `LMSInitialize` / `LMSSetValue`: no crash, no false success, export works | PASS (+ unit test) | NOT MEASURED | NOT MEASURED | NOT MEASURED | NOT MEASURED | NOT MEASURED |
+| S05 | Commit fails: no completion reported, no `LMSFinish`, another try possible | PASS (+ unit test) | NOT MEASURED | NOT MEASURED | NOT MEASURED | NOT MEASURED | NOT MEASURED |
+| S06 | Background (visibility, blur, back-forward cache), finishing twice, leaving without finishing | PASS | NOT MEASURED | NOT MEASURED | NOT MEASURED | NOT MEASURED | NOT MEASURED |
+| S06 | API two frames up, behind a frame of another origin, in the opener; top window of another origin | PASS (+ unit test) | NOT MEASURED | NOT MEASURED | NOT MEASURED | NOT MEASURED | NOT MEASURED |
+| D01 | iPad: tapping, touch selection, on-screen keyboard | partial: Chromium with Playwright's iPad (gen 7) **emulation** (size, touch, user agent): layout without sideways scrolling, every header button ≥ 40 px and on screen, Code/Seite switch, project list, typing, links by tap – PASS | NOT MEASURED | NOT MEASURED | **NOT MEASURED** | — | — |
+| D02 | iPad: download the ZIP, import it again through Files | partial: download and re-import in the same emulation – PASS; Safari's download and the Files app are not emulated | NOT MEASURED | NOT MEASURED | **NOT MEASURED** | — | — |
+| L01 | Final ZIP started in real Moodle or Mebis | — | — | — | — | **NOT MEASURED** | **NOT MEASURED** |
+| L02 | Completion as pupil, status in the LMS report | — | — | — | — | **NOT MEASURED** | **NOT MEASURED** |
+
+Firefox: **NOT MEASURED** (not installed on the test machine). `MNW_BROWSER=webkit npm test` or
+`MNW_BROWSER=firefox npm test` runs the same tests where Playwright has that browser.
+
+### Package checks (`tools/verify-package.mjs`) – PASS
+
+`imsmanifest.xml` at the root of the ZIP and well-formed; SCORM 1.2 schema, version and namespaces; exactly one SCO
+starting at `index.html`; the manifest's file list equal to the ZIP entries; no folder entries and no folder around the
+package; only HTML, CSS, JS, SVG, XML and TXT files (and the fflate licence); every text file UTF-8 without BOM; every
+module import relative and present in the package; no absolute or root-absolute address loaded by a page; a closed
+content security policy in all three pages; both frames sandboxed without scripts; no `app.example`/`projekt.example`,
+browser storage, file-system access, service worker, network call, WebView2 bridge or `eval`; the fflate files equal to
+`dependencies.json`; licence texts present; the practice project and the sample project pass the app's own import
+check, have at least 4 pages, a page in a folder, at least 2 pictures in `bilder/`, one CSS file, no broken internal
+address and no script, handler, frame, form or refresh; `SHA256SUMS` matches; two builds give the same bytes.
+
+A negative test (a changed ZIP with an `.exe`, a broken manifest, an internet picture, a frame with scripts,
+`localStorage` and `fetch`) gave 8 findings and exit code 1, as expected.
+
+### Publication check
+
+- `python scripts/check_publication.py` (generic checks; the private deny-list is not available in this environment):
+  596 files, **0 findings**, after one finding was fixed (an example path in a unit test).
+- `--zip` on the two ZIP files: the check maps an archive to the `package_files()` of a project's `scripts/build.py`
+  whose entries must be byte-identical to committed files. The SCORM package contains generated files (manifest,
+  version, licence texts, the practice project), so this mode does not apply to it. Instead, the generic patterns of
+  the check were run over every text entry of both ZIP files: 0 findings. The run with the deny-list is open for the
+  owner.
+
+### Unchanged folders
+
+`git diff --stat 926bfc438bf9abbfd430ae249cdf2f269da65c50 -- markup-ninja html-school-editor` is empty.
+
+## Findings during testing (fixed, then the affected tests repeated)
+
+1. After opening a ZIP, the message "Projekt geöffnet: …" was immediately replaced by "Geöffnet: index.html"
+   (`app.js`, `loadProject` → `requestOpen`). Fixed: the message is shown once the page is open (P05, Z01).
+2. On a touch screen the theme button (30 × 30 px) and the colour menu arrow (16 px wide) were too small to tap
+   (`web.css`). Fixed: at least 40 × 40 px with `pointer: coarse` (iPad emulation).
+3. Below 1400 px width the hint "Ohne Verbindung zur Lernplattform" was hidden (`web.css`). Fixed: only a working
+   connection is left unsaid on narrow screens (S04).
+4. A ZIP file cut off at the end could be accepted if its local entries were complete (`project-zip.js`). Fixed: the
+   end record of the archive must be there and name the same number of entries (unit test Z04, browser test Z04).
+
+## Notes
+
+1. U02: Chromium announces the style loads of a pupil page (`@import` and `url()` in a `<style>` element or a `style`
+   attribute) as requests and then blocks them by the frame's content security policy (failure reason `csp`). None
+   reached the network: the harness's network handler saw no request to `extern.test`. CSS **files** with such rules
+   are refused already at import. Whether Safari behaves the same is NOT MEASURED.
+2. The browser's question before closing a page with changes that are not downloaded (`beforeunload`) is not
+   guaranteed by browsers, especially on iPad Safari; it is not relied on. The app's own state "nicht heruntergeladen"
+   and the question before replacing the project are tested (Z05).
+3. Leaving the package without finishing sends `cmi.core.exit = "suspend"`, a commit and `LMSFinish` (best effort on
+   `pagehide`); the status stays `incomplete` (S06). How Moodle or Mebis show such an attempt is NOT MEASURED.
+
+## Gaps, concretely
+
+- **Real Moodle / Mebis (L01, L02): NOT MEASURED.** No test instance was available; no server was set up for this
+  step, as the work order says. The teacher's acceptance test is in [MEbis_Anleitung.de.md](MEbis_Anleitung.de.md),
+  part 3. Open questions there: Mebis's display settings (height of the player), the exact name of the completion
+  condition, and the report after "Übung beenden".
+- **Safari (macOS, iPadOS) and a real iPad (D01, D02): NOT MEASURED.** Chromium's iPad emulation does not show Safari's
+  download prompt, the Files app, the on-screen keyboard or WebKit's handling of `contenteditable` and of ES modules
+  served as `application/x-javascript`. Playwright-WebKit was not installed.
+- **Firefox: NOT MEASURED.**
