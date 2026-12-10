@@ -15,7 +15,7 @@ Diese Anleitung hat drei Teile: das Lernpaket im Kurs anlegen (Lehrkraft), mit M
 SHA-256 zum Vergleich (zum Beispiel mit `Get-FileHash` unter Windows oder `shasum -a 256` auf dem Mac):
 
 ```
-d25f739ad0aa948fcfbd387899df010bd4f7cca11a657a6eb1b483b6e941c655  markup-ninja-scorm-1.0.0.zip
+789d6efcc543fbc7b125c9fee1644e4fa720f3ef452ecb83eb0a1a6b06639dda  markup-ninja-scorm-1.0.0.zip
 affee6123cc5ae5a62079746be22403411e9adce4c08b1c65184dd40d239267e  markup-ninja-beispielprojekt-1.0.0.zip
 ```
 
@@ -142,6 +142,9 @@ richtige Adresse wird eingefügt. Gibt es den Namen schon, bekommt das neue Bild
    - **Windows/Mac:** im Ordner **Downloads**.
 3. Neben dem Dateinamen steht danach „heruntergeladen“. Steht dort „nicht heruntergeladen“, sind neue Änderungen noch
    nicht gesichert.
+4. Schau nach, ob die Datei wirklich in deinen Downloads ist. Der Browser meldet Markup Ninja nicht, ob das
+   Speichern geklappt hat. Bevor du ein anderes Projekt öffnest, fragt Markup Ninja deshalb: **Ist deine ZIP-Datei
+   gespeichert?** Tippe nur auf **Ja**, wenn du die Datei gefunden hast.
 
 **Wichtig:** Wenn du das Fenster schließt, ohne herunterzuladen, ist deine Arbeit weg. Die Lernplattform speichert
 deine Seiten nicht.

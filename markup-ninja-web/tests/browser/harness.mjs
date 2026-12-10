@@ -203,6 +203,7 @@ export async function importZip(app, file) {
   await app.frame.click('#bProject');
   const discard = await app.frame.waitForFunction(() => document.getElementById('dlg').open && document.getElementById('dlgTitle').textContent).then((h) => h.jsonValue());
   if (discard.startsWith('Dein Projekt ist noch nicht')) await app.answer('#dlg button[value="discard"]');
+  else if (discard.startsWith('Ist deine ZIP-Datei gespeichert')) await app.answer('#dlg button[value="saved"]');
   await app.waitDialog('Projekt öffnen');
   await app.chooseFile(() => app.frame.click('label[for="chooseFile"]'), file);
   await app.frame.waitForFunction(() => /^Projekt geöffnet/.test(document.getElementById('status').textContent) || document.getElementById('dlg').open);

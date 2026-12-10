@@ -6,7 +6,7 @@ Date of the measurements: 2026-12-10.
 
 | File | Size | SHA-256 |
 | --- | --- | --- |
-| `markup-ninja-scorm-1.0.0.zip` | 195 945 bytes | `d25f739ad0aa948fcfbd387899df010bd4f7cca11a657a6eb1b483b6e941c655` |
+| `markup-ninja-scorm-1.0.0.zip` | 196 362 bytes | `789d6efcc543fbc7b125c9fee1644e4fa720f3ef452ecb83eb0a1a6b06639dda` |
 | `markup-ninja-beispielprojekt-1.0.0.zip` | 6 531 bytes | `affee6123cc5ae5a62079746be22403411e9adce4c08b1c65184dd40d239267e` |
 
 Both were built with `node tools/build.mjs`; two builds gave the same bytes (`verify-package.mjs --rebuild`), and a
@@ -25,7 +25,7 @@ browser tests unpack exactly this SCORM ZIP into a new temporary folder and run 
 | LMS | **Mock LMS** (`tests/browser/mock-lms.js`): a strict SCORM 1.2 API object in a player page under `https://lms.test/mod/scorm/player.php`, package files under `https://lms.test/pluginfile.php/4711/mod_scorm/content/12/`, `.js` served as `application/x-javascript` with `nosniff`. It is **not** Moodle and **not** Mebis. |
 | Network | None: the harness answers the requests of `lms.test` itself and refuses and records every other request. |
 
-Command: `npm test` (= build, `verify-package`, unit tests, browser tests). Result: **54 of 54 tests passed** (17 unit, 37 browser),
+Command: `npm test` (= build, `verify-package`, unit tests, browser tests). Result: **55 of 55 tests passed** (17 unit, 38 browser),
 `verify-package`: **619 of 619 checks passed** (621 with `--rebuild`). Run time about 40 s.
 
 ## Results by environment
@@ -51,6 +51,7 @@ Legend: **PASS** measured and passed, **FAIL** measured and failed, **NOT MEASUR
 | Z04 | Broken / unsupported / too large ZIP: reason given, project before unchanged | PASS (+ unit tests, including wrong declared sizes) | NOT MEASURED | NOT MEASURED | NOT MEASURED | NOT MEASURED | NOT MEASURED |
 | Z05 | Change of project cancelled with unexported changes: input kept | PASS | NOT MEASURED | NOT MEASURED | NOT MEASURED | NOT MEASURED | NOT MEASURED |
 | Z06 | Two sessions in one browser: no shared changes, no browser storage | PASS | NOT MEASURED | NOT MEASURED | NOT MEASURED | NOT MEASURED | NOT MEASURED |
+| Z07 | A download the browser refuses or cancels: the project is not replaced without asking whether the ZIP was saved | PASS (`acceptDownloads: false`) | NOT MEASURED | NOT MEASURED | NOT MEASURED | NOT MEASURED | NOT MEASURED |
 | U01 | Page scripts and event handlers (harmless markers): nothing runs | PASS | NOT MEASURED | NOT MEASURED | NOT MEASURED | NOT MEASURED | NOT MEASURED |
 | U02 | External picture, meta refresh, form: no request reaches the network, no navigation | PASS (see note 1) | NOT MEASURED | NOT MEASURED | NOT MEASURED | NOT MEASURED | NOT MEASURED |
 | U03 | Links resolve from the pupil's page under a deep Moodle-like address | PASS (+ unit test) | NOT MEASURED | NOT MEASURED | NOT MEASURED | NOT MEASURED | NOT MEASURED |

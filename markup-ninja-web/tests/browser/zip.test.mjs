@@ -132,14 +132,41 @@ test('Z05: cancelling a change of project keeps the current input', async () => 
   await app.answer('#dlg button[value="cancel"]');
   assert.equal(await app.text(), before);
   assert.equal(await app.frame.textContent('#docState'), 'nicht heruntergeladen');
-  // "Projekt herunterladen" in the question downloads first
+  // "Projekt herunterladen" in the question downloads and stops there: the pupil checks the download first
   await app.frame.click('#bProject');
   await app.waitDialog('Dein Projekt ist noch nicht heruntergeladen');
   const dl = await app.download(() => app.frame.click('#dlg button[value="export"]'));
-  await app.waitDialog('Projekt öffnen');
-  await app.answer('#dlg button[value="cancel"]');
+  await app.frame.waitForFunction(() => !document.getElementById('dlg').open);
+  assert.match(await app.status(), /Prüfe, ob die ZIP-Datei in deinen Downloads angekommen ist/);
   assert.match(decode(unzipSync(dl.bytes)['index.html']), /Willkommen, Z05!/);
   assert.equal(await app.frame.textContent('#docState'), 'heruntergeladen');
+  // the next try asks whether the file was saved; only "ja" goes on
+  await app.frame.click('#bProject');
+  await app.waitDialog('Ist deine ZIP-Datei gespeichert?');
+  await app.answer('#dlg button[value="saved"]');
+  await app.waitDialog('Projekt öffnen');
+  await app.answer('#dlg button[value="cancel"]');
+  assert.equal(await app.text(), before);
+  assert.deepEqual(app.errors, []);
+  await app.context.close();
+});
+
+test('Z07: a download the browser refuses: the project is not replaced without asking', async () => {
+  const app = await openApp(browser, { context: { acceptDownloads: false } });
+  await app.replaceInCode('Willkommen an Bord!', 'Willkommen, Z07!');
+  const before = await app.text();
+  await app.frame.click('#bExport');
+  await app.frame.waitForFunction(() => /zum Herunterladen erstellt/.test(document.getElementById('status').textContent));
+  // the browser threw the file away; the app cannot know that, so it asks before the work could be lost
+  await app.frame.click('#bProject');
+  await app.waitDialog('Ist deine ZIP-Datei gespeichert?');
+  await app.answer('#dlg button[value="cancel"]');
+  assert.equal(await app.text(), before);
+  await app.frame.click('#bProject');
+  await app.waitDialog('Ist deine ZIP-Datei gespeichert?');
+  await app.answer('#dlg button[value="export"]');
+  assert.equal(await app.frame.evaluate(() => document.getElementById('dlg').open), false, 'downloading again does not replace the project');
+  assert.equal(await app.text(), before);
   assert.deepEqual(app.errors, []);
   await app.context.close();
 });

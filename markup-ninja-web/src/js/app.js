@@ -51,6 +51,10 @@ const state = {
   finished: false,      // the learning platform's session was closed after a confirmed completion
   importing: false,
   previewTimer: 0,
+  // The name of the last ZIP handed to the browser while the pupil has not yet confirmed that it was saved. No
+  // browser reports whether a download was saved (it may be refused or cancelled), so the project is not replaced
+  // on the strength of a download alone.
+  unconfirmedDownload: '',
 };
 
 const scorm = createScorm(window);
@@ -230,16 +234,30 @@ function commitPage() {
 // go on, false to stop.
 async function confirmLeaveProject(what) {
   if (!settle()) return false;
-  if (!unexported()) return true;
-  let exported = false;
+  // After "herunterladen" in these questions the project is not replaced at once: the pupil checks the download
+  // first and then chooses again (and is asked whether the file was saved).
+  // (no return value: `false` would keep the question open)
+  const downloadAgain = () => { if (exportProject()) setStatus('Prüfe, ob die ZIP-Datei in deinen Downloads angekommen ist. Dann wähle noch einmal „Projekt öffnen …“.'); };
+  if (!unexported()) {
+    if (!state.unconfirmedDownload) return true;
+    const choice = await ask('Ist deine ZIP-Datei gespeichert?', [
+      paragraph('Du hast dein Projekt als „' + state.unconfirmedDownload + '“ heruntergeladen. Der Browser meldet nicht, ob die Datei wirklich gespeichert wurde. Schau in deinen Downloads nach, bevor ' + what + '. Ohne diese Datei ist deine Arbeit weg.'),
+    ], [
+      { label: 'Noch einmal herunterladen', value: 'export', primary: true, action: downloadAgain },
+      { label: 'Ja, sie ist gespeichert', value: 'saved' },
+      { label: 'Abbrechen', value: 'cancel' },
+    ]);
+    if (choice !== 'saved') return false;
+    state.unconfirmedDownload = '';
+    return true;
+  }
   const choice = await ask('Dein Projekt ist noch nicht heruntergeladen', [
     paragraph('Deine Änderungen sind nur in diesem geöffneten Projekt. Lade es als ZIP herunter, bevor ' + what + '.'),
   ], [
-    { label: 'Projekt herunterladen', value: 'export', primary: true, action: () => { exported = exportProject(); } },
+    { label: 'Projekt herunterladen', value: 'export', primary: true, action: downloadAgain },
     { label: 'Ohne Herunterladen weiter', value: 'discard' },
     { label: 'Abbrechen', value: 'cancel' },
   ]);
-  if (choice === 'export') return exported;
   return choice === 'discard';
 }
 
@@ -250,6 +268,7 @@ function loadProject(name, files, message) {
   const old = state.store;
   projectGeneration++;
   state.store = store;
+  state.unconfirmedDownload = '';
   state.doc = null;
   state.opening = 0;
   state.picture = null;
@@ -339,6 +358,7 @@ function exportProject() {
     return false;
   }
   state.store.markExported(revision);
+  state.unconfirmedDownload = name;
   setStatus('ZIP-Datei „' + name + '“ zum Herunterladen erstellt. Prüfe, ob sie in deinen Downloads angekommen ist.');
   updateChrome();
   return true;
