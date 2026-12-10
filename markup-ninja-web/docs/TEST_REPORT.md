@@ -6,7 +6,7 @@ Date of the measurements: 2026-12-10.
 
 | File | Size | SHA-256 |
 | --- | --- | --- |
-| `markup-ninja-scorm-1.0.0.zip` | 195 600 bytes | `6fd519e164a4fbf5d3765674f3173ac88208bc673f9faf3212d5a3d3b799b36b` |
+| `markup-ninja-scorm-1.0.0.zip` | 195 945 bytes | `d25f739ad0aa948fcfbd387899df010bd4f7cca11a657a6eb1b483b6e941c655` |
 | `markup-ninja-beispielprojekt-1.0.0.zip` | 6 531 bytes | `affee6123cc5ae5a62079746be22403411e9adce4c08b1c65184dd40d239267e` |
 
 Both were built with `node tools/build.mjs`; two builds gave the same bytes (`verify-package.mjs --rebuild`), and a
@@ -25,7 +25,7 @@ browser tests unpack exactly this SCORM ZIP into a new temporary folder and run 
 | LMS | **Mock LMS** (`tests/browser/mock-lms.js`): a strict SCORM 1.2 API object in a player page under `https://lms.test/mod/scorm/player.php`, package files under `https://lms.test/pluginfile.php/4711/mod_scorm/content/12/`, `.js` served as `application/x-javascript` with `nosniff`. It is **not** Moodle and **not** Mebis. |
 | Network | None: the harness answers the requests of `lms.test` itself and refuses and records every other request. |
 
-Command: `npm test` (= build, `verify-package`, unit tests, browser tests). Result: **52 of 52 tests passed** (15 unit, 37 browser),
+Command: `npm test` (= build, `verify-package`, unit tests, browser tests). Result: **54 of 54 tests passed** (17 unit, 37 browser),
 `verify-package`: **619 of 619 checks passed** (621 with `--rebuild`). Run time about 40 s.
 
 ## Results by environment
@@ -158,6 +158,22 @@ Found by the automated review of pull request #73 and confirmed in the code:
    - Typed text and new pages could grow the project beyond the size limits, so its download could not be opened
      again. `setPage` and `addPage` now keep both limits, as pictures do (unit test Z04).
    - A page title typed but not confirmed did not count as a change for the question before leaving (P11).
+
+9. **Findings of the Codex review, round 2 (2026-12-10, at `3907848`, ZIP `6fd519e1…`), fixed.** Codex measured
+   52/52 in Chromium and 37/37 browser tests in **Playwright-WebKit 26.5** (with HTTP(S)-only routing): in WebKit
+   both page frames reloaded without the sandbox, page-side typing reached the code, view links worked, and the
+   U01/U02 fixtures stayed inert. Firefox could not run in Codex's sandbox (NOT MEASURED there). Fixed:
+   - SCORM: when `LMSGetValue` threw and `LMSGetLastError` threw or answered `0`, `start()` still wrote
+     `incomplete`. A status now counts as read only without an exception, with error code `0` and a SCORM 1.2 value;
+     anything else writes nothing (unit test S03, also a value such as `false`).
+   - Project paths and new picture names refuse or replace bidirectional formatting controls (U+202A–202E,
+     U+2066–2069, U+200E/200F, U+061C); letters of right-to-left scripts stay allowed (unit tests).
+   - `tools/moodle-rules.mjs` also has Moodle's dotfile rule and the Apache rules `/install.xml`, `/moodle_readme`,
+     `UPGRADING-CURRENT.md` (unit test; no package path matches).
+   - The test harness intercepts only HTTP(S), so the app's `blob:` pictures and style sheets load in WebKit too.
+   - Guide: only "In neuem Fenster" on Windows is checked in Mebis; the current window and the iPad are not.
+   Codex's suggestion to keep a sandbox in WebKit (a small editor bridge in an opaque-origin frame with a narrow
+   message protocol) is a larger change and is left for the owner to decide; see the PR.
 
 ## Gaps, concretely
 

@@ -24,8 +24,11 @@ export function pictureMime(path) {
   return { png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp' }[ext] || 'application/octet-stream';
 }
 
-// Characters that Windows, macOS or a web server do not accept in a file or folder name of a project.
-const BAD_NAME = /[\u0000-\u001f\u007f<>:"|?*\\]/;
+// Characters that Windows, macOS or a web server do not accept in a file or folder name of a project, and the
+// bidirectional formatting controls (they can make a shown name read differently from what it is, for example
+// "bild\u202Egnp.html"). Letters of right-to-left scripts stay allowed.
+export const BIDI_CONTROLS = /[\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/;
+const BAD_NAME = /[\u0000-\u001f\u007f<>:"|?*\\\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/;
 
 // Checks and normalises a path from an archive or from the pupil. Returns { path } or { error } with a German text.
 export function cleanPath(raw) {

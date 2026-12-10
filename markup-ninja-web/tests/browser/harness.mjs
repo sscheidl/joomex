@@ -60,7 +60,9 @@ export async function openContext(browser, { viewport = { width: 1280, height: 8
   context.on('request', (r) => requests.push(r.url()));
   // requests the browser stopped itself (the content policy of a frame), with the reason; they never reach the network
   context.on('requestfailed', (r) => failed.push({ url: r.url(), error: r.failure()?.errorText || '' }));
-  await context.route('**/*', (route) => {
+  // only HTTP(S): the app's own blob: addresses (pictures and style sheets of a project) are local to the browser and
+  // must not be intercepted (WebKit aborts intercepted blob: loads)
+  await context.route(/^https?:/, (route) => {
     const url = new URL(route.request().url());
     if (extraRoutes[url.href]) return route.fulfill(extraRoutes[url.href]);
     if (url.origin === LMS && url.pathname === '/mock-lms.js') return route.fulfill({ status: 200, contentType: 'text/javascript', body: MOCK_LMS });

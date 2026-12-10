@@ -163,7 +163,7 @@ export function createProjectStore(name, files, urls = { create: (b) => URL.crea
       const type = pictureType(bytes);
       if (!type) throw new Error('„' + fileName + '“ ist kein Bild im Format PNG, JPEG, GIF oder WebP.');
       if (bytes.length > LIMITS.pictureBytes) throw new Error('„' + fileName + '“ ist größer als 5 MB.');
-      let name = baseName(String(fileName).replace(/\\/g, '/')).normalize('NFC').replace(/[\u0000-\u001f\u007f<>:"|?*]/g, '_').replace(/^[. ]+|[. ]+$/g, '') || 'bild';
+      let name = baseName(String(fileName).replace(/\\/g, '/')).normalize('NFC').replace(/[\u0000-\u001f\u007f<>:"|?*\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, '_').replace(/^[. ]+|[. ]+$/g, '') || 'bild';
       let stem = name.includes('.') ? name.slice(0, name.lastIndexOf('.')) : name;
       let ext = name.includes('.') ? name.slice(name.lastIndexOf('.') + 1).toLowerCase() : '';
       let renamed = false;

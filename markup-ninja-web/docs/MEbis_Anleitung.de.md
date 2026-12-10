@@ -15,7 +15,7 @@ Diese Anleitung hat drei Teile: das Lernpaket im Kurs anlegen (Lehrkraft), mit M
 SHA-256 zum Vergleich (zum Beispiel mit `Get-FileHash` unter Windows oder `shasum -a 256` auf dem Mac):
 
 ```
-6fd519e164a4fbf5d3765674f3173ac88208bc673f9faf3212d5a3d3b799b36b  markup-ninja-scorm-1.0.0.zip
+d25f739ad0aa948fcfbd387899df010bd4f7cca11a657a6eb1b483b6e941c655  markup-ninja-scorm-1.0.0.zip
 affee6123cc5ae5a62079746be22403411e9adce4c08b1c65184dd40d239267e  markup-ninja-beispielprojekt-1.0.0.zip
 ```
 
@@ -50,7 +50,7 @@ stehen. Was hier nicht bestätigt war, ist allgemein beschrieben.
 
    | Einstellung (Moodle-Bezeichnung) | Empfehlung | Warum |
    | --- | --- | --- |
-   | **Lernpaket anzeigen** | aktuelles Fenster *oder* **In neuem Fenster** | Beides funktioniert. Ein neues Fenster gibt am meisten Platz; dafür müssen Pop-ups erlaubt sein. Auf dem iPad zuerst das aktuelle Fenster testen. |
+   | **Lernpaket anzeigen** | **In neuem Fenster** *oder* aktuelles Fenster | Beides ist möglich. Geprüft ist in Mebis bisher nur **In neuem Fenster** am Windows-PC (Edge, Firefox): Das Programm startet und ist mit der Lernplattform verbunden. Das aktuelle Fenster und das iPad sind in Mebis noch nicht geprüft; bitte vor dem Einsatz mit der kurzen Abnahme in Teil 3 testen. Ein neues Fenster gibt am meisten Platz; dafür müssen Pop-ups erlaubt sein. |
    | **Breite und Höhe** | so groß wie möglich (Breite 100 %, Höhe mindestens 700 Pixel) | Markup Ninja braucht Platz für Code und Seite. In Moodle gilt laut Dokumentation eine Standardhöhe von 500 Pixeln – das ist zu klein. |
    | **Übersicht überspringen** | **Immer** | Das Paket hat nur ein Lernobjekt; die Kinder landen direkt in Markup Ninja. |
    | **Kursstruktur im Lernpaket anzeigen** / **Navigation anzeigen** | die Auswahl, bei der nichts angezeigt wird | Es gibt nur ein Lernobjekt; Struktur und Navigationsknöpfe nehmen nur Platz weg. |

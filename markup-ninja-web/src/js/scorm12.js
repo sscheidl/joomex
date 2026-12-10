@@ -6,6 +6,7 @@
 // string and would be truthy in JavaScript).
 
 const MAX_PARENTS = 12;
+const STATUSES = ['passed', 'completed', 'failed', 'incomplete', 'browsed', 'not attempted'];
 
 function apiOf(win) {
   try {
@@ -46,8 +47,9 @@ export function createScorm(win = globalThis.window) {
   let status = '';
   let problem = null;
 
+  let threw = false;  // a call of the API threw (not a SCORM answer at all)
   const call = (name, ...args) => {
-    try { return String(api[name](...args)); } catch { return 'false'; }
+    try { return String(api[name](...args)); } catch { threw = true; return 'false'; }
   };
   // The error of the last call, for the message to the pupil (codes and the LMS's own texts only).
   const lastError = (step) => {
@@ -78,12 +80,18 @@ export function createScorm(win = globalThis.window) {
         return { ok: false, reason: 'initialize', problem };
       }
       state = 'ready';
-      status = call('LMSGetValue', 'cmi.core.lesson_status');
+      // A status counts as read only if neither call threw, the LMS reports the error code "0", and the value is a
+      // SCORM 1.2 status (or empty). Anything else is unknown, not new: nothing is written then, so a completion the
+      // LMS already holds is never set back to "incomplete".
+      threw = false;
+      const value = call('LMSGetValue', 'cmi.core.lesson_status');
       const readError = lastError('read');
-      // A status that could not be read is unknown, not new: nothing is written then, so a completion the LMS
-      // already holds is never set back to "incomplete".
-      if (readError.code && readError.code !== '0') { problem = readError; status = ''; return { ok: true, status }; }
-      if (status === 'false') status = '';
+      if (threw || readError.code !== '0' || !(value === '' || STATUSES.includes(value))) {
+        problem = readError;
+        status = '';
+        return { ok: true, status };
+      }
+      status = value;
       if (status === '' || status === 'not attempted') {
         if (ok(call('LMSSetValue', 'cmi.core.lesson_status', 'incomplete')) && ok(call('LMSCommit', ''))) status = 'incomplete';
         else problem = lastError('incomplete');

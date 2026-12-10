@@ -64,6 +64,31 @@ test('cleanPath refuses names that leave the project or that systems do not acce
   for (const bad of ['../a.html', 'a/../b.html', '/a.html', 'C:/a.html', 'a//b.html', 'a/./b.html', 'a:b.html', 'a/b?.html', 'a/b.html ', 'a /b.html', 'a./b.html', 'a\u0001.html']) assert.ok(cleanPath(bad).error, bad);
   assert.equal(kindOf('x.HTM'), 'page');
   assert.equal(kindOf('x.svg'), '');
+  // bidirectional formatting controls are refused (they make a shown name read differently); RTL letters are not
+  for (const c of ['\u202e', '\u202a', '\u202d', '\u2066', '\u2067', '\u2068', '\u2069', '\u200e', '\u200f', '\u061c']) {
+    assert.ok(cleanPath('bild' + c + 'lmth.html').error, 'U+' + c.codePointAt(0).toString(16));
+    assert.ok(cleanPath('ordner' + c + '/a.html').error, 'folder with U+' + c.codePointAt(0).toString(16));
+  }
+  assert.equal(cleanPath('صفحة/שלום.html').path, 'صفحة/שלום.html');
+});
+
+test('a picture name with bidirectional formatting controls is cleaned before it is shown', () => {
+  const store = createProjectStore('t', readProjectZip(zip({ 'index.html': PAGE })).files, urls);
+  const r = store.addPicture('katze\u202egnp.png', PNG);
+  assert.equal(r.path, 'bilder/katze_gnp.png');
+  assert.equal(/[\u202a-\u202e\u2066-\u2069\u200e\u200f\u061c]/.test(r.path), false);
+});
+
+test("Moodle's documented web server rules: the patterns, and no package path matches them", async () => {
+  const { MOODLE_DENIED } = await import('../../tools/moodle-rules.mjs');
+  for (const p of ['/x/vendor/a.js', '/x/node_modules/a.js', '/composer.json', '/x/readme.md', '/x/README', '/x/upgrade.txt',
+    '/x/UPGRADING.md', '/x/UPGRADING-CURRENT.md', '/db/install.xml', '/x/install.xml', '/x/moodle_readme.txt', '/x/fixtures/a',
+    '/x/behat/a', '/phpunit.xml', '/x/a.lock', '/environment.xml', '/x/.git/config', '/x/.hidden']) assert.ok(MOODLE_DENIED.test(p), p);
+  const pkg = path.join(ROOT, 'dist', 'package');
+  const walk = (d) => fs.readdirSync(d, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? walk(path.join(d, e.name)) : [path.join(d, e.name)]));
+  const names = walk(pkg).map((f) => '/pluginfile.php/1/mod_scorm/content/1/' + path.relative(pkg, f).split(path.sep).join('/'));
+  assert.ok(names.length > 30);
+  assert.deepEqual(names.filter((n) => MOODLE_DENIED.test(n)), []);
 });
 
 test('CSS check finds loading rules by syntax, not by plain text', () => {
@@ -217,11 +242,14 @@ function fakeLms({ status = 'not attempted', fail = {} } = {}) {
     calls, values,
     api: {
       LMSInitialize: (p) => (p !== '' || st !== 'new' || fail.init ? r('LMSInitialize', 'false', '101') : ((st = 'run'), r('LMSInitialize', 'true'))),
-      LMSGetValue: (k) => (fail.get ? r('LMSGetValue:' + k, '', '101') : r('LMSGetValue:' + k, st === 'run' ? values[k] ?? '' : '')),
+      LMSGetValue: (k) => {
+        if (fail.getThrows) { calls.push(['LMSGetValue:' + k, 'threw']); throw new Error('API not ready'); }
+        return fail.get ? r('LMSGetValue:' + k, '', '101') : r('LMSGetValue:' + k, st === 'run' ? values[k] ?? '' : '');
+      },
       LMSSetValue: (k, v) => (fail.set ? r('LMSSetValue', 'false', '101') : ((values[k] = v), r('LMSSetValue:' + k + '=' + v, 'true'))),
       LMSCommit: () => (fail.commit ? r('LMSCommit', 'false', '391') : r('LMSCommit', 'true')),
       LMSFinish: () => (fail.finish ? ((st = 'done'), r('LMSFinish', 'false', '101')) : ((st = 'done'), r('LMSFinish', 'true'))),
-      LMSGetLastError: () => last,
+      LMSGetLastError: () => { if (fail.errorThrows) throw new Error('API not ready'); return last; },
       LMSGetErrorString: (c) => 'Fehler ' + c,
       LMSGetDiagnostic: () => '',
     },
@@ -260,6 +288,18 @@ test('S03: a status that cannot be read is never overwritten (a completed attemp
   assert.equal(s.problem.code, '101');
   assert.equal(lms.calls.some((c) => c[0].startsWith('LMSSetValue') || c[0] === 'LMSCommit'), false, 'nothing is written');
   assert.equal(lms.values['cmi.core.lesson_status'], 'completed');
+  // a temporarily failing API: the read throws, and the error check throws or claims "0" (review round 2)
+  for (const fail of [{ getThrows: true, errorThrows: true }, { getThrows: true }, { get: false, errorThrows: true }]) {
+    const broken = fakeLms({ status: 'completed', fail });
+    const sb = createScorm(win({ API: broken.api }));
+    assert.equal(sb.start().status, '', JSON.stringify(fail));
+    assert.equal(broken.calls.some((c) => c[0].startsWith('LMSSetValue') || c[0] === 'LMSCommit'), false, 'nothing is written: ' + JSON.stringify(fail));
+    assert.equal(broken.values['cmi.core.lesson_status'], 'completed');
+  }
+  // a value that is no SCORM 1.2 status (for example "false" from a broken API) is unknown too
+  const odd = fakeLms({ status: 'false' });
+  createScorm(win({ API: odd.api })).start();
+  assert.equal(odd.calls.some((c) => c[0].startsWith('LMSSetValue')), false);
 });
 
 test('Z04: typed text and new pages keep the project within both limits; shrinking always works', () => {
