@@ -78,12 +78,20 @@ export function createProjectStore(name, files, urls = { create: (b) => URL.crea
   // An upper bound of the size of the exported ZIP file: pictures are stored as they are, text is deflated (at worst
   // a few bytes larger than stored), plus the headers of every entry and the end record. A project within this bound
   // can always be opened again (LIMITS.zipBytes).
+  const entryBound = (path, size) => size + 30 + 46 + 2 * utf8.encode(path).length + 2 * (5 * Math.ceil(size / 16384) + 16);
   const zipBound = (extra = []) => {
     let sum = 22;
-    for (const [path, size] of [...[...entries.values()].map((e) => [e.path, sizeOf(e)]), ...extra]) {
-      sum += size + 30 + 46 + 2 * utf8.encode(path).length + 2 * (5 * Math.ceil(size / 16384) + 16);
-    }
+    for (const [path, size] of [...[...entries.values()].map((e) => [e.path, sizeOf(e)]), ...extra]) sum += entryBound(path, size);
     return sum;
+  };
+  // A page that grows (typed text, a new page) must keep the project within both limits, as a picture must: else
+  // its download could not be opened again. `before` is the page's current size (0 for a new page). Shrinking is
+  // always allowed.
+  const pageFits = (path, before, after) => {
+    if (after <= before) return;
+    if (totalBytes() - before + after > LIMITS.totalBytes) throw new Error('Das Projekt würde größer als 30 MB.');
+    const bound = zipBound() - (entries.has(path) ? entryBound(path, before) : 0) + entryBound(path, after);
+    if (bound > LIMITS.zipBytes) throw new Error('Mit dieser Änderung würde die ZIP-Datei deines Projekts größer als 20 MB und ließe sich nicht mehr öffnen.');
   };
   const dropUrl = (e) => { if (e.url) { urls.revoke(e.url); e.url = null; } };
   const lowerTaken = (path) => { const low = path.toLowerCase(); for (const p of entries.keys()) if (p.toLowerCase() === low) return p; return ''; };
@@ -126,7 +134,9 @@ export function createProjectStore(name, files, urls = { create: (b) => URL.crea
     setPage(path, raw) {
       const e = entries.get(path);
       if (!e || e.kind !== 'page' || e.raw === raw) return false;
-      if (utf8.encode(raw).length + (e.bom ? 3 : 0) > LIMITS.textBytes) throw new Error('Die Seite ist größer als 1 MB.');
+      const size = utf8.encode(raw).length + (e.bom ? 3 : 0);
+      if (size > LIMITS.textBytes) throw new Error('Die Seite ist größer als 1 MB.');
+      pageFits(path, sizeOf(e), size);
       e.raw = raw;
       e.changed = e.originalRaw === null || raw !== e.originalRaw;
       dropUrl(e);
@@ -140,6 +150,9 @@ export function createProjectStore(name, files, urls = { create: (b) => URL.crea
       if (kindOf(c.path) !== 'page') throw new Error('Eine Seite endet mit .html.');
       if (lowerTaken(c.path)) throw new Error('Diese Datei gibt es schon.');
       if (entries.size >= LIMITS.files) throw new Error('Ein Projekt darf höchstens ' + LIMITS.files + ' Dateien haben.');
+      const size = utf8.encode(raw).length;
+      if (size > LIMITS.textBytes) throw new Error('Die Seite ist größer als 1 MB.');
+      pageFits(c.path, 0, size);
       entries.set(c.path, { path: c.path, kind: 'page', bytes: null, url: null, raw, originalRaw: null, bom: false, changed: true });
       revision++;
       return c.path;

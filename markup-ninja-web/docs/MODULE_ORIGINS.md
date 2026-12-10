@@ -16,7 +16,7 @@ in `src/`.
 | `js/editor/editor.js` | `ui/js/editor.js` | b4b9a3f85e14741619900644019e8ce878198ad8d7bfb6b306619e68c37522fd | b4b9a3f85e14741619900644019e8ce878198ad8d7bfb6b306619e68c37522fd | same |
 | `js/editor/insertplace.js` | `ui/js/insertplace.js` | 6d557f7d4062f24641c7ecab941d6503e071b1cabc9799ff1184cee7405c24e5 | 6d557f7d4062f24641c7ecab941d6503e071b1cabc9799ff1184cee7405c24e5 | same |
 | `js/editor/palette.js` | `ui/js/palette.js` | 282ffc9523b7ccb22989d924cc50ec72a8a6eed770cc09be1927dcd502cfab19 | 282ffc9523b7ccb22989d924cc50ec72a8a6eed770cc09be1927dcd502cfab19 | same |
-| `js/editor/visual.js` | `ui/js/visual.js` | 48da294be51552e1ecde42290bcfb35a3d6a7e468b7ced99d940c5715c6367ba | 1ffcd3c9f54def8a1fe8c8adb000a0253129dba1942d1fc0480406341b276961 | adapted |
+| `js/editor/visual.js` | `ui/js/visual.js` | 48da294be51552e1ecde42290bcfb35a3d6a7e468b7ced99d940c5715c6367ba | 3bb4b9dc392b447c6cc74363ea25370bb3cf521edd2fb6cfdf35a30ddb7b8c22 | adapted |
 | `js/editor/zoom.js` | `ui/js/zoom.js` | 50333e89cdcd0523cb138c723b25cb2544995f979f4189545e44f838977fed69 | 50333e89cdcd0523cb138c723b25cb2544995f979f4189545e44f838977fed69 | same |
 | `js/editor/shared/commands.js` | `ui/js/shared/commands.js` | 2688e5b7626ad2b2d4874e837be1c1d874c9891400be94b3a6d40d3a72b1477b | 2688e5b7626ad2b2d4874e837be1c1d874c9891400be94b3a6d40d3a72b1477b | same |
 | `js/editor/shared/format.js` | `ui/js/shared/format.js` | e9152096d565018136bdc6168d36f96dfb4be3d1fd66e6d48cdb80354cf9f879 | e9152096d565018136bdc6168d36f96dfb4be3d1fd66e6d48cdb80354cf9f879 | same |
@@ -36,8 +36,10 @@ in `src/`.
 
 - `js/editor/visual.js`: the fixed hosts `https://projekt.example` and `https://app.example/edit-frame.html` are
   replaced by `actions.services` (`projectOrigin`, `frameUrl()`, `assetUrl()`, `missing`); pictures and style sheets
-  come as `blob:` addresses from the project store; Ctrl/Cmd+click on a link calls `actions.followLink`. Everything
-  else is unchanged.
+  come as `blob:` addresses from the project store; Ctrl/Cmd+click on a link calls `actions.followLink`; before wiring the frame it asks
+  `services.listenersWork(frame)` (WebKit runs no listeners in a frame sandboxed without scripts, see
+  ARCHITECTURE.md). Its `pending` getter tells the interface about a title typed but not confirmed. Everything else
+  is unchanged.
 - `js/editor/clipboard.js`: the conceptual root of copied content is `https://projekt.invalid/clipboard-project/`
   instead of `https://projekt.example/clipboard-project/`.
 - `edit-frame.html`: the content policy allows pictures and styles from `blob:` and `data:` only and closes fonts,

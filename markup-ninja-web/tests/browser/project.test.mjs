@@ -232,3 +232,16 @@ test('P10: broken HTML: the code stays editable, the page is shown read-only, no
   assert.deepEqual(app.errors, []);
   await app.context.close();
 });
+
+test('P11: a page title typed but not confirmed counts as a change when the page is left', async () => {
+  const app = await openApp(browser);
+  const leaving = () => app.frame.evaluate(() => { const e = new Event('beforeunload', { cancelable: true }); window.dispatchEvent(e); return e.defaultPrevented; });
+  await app.download(() => app.frame.click('#bExport'));
+  await app.frame.waitForFunction(() => /heruntergeladen|unverändert/.test(document.getElementById('docState').textContent + document.getElementById('status').textContent));
+  assert.equal(await leaving(), false, 'nothing to keep right after the download');
+  await editDoc(app);
+  await app.frame.click('#pageTitle');
+  await app.frame.fill('#pageTitle', 'Ein neuer Titel');
+  assert.equal(await leaving(), true, 'the typed title is not lost without a question');
+  await app.page.context().close();
+});

@@ -85,8 +85,10 @@ export async function openContext(browser, { viewport = { width: 1280, height: 8
 
 // Opens the package in the mock player (default) or standalone. Returns helpers bound to the package's frame.
 // `context`: options of the browser context, for example a Playwright device description (touch, screen size).
-export async function openApp(browser, { standalone = false, lms = {}, viewport, skipTask = true, url, context } = {}) {
+// `init`: a function run in every frame before its scripts (Playwright's addInitScript), for example to model a browser.
+export async function openApp(browser, { standalone = false, lms = {}, viewport, skipTask = true, url, context, init } = {}) {
   const ctx = await openContext(browser, { viewport, context });
+  if (init) await ctx.context.addInitScript(init);
   const page = await ctx.context.newPage();
   page.on('pageerror', (e) => ctx.errors.push(String(e)));
   const target = url || (standalone ? CONTENT + 'index.html' : PLAYER + '&opts=' + encodeURIComponent(JSON.stringify(lms)));

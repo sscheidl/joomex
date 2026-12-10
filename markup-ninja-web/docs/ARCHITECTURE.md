@@ -74,6 +74,11 @@ when every check passed does the app replace the project; otherwise the project 
 
 Both page frames are `sandbox="allow-same-origin"` without `allow-scripts` and carry the content policy
 `default-src 'none'; script-src 'none'; style-src 'unsafe-inline' blob:; img-src data: blob:; …; form-action 'none'`.
+WebKit (Safari) runs no event listener of the interface on a document in a frame sandboxed without scripts, so the
+page side could not report typing and the view could not follow links. `frameListenersWork` (preview.js) checks this
+with a test event when a frame has loaded; where no listener runs, the frame loses its `sandbox` attribute and loads
+again. Pupil pages stay inert there through the two other layers: the frame's own `script-src 'none'` and the
+admitted elements and attributes of `renderView` (tests W01, W02 simulate WebKit's behaviour in Chromium).
 Markup Ninja's `renderView` admits only known elements and attributes: scripts, event handlers, frames, forms,
 `<meta http-equiv>` and media are not rendered. Links never navigate: the app follows them itself. A link inside the
 project opens that page in the editor; a picture opens in its own view; a link to the internet opens a question with

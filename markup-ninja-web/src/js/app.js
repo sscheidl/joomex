@@ -70,8 +70,9 @@ const pageView = createPageView(els.viewFrame, services, (href) => followLink(hr
 // ---------------------------------------------------------------- small helpers
 
 const pageChanged = () => !!state.doc && editor.raw !== state.doc.committed;
-// Changes since the last ZIP that was created (also the text not yet taken into the project).
-const unexported = () => !!state.store && (pageChanged() || state.store.unexported);
+// Changes since the last ZIP that was created (also the text not yet taken into the project, and a page title
+// typed but not yet confirmed).
+const unexported = () => !!state.store && (pageChanged() || visual.pending || state.store.unexported);
 
 function setStatus(text, warn) {
   els.status.textContent = text || '';
@@ -218,7 +219,7 @@ function commitPage() {
   try {
     state.store.setPage(state.doc.path, raw);
   } catch (e) {
-    tell('Seite zu groß', (e.message || '') + ' Nimm etwas heraus, dann geht es weiter.');
+    tell('Änderung zu groß', (e.message || '') + ' Nimm etwas heraus, dann geht es weiter.');
     return false;
   }
   state.doc.committed = raw;

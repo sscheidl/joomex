@@ -68,7 +68,7 @@ export function createScorm(win = globalThis.window) {
     get problem() { return problem; },
 
     // LMSInitialize once per session. A new attempt becomes "incomplete"; a status that is set already (also
-    // "completed" or "passed") is never changed here.
+    // "completed" or "passed") or that could not be read is never changed here.
     start() {
       if (!api) return { ok: false, reason: 'none' };
       if (state !== 'found') return { ok: state === 'ready', status };
@@ -80,7 +80,9 @@ export function createScorm(win = globalThis.window) {
       state = 'ready';
       status = call('LMSGetValue', 'cmi.core.lesson_status');
       const readError = lastError('read');
-      if (readError.code && readError.code !== '0') status = '';
+      // A status that could not be read is unknown, not new: nothing is written then, so a completion the LMS
+      // already holds is never set back to "incomplete".
+      if (readError.code && readError.code !== '0') { problem = readError; status = ''; return { ok: true, status }; }
       if (status === 'false') status = '';
       if (status === '' || status === 'not attempted') {
         if (ok(call('LMSSetValue', 'cmi.core.lesson_status', 'incomplete')) && ok(call('LMSCommit', ''))) status = 'incomplete';

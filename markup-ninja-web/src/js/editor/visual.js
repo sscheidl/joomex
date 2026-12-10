@@ -967,6 +967,8 @@ export function createVisualEditor(els, editor, actions) {
 
   function wire() {
     if (frame.contentWindow?.location.href !== services.frameUrl() || doc === frame.contentDocument) return;
+    // markup-ninja-web: WebKit runs no listeners in a frame sandboxed without scripts (see preview.js)
+    if (services.listenersWork && !services.listenersWork(frame)) return;
     doc = frame.contentDocument;
     base = doc.createElement('base');
     doc.head.append(base);
@@ -1129,6 +1131,8 @@ export function createVisualEditor(els, editor, actions) {
   return {
     get editing() { return editing; },
     get shown() { return shown; },
+    // A page-side edit that is not applied yet: a title typed but not confirmed, or a composition not finished.
+    get pending() { return composing || els.pageTitle.value.replace(/\s+/g, ' ').trim() !== title; },
     flush,
     history: historyStep,
     // Runs a toolbar command at the last place in the page (used by "Bild einfügen" in the header). Without a

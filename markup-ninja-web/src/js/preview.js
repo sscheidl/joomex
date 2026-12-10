@@ -3,12 +3,33 @@
 //
 // The editable projection (editor/visual.js) and the read-only view both use renderView of editor/shared/project.js:
 // only admitted elements and attributes, no scripts, event handlers, frames, forms or meta refresh. Both frames have
-// sandbox="allow-same-origin" without scripts and a content policy that allows pictures and styles from data: and
-// blob: only, so nothing is fetched from the network or from the learning platform's own address.
+// sandbox="allow-same-origin" without scripts (dropped in WebKit, see frameListenersWork) and a content policy that
+// forbids every script and allows pictures and styles from data: and blob: only, so nothing is fetched from the
+// network or from the learning platform's own address.
 import { analyze, renderView, HREF_HOLDER } from './editor/shared/project.js';
 import { tokenize } from './editor/shared/tokenizer.js';
 import { PROJECT_ORIGIN, resolveAddress } from './paths.js';
 import { cssLoads } from './css-check.js';
+
+// WebKit (Safari) does not run the interface's own event listeners on a document whose frame is sandboxed without
+// scripts: typing in the page side would not reach the code, links in the view would do nothing. Where that is so,
+// the frame loses its sandbox attribute and loads again (sandbox flags apply when a frame loads). No script of the
+// pupil's page runs then either: the frame's own content policy says script-src 'none', and renderView admits no
+// scripts, event handlers, frames, forms or meta refresh. Returns true if the listeners work, false if the frame
+// is loading again (its load event comes once more).
+export function frameListenersWork(frame) {
+  const doc = frame.contentDocument;
+  if (!doc || !frame.hasAttribute('sandbox')) return true;
+  let heard = false;
+  const probe = () => { heard = true; };
+  doc.addEventListener('mn-probe', probe);
+  doc.dispatchEvent(new Event('mn-probe'));
+  doc.removeEventListener('mn-probe', probe);
+  if (heard) return true;
+  frame.removeAttribute('sandbox');
+  frame.setAttribute('src', frame.getAttribute('src'));
+  return false;
+}
 
 // Services for the edit frame and the page view. `store()` gives the current project store.
 export function createServices(store) {
@@ -16,6 +37,7 @@ export function createServices(store) {
   return {
     projectOrigin: PROJECT_ORIGIN,
     frameUrl: () => new URL('edit-frame.html', document.baseURI).href,
+    listenersWork: frameListenersWork,
     missing,
     // { url } for a file of the right kind, { missing: marker } for a project address without such a file, {} else.
     assetUrl(address, pagePath, kind) {
@@ -60,6 +82,7 @@ export function createPageView(frame, services, onLink) {
 
   function wire() {
     if (!frame.contentDocument || frame.contentWindow.location.href !== expected() || doc === frame.contentDocument) return;
+    if (!frameListenersWork(frame)) return;
     doc = frame.contentDocument;
     base = doc.createElement('base');
     doc.head.append(base);

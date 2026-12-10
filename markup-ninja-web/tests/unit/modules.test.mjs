@@ -217,7 +217,7 @@ function fakeLms({ status = 'not attempted', fail = {} } = {}) {
     calls, values,
     api: {
       LMSInitialize: (p) => (p !== '' || st !== 'new' || fail.init ? r('LMSInitialize', 'false', '101') : ((st = 'run'), r('LMSInitialize', 'true'))),
-      LMSGetValue: (k) => r('LMSGetValue:' + k, st === 'run' ? values[k] ?? '' : ''),
+      LMSGetValue: (k) => (fail.get ? r('LMSGetValue:' + k, '', '101') : r('LMSGetValue:' + k, st === 'run' ? values[k] ?? '' : '')),
       LMSSetValue: (k, v) => (fail.set ? r('LMSSetValue', 'false', '101') : ((values[k] = v), r('LMSSetValue:' + k + '=' + v, 'true'))),
       LMSCommit: () => (fail.commit ? r('LMSCommit', 'false', '391') : r('LMSCommit', 'true')),
       LMSFinish: () => (fail.finish ? ((st = 'done'), r('LMSFinish', 'false', '101')) : ((st = 'done'), r('LMSFinish', 'true'))),
@@ -249,6 +249,37 @@ test('S01/S03: findApi climbs parents and openers without loops; start sets inco
   const s2 = createScorm(win({ API: done.api }));
   assert.equal(s2.start().status, 'completed');
   assert.equal(done.calls.some((c) => c[0].startsWith('LMSSetValue')), false, 'a completed attempt is not reset');
+});
+
+test('S03: a status that cannot be read is never overwritten (a completed attempt stays completed)', () => {
+  const lms = fakeLms({ status: 'completed', fail: { get: true } });
+  const s = createScorm(win({ API: lms.api }));
+  const r = s.start();
+  assert.equal(r.ok, true);
+  assert.equal(r.status, '');
+  assert.equal(s.problem.code, '101');
+  assert.equal(lms.calls.some((c) => c[0].startsWith('LMSSetValue') || c[0] === 'LMSCommit'), false, 'nothing is written');
+  assert.equal(lms.values['cmi.core.lesson_status'], 'completed');
+});
+
+test('Z04: typed text and new pages keep the project within both limits; shrinking always works', () => {
+  const files = readProjectZip(zip({ 'index.html': PAGE })).files;
+  const store = createProjectStore('t', files, urls);
+  for (let i = 1; i <= 4; i++) store.addPicture('p' + i + '.png', bigPng(4 * 1024 * 1024, i));
+  store.addPicture('p5.png', bigPng(LIMITS.zipBytes - store.zipBound - 800 * 1024, 5));
+  // random text barely deflates, so the bound counts it at full size
+  const text = (n) => PAGE.replace('<p>x</p>', '<p>' + Array.from({ length: n }, (_, i) => String.fromCharCode(97 + ((i * 7919) % 26))).join('') + '</p>');
+  const room = LIMITS.zipBytes - store.zipBound;
+  assert.ok(room > 0 && room < 1024 * 1024, 'less than one page of room left: ' + room);
+  assert.throws(() => store.setPage('index.html', text(room + 100)), /größer als 20 MB/);
+  assert.equal(store.page('index.html').raw, PAGE, 'the refused text is not taken');
+  assert.throws(() => store.addPage('neu.html', text(room + 100)), /größer als 20 MB/);
+  assert.equal(store.has('neu.html'), false);
+  store.setPage('index.html', text(Math.floor(room / 2)));
+  assert.ok(store.zipBound <= LIMITS.zipBytes);
+  store.setPage('index.html', PAGE.replace('x</p>', 'y</p>'));
+  const out = exportProjectZip(store.exportEntries());
+  assert.equal(out.ok, true, out.message);
 });
 
 test('S04/S05: "false" is failure; a failed commit reports nothing; LMSFinish is tried once', () => {

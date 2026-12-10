@@ -6,7 +6,7 @@ Date of the measurements: 2026-12-10.
 
 | File | Size | SHA-256 |
 | --- | --- | --- |
-| `markup-ninja-scorm-1.0.0.zip` | 194 718 bytes | `99587a369610f6f78564f728450bd2cccc6a99146a0b9490b73e29cb558498bb` |
+| `markup-ninja-scorm-1.0.0.zip` | 195 596 bytes | `bd4f06b22c9eafa246ca9e2a60c76119186c193b01101b69b8340d902c1b3df9` |
 | `markup-ninja-beispielprojekt-1.0.0.zip` | 6 531 bytes | `affee6123cc5ae5a62079746be22403411e9adce4c08b1c65184dd40d239267e` |
 
 Both were built with `node tools/build.mjs`; two builds gave the same bytes (`verify-package.mjs --rebuild`), and a
@@ -25,7 +25,7 @@ browser tests unpack exactly this SCORM ZIP into a new temporary folder and run 
 | LMS | **Mock LMS** (`tests/browser/mock-lms.js`): a strict SCORM 1.2 API object in a player page under `https://lms.test/mod/scorm/player.php`, package files under `https://lms.test/pluginfile.php/4711/mod_scorm/content/12/`, `.js` served as `application/x-javascript` with `nosniff`. It is **not** Moodle and **not** Mebis. |
 | Network | None: the harness answers the requests of `lms.test` itself and refuses and records every other request. |
 
-Command: `npm test` (= build, `verify-package`, unit tests, browser tests). Result: **47 of 47 tests passed** (13 unit, 34 browser),
+Command: `npm test` (= build, `verify-package`, unit tests, browser tests). Result: **52 of 52 tests passed** (15 unit, 37 browser),
 `verify-package`: **571 of 571 checks passed** (573 with `--rebuild`). Run time about 40 s.
 
 ## Results by environment
@@ -141,6 +141,16 @@ Found by the automated review of pull request #73 and confirmed in the code:
    shows on the page what the browser reported when the program does not start, so the cause can be read on a
    tablet without a developer console. Also made robust: constructable style sheets (Safari 16.4+) are optional,
    `crypto.randomUUID` (Safari 15.4+) has a fallback; both simulated in Chromium (START04), not measured in Safari.
+8. **Findings of the Codex review (2026-12-10), fixed:**
+   - WebKit runs no listener of the interface in a frame sandboxed without scripts: page-side edits did not reach
+     the code (input could be lost unnoticed), view links did nothing. Found by Codex in Playwright-WebKit. Fixed by
+     `frameListenersWork` (see ARCHITECTURE.md, "Pupil pages are inert"). Tests W01/W02 SIMULATE the behaviour in
+     Chromium; in WebKit and Safari the fix is NOT MEASURED.
+   - A status that could not be read from the LMS was treated as a new attempt and set to `incomplete`, which could
+     reset a completed attempt. Now nothing is written then (unit test S03).
+   - Typed text and new pages could grow the project beyond the size limits, so its download could not be opened
+     again. `setPage` and `addPage` now keep both limits, as pictures do (unit test Z04).
+   - A page title typed but not confirmed did not count as a change for the question before leaving (P11).
 
 ## Gaps, concretely
 
