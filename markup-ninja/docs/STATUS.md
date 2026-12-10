@@ -94,7 +94,17 @@ On that computer Codex found `HKCU\Control Panel\Desktop\AutoEndTasks` = 1. With
   * Interface, one file after the other: 150 tests, 149 pass. W9 of `tests/ui/wishes.test.mjs` fails here with the code of 1.0.2 as well: the click on the picture times out because the picture of the mock project is not visible in this container's Chromium. It passed on Windows for 1.0.2, and the changes do not touch pictures.
   * Run in parallel (Node's default), `backlog` and `beta2` each failed once more under load and passed when run alone.
   * `node tools/check-resources.mjs`: ok.
-* **NOT MEASURED:** the Windows build and the native program (see the release entry when it exists), logoff on Windows, scaling, school computers.
+* **MEASURED 2026-12-10 on Windows x64** (build 26300.10248, WebView2 158.0.4370.61, Visual Studio 2022 Build Tools, WebView2 SDK 1.0.4314.35 downloaded by `tools/fetch-webview2.ps1`, SHA-256 as pinned): Release and test build of `f0ccba3` without warnings, version resource 1.0.3. Release SHA-256 `77b3fc46aef928a036ae2454d5976ea4f3dfc5b092b465631dcf8317e91b5487` (1,369,088 bytes), test build `7fa8dedb12a56e36d1d9310f0de94235b394ce4180727930ed801d3054b809e6` (1,378,304 bytes). This is not a release exe; the release exe will be a build of its own from the merge commit.
+  * CTest: 2 of 2 pass (`core_tests`, `resource_boundary`).
+  * Interface (Node 24.22.1, Playwright 1.58.2 with headless Chromium 145.0.7632.6, mock core), one file after the other: 150 tests, 150 pass, W9 included.
+  * Publication check from the repository root with the private deny-list (41 terms): 604 files, 0 findings. The deny-list also found nothing in the release exe.
+  * The test build was driven through DevTools, one disposable page per case. Enter twice at the end of an item, then "Neu" typed, then one Ctrl+Z. In every case the code was exactly the one expected by `tests/ui/backlog.test.mjs`, the page had no list directly in a list, no script error occurred and one undo step restored the code:
+    * B-2, the end of a `<ul>`: `</ul>` without a line of spaces in front of it, then `<p>Neu</p>`.
+    * B-4, the middle item of an `<ol>` of three: two lists, the first ending with `</ol>` without indentation.
+    * B-5, the last inner item, written with indentation: the inner `<ul>` stays in its item, `<li>Neu</li>` follows in the outer `<ol>` in front of the next outer item.
+    * B-5, a middle inner item, written compactly: "B" became an inner item of the new item "Neu".
+  * The settings in `HKCU\Software\HtmlSchoolEditor` were restored after the check.
+* **NOT MEASURED:** B-1 (a typed title at logoff) in the native program, physical keys and mouse, scaling, school computers and network drives.
 
 ### 1.0.2 (released 2026-12-06): the follow-up findings of the review of 1.0.0 (issue #63)
 
