@@ -10,7 +10,7 @@ Diese Anleitung hat drei Teile: das Lernpaket im Kurs anlegen (Lehrkraft), mit M
 | Datei | Wofür |
 | --- | --- |
 | `markup-ninja-scorm-1.0.0.zip` | Das Lernpaket. **Unverändert** hochladen, nicht entpacken. Es enthält das Übungsprojekt „Weltraum“. |
-| `markup-ninja-beispielprojekt-1.0.0.zip` | Ein zweites Schülerprojekt („Schulgarten“). Nicht als Lernpaket hochladen; es wird in Markup Ninja mit **Projekt öffnen …** geöffnet, zum Beispiel als Datei im Kurs. |
+| `markup-ninja-beispielprojekt-1.0.0.zip` | Ein zweites Schülerprojekt („Schulgarten“: Startseite, drei Unterseiten, zwei Bilder, eine CSS-Datei). **Nicht** als Lernpaket hochladen, sondern als Datei in den Kurs legen; die Kinder öffnen es in Markup Ninja mit **Projekt öffnen …** (Teil 1b). |
 
 SHA-256 zum Vergleich (zum Beispiel mit `Get-FileHash` unter Windows oder `shasum -a 256` auf dem Mac):
 
@@ -64,8 +64,51 @@ stehen. Was hier nicht bestätigt war, ist allgemein beschrieben.
 7. **Speichern und anzeigen** (oder **Speichern und zum Kurs.**).
 8. Mit **Start** testen – am besten in der Rolle oder Ansicht als Schüler (siehe Teil 3).
 
-Optional: `markup-ninja-beispielprojekt-1.0.0.zip` als Datei in den Kurs legen. Die Kinder laden sie herunter und
-öffnen sie in Markup Ninja mit **Projekt öffnen …**.
+## Teil 1b: Ein Projekt als ZIP-Datei bereitstellen (Lehrkraft)
+
+Das Lernpaket enthält nur das Übungsprojekt „Weltraum“. Jedes weitere Projekt – das Beispielprojekt „Schulgarten“
+oder ein eigenes – geben Sie den Kindern als **ZIP-Datei**. Die Kinder öffnen es in Markup Ninja mit
+**Projekt öffnen …** (Teil 2, „Ein Projekt von der Lehrkraft öffnen“). Das Lernpaket selbst bleibt unverändert.
+
+### ZIP-Datei in den Kurs legen
+
+1. Bearbeitungsmodus einschalten, beim **Plus-Zeichen** **Aktivität oder Material** wählen.
+2. Ein Material zum Bereitstellen einer Datei wählen (in Moodle heißt es „Datei“) und die ZIP-Datei hochladen.
+3. Die ZIP-Datei **nicht entpacken** lassen. Moodle bietet bei ZIP-Dateien manchmal an, sie zu entpacken (etwa in
+   einem Verzeichnis-Material) – dann bekommen die Kinder einzelne Dateien statt eines Projekts.
+4. Einen Namen geben, der zum Lernpaket passt, zum Beispiel „Schulgarten – Projekt zum Öffnen in Markup Ninja“, und
+   speichern.
+5. Selbst ausprobieren: ZIP-Datei herunterladen, das Lernpaket starten, **Projekt öffnen …** →
+   **ZIP-Datei auswählen …**. Unten links steht dann „Projekt geöffnet: …“.
+
+Die genauen Bezeichnungen und Anzeigeoptionen des Materials in Mebis waren beim Schreiben nicht geprüft.
+
+### Ein eigenes Projekt vorbereiten
+
+Ein Projekt, das Markup Ninja öffnet, erfüllt diese Regeln (Markup Ninja nennt beim Öffnen genau, welche Regel
+verletzt ist):
+
+| Regel | Einzelheiten |
+| --- | --- |
+| Startseite | `index.html` liegt direkt im Projekt (nicht in einem Unterordner). |
+| Erlaubte Dateien | HTML (`.html`, `.htm`), CSS (`.css`), Bilder PNG, JPEG, GIF, WebP. Keine Skripte, SVG, Schriftarten, Videos, PDF oder Office-Dateien. |
+| CSS | ohne `@import`, `url()` und `@font-face`. Die CSS-Datei können die Kinder nur ansehen. |
+| Text | in UTF-8 gespeichert (das schreiben heutige Editoren von selbst). |
+| Größe | höchstens 50 Dateien; ZIP-Datei höchstens 20 MB; alle Dateien zusammen höchstens 30 MB; jede Seite und CSS-Datei höchstens 1 MB; jedes Bild höchstens 5 MB. |
+| Namen | Groß- und Kleinschreibung zählt wie im Internet. Zwei Dateien, die sich nur darin unterscheiden, gehen nicht. Am einfachsten für Kinder: kleine Buchstaben, Ziffern und „-“, ohne Leerzeichen und Umlaute (zum Beispiel `kraeuter-und-tee.html`). |
+| Adressen | relativ zur Seite, zum Beispiel `bilder/hund.png` oder `../index.html`; nichts aus dem Internet einbinden. |
+
+So entsteht die ZIP-Datei:
+
+- **Windows:** den Projektordner rechts anklicken → **Senden an** → **ZIP-komprimierter Ordner** (je nach
+  Windows-Version auch „In ZIP-Datei komprimieren“).
+- **Mac:** den Projektordner mit gedrückter Ctrl-Taste anklicken → **Komprimieren**.
+- **Markup Ninja für Windows:** ein dort bearbeitetes Projekt ist ein Ordner und wird genauso gepackt.
+
+Ein Ordner um das ganze Projekt herum stört nicht: Markup Ninja nimmt dann diesen Ordner als Projekt. Dateien, die
+Mac und Windows selbst anlegen (`__MACOSX`, `.DS_Store`, `Thumbs.db`), werden übergangen.
+
+Prüfen Sie die ZIP-Datei einmal, indem Sie sie selbst im Lernpaket öffnen.
 
 ## Teil 2: Arbeiten und speichern (für Schülerinnen und Schüler)
 
@@ -102,6 +145,21 @@ richtige Adresse wird eingefügt. Gibt es den Namen schon, bekommt das neue Bild
 
 **Wichtig:** Wenn du das Fenster schließt, ohne herunterzuladen, ist deine Arbeit weg. Die Lernplattform speichert
 deine Seiten nicht.
+
+### Ein Projekt von der Lehrkraft öffnen
+
+1. Im Kurs die ZIP-Datei des Projekts antippen und herunterladen. **Nicht entpacken.**
+2. Das Lernpaket öffnen.
+3. **Projekt öffnen …** → **ZIP-Datei auswählen …** → die ZIP-Datei wählen.
+   - **iPad:** in **Dateien** unter **Downloads**.
+   - **Windows:** im Ordner **Downloads** die Datei mit dem Reißverschluss-Symbol (nicht den gleichnamigen Ordner,
+     falls du sie entpackt hast).
+   - **Mac:** Safari packt ZIP-Dateien beim Herunterladen manchmal automatisch aus; dann liegt in **Downloads** ein
+     Ordner statt der ZIP-Datei. Den Ordner mit gedrückter Ctrl-Taste anklicken → **Komprimieren**, und die neue
+     ZIP-Datei wählen.
+4. Unten links steht „Projekt geöffnet: …“, links siehst du die Dateien des Projekts.
+
+Hattest du schon etwas geändert, fragt Markup Ninja vorher, ob du dein bisheriges Projekt herunterladen willst.
 
 ### Weiterarbeiten
 
@@ -143,4 +201,5 @@ kurzen Beschreibung. Damit lässt sich `TEST_REPORT.md` ergänzen.
 | Fenster zu klein | **Breite und Höhe** vergrößern oder **In neuem Fenster** wählen. |
 | Neues Fenster öffnet sich nicht | Pop-ups für Mebis erlauben oder das aktuelle Fenster wählen. |
 | „Projekt nicht geöffnet“ beim Öffnen einer ZIP-Datei | Der Grund steht in der Meldung (zum Beispiel keine `index.html`, eine Datei, die nicht zu einem Projekt gehört, oder zu groß). Das bisherige Projekt bleibt unverändert. |
+| Statt einer ZIP-Datei gibt es nur einen Ordner (Mac) | Safari hat die ZIP-Datei ausgepackt. Den Ordner wieder komprimieren (Teil 2, „Ein Projekt von der Lehrkraft öffnen“). |
 | Eine CSS-Datei wird abgelehnt | CSS-Dateien mit `@import`, Schriftarten oder `url()` unterstützt Version 1 nicht. |
