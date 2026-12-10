@@ -6,7 +6,7 @@ Date of the measurements: 2026-12-10.
 
 | File | Size | SHA-256 |
 | --- | --- | --- |
-| `markup-ninja-scorm-1.0.0.zip` | 191 251 bytes | `bcb8e0c1806f7d9875749a347752c396e3a0cbb4858dc04505fd30b4645b9159` |
+| `markup-ninja-scorm-1.0.0.zip` | 194 718 bytes | `99587a369610f6f78564f728450bd2cccc6a99146a0b9490b73e29cb558498bb` |
 | `markup-ninja-beispielprojekt-1.0.0.zip` | 6 531 bytes | `affee6123cc5ae5a62079746be22403411e9adce4c08b1c65184dd40d239267e` |
 
 Both were built with `node tools/build.mjs`; two builds gave the same bytes (`verify-package.mjs --rebuild`), and a
@@ -25,8 +25,8 @@ browser tests unpack exactly this SCORM ZIP into a new temporary folder and run 
 | LMS | **Mock LMS** (`tests/browser/mock-lms.js`): a strict SCORM 1.2 API object in a player page under `https://lms.test/mod/scorm/player.php`, package files under `https://lms.test/pluginfile.php/4711/mod_scorm/content/12/`, `.js` served as `application/x-javascript` with `nosniff`. It is **not** Moodle and **not** Mebis. |
 | Network | None: the harness answers the requests of `lms.test` itself and refuses and records every other request. |
 
-Command: `npm test` (= build, `verify-package`, unit tests, browser tests). Result: **43 of 43 tests passed** (13 unit, 30 browser),
-`verify-package`: **560 of 560 checks passed** (562 with `--rebuild`). Run time about 40 s.
+Command: `npm test` (= build, `verify-package`, unit tests, browser tests). Result: **47 of 47 tests passed** (13 unit, 34 browser),
+`verify-package`: **571 of 571 checks passed** (573 with `--rebuild`). Run time about 40 s.
 
 ## Results by environment
 
@@ -64,7 +64,7 @@ Legend: **PASS** measured and passed, **FAIL** measured and failed, **NOT MEASUR
 | S06 | API two frames up, behind a frame of another origin, in the opener; top window of another origin | PASS (+ unit test) | NOT MEASURED | NOT MEASURED | NOT MEASURED | NOT MEASURED | NOT MEASURED |
 | D01 | iPad: tapping, touch selection, on-screen keyboard | partial: Chromium with Playwright's iPad (gen 7) **emulation** (size, touch, user agent): layout without sideways scrolling, every header button ≥ 40 px and on screen, Code/Seite switch, project list, typing, links by tap – PASS | NOT MEASURED | NOT MEASURED | **NOT MEASURED** | — | — |
 | D02 | iPad: download the ZIP, import it again through Files | partial: download and re-import in the same emulation – PASS; Safari's download and the Files app are not emulated | NOT MEASURED | NOT MEASURED | **NOT MEASURED** | — | — |
-| L01 | Final ZIP started in real Moodle or Mebis | — | — | — | — | **NOT MEASURED** | partial, **reported by the owner** on 2026-12-10: the package uploads and starts. Browser, display setting, editing and export not reported; NOT MEASURED by the implementer |
+| L01 | Final ZIP started in real Moodle or Mebis | — | — | — | — | **FAIL** | **reported by the owner** on 2026-12-10, package `bcb8e0c1…`: it uploads and the page frame appears, but on an iPad in Safari the program does not start (no version number, "Kein Projekt", buttons without effect; screenshot of the owner). Cause not known yet; see finding 7. Not measured by the implementer |
 | L02 | Completion as pupil, status in the LMS report | — | — | — | — | **NOT MEASURED** | **NOT MEASURED** |
 
 Firefox: **NOT MEASURED** (not installed on the test machine). `MNW_BROWSER=webkit npm test` or
@@ -133,10 +133,19 @@ Found by the automated review of pull request #73 and confirmed in the code:
 3. Leaving the package without finishing sends `cmi.core.exit = "suspend"`, a commit and `LMSFinish` (best effort on
    `pagehide`); the status stays `incomplete` (S06). How Moodle or Mebis show such an attempt is NOT MEASURED.
 
+7. **Start in Mebis on an iPad (L01): FAIL, cause open.** The owner's screenshot (Safari on an iPad, current iPadOS
+   by its look, package `bcb8e0c1…`) shows only the static page: the module script `js/app.js` did not run or
+   stopped before its start section. In the mock LMS (Chromium, `.js` as `application/x-javascript` with `nosniff`)
+   the same package starts. Suspected: the way Mebis delivers the `.js` files (content type, a redirect to another
+   host, a header policy); not measured. Since then: a start check `js/boot.js` (a classic script, START01–START04)
+   shows on the page what the browser reported when the program does not start, so the cause can be read on a
+   tablet without a developer console. Also made robust: constructable style sheets (Safari 16.4+) are optional,
+   `crypto.randomUUID` (Safari 15.4+) has a fallback; both simulated in Chromium (START04), not measured in Safari.
+
 ## Gaps, concretely
 
 - **Real Moodle / Mebis (L01, L02): NOT MEASURED** by the implementer. The owner reported that the package uploads to
-  Mebis and starts (2026-12-10); the rest of L01 and all of L02 are open. No test instance was available; no server was set up for this
+  Mebis, but the program did not start on an iPad in Safari (2026-12-10, finding 7); L01 and L02 are open. No test instance was available; no server was set up for this
   step, as the work order says. The teacher's acceptance test is in [MEbis_Anleitung.de.md](MEbis_Anleitung.de.md),
   part 3. Open questions there: Mebis's display settings (height of the player), the exact name of the completion
   condition, and the report after "Übung beenden".

@@ -6,7 +6,8 @@ transforms code: `tools/build.mjs` copies `src/`, adds generated data modules, a
 ## Pieces
 
 ```
-index.html ── js/app.js  (the interface; derived from markup-ninja/ui/js/main.js)
+index.html ── js/boot.js (classic script: start check; shows on the page why the program did not start)
+           ── js/app.js  (the interface; derived from markup-ninja/ui/js/main.js)
                ├─ js/editor/editor.js, palette.js, zoom.js, checks.js, breaks.js, insertplace.js, clipboard.js
                │  js/editor/shared/*.js        (copied from Markup Ninja, see MODULE_ORIGINS.md)
                ├─ js/editor/visual.js          (the page side; Markup Ninja's, with browser services instead of fixed hosts)

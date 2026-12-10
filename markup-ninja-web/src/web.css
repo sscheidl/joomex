@@ -51,3 +51,9 @@ dialog p.saveNote, .helpText .saveNote { padding: 8px 10px; border-radius: 6px; 
   #bTheme { min-width: 40px; min-height: 40px; display: inline-flex; align-items: center; justify-content: center; }
   #bColorMenu { min-width: 40px; }
 }
+
+/* the start check (js/boot.js): shown only when the program did not start */
+#startProblem { position: fixed; inset: 12px; z-index: 1000; overflow: auto; padding: 18px 22px; border: 2px solid #c92a2a; border-radius: 10px; background: #fff; color: #212529; font: 16px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; box-shadow: 0 8px 32px rgba(0, 0, 0, .3); }
+#startProblem h2 { margin: 0 0 8px; color: #c92a2a; font-size: 20px; }
+#startProblem li { margin: 6px 0; overflow-wrap: anywhere; }
+#startProblem .facts { margin-top: 14px; color: #495057; font-size: 13px; overflow-wrap: anywhere; user-select: text; }

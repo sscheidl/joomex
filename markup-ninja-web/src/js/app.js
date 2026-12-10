@@ -913,11 +913,18 @@ els.bPicture.addEventListener('click', () => {
 });
 els.bHelp.addEventListener('click', showHelp);
 const cssString = (text) => '"' + text.replace(/[\\"]/g, '\\$&').replace(/[\u0000-\u001f\u007f]/g, ' ') + '"';
-const printPage = new CSSStyleSheet();
-document.adoptedStyleSheets = [...document.adoptedStyleSheets, printPage];
+// The file name at the top of a printed page. Needs constructable style sheets (Safari 16.4 and newer); without them
+// the print has no file name, and nothing else changes (a <style> element would be blocked by the page's policy).
+const printPage = (() => {
+  try {
+    const sheet = new CSSStyleSheet();
+    document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet];
+    return sheet;
+  } catch { return null; }
+})();
 const fillPrintCode = () => {
   els.printCode.textContent = state.doc ? editor.text : '';
-  printPage.replaceSync(state.doc ? '@page { @top-left { content: ' + cssString(state.doc.path) + '; } }' : '');
+  try { printPage?.replaceSync(state.doc ? '@page { @top-left { content: ' + cssString(state.doc.path) + '; } }' : ''); } catch { /* no file name */ }
 };
 function printSource() {
   if (!state.doc) return;
@@ -983,3 +990,5 @@ if (scorm.available && !started.ok) setStatus('Die Verbindung zur Lernplattform 
 loadSample();
 updateChrome();
 showTask();
+// The start check (js/boot.js) shows a problem on the page unless the program reports its start here.
+document.documentElement.setAttribute('data-mn-started', '');

@@ -15,7 +15,7 @@ Diese Anleitung hat drei Teile: das Lernpaket im Kurs anlegen (Lehrkraft), mit M
 SHA-256 zum Vergleich (zum Beispiel mit `Get-FileHash` unter Windows oder `shasum -a 256` auf dem Mac):
 
 ```
-bcb8e0c1806f7d9875749a347752c396e3a0cbb4858dc04505fd30b4645b9159  markup-ninja-scorm-1.0.0.zip
+99587a369610f6f78564f728450bd2cccc6a99146a0b9490b73e29cb558498bb  markup-ninja-scorm-1.0.0.zip
 affee6123cc5ae5a62079746be22403411e9adce4c08b1c65184dd40d239267e  markup-ninja-beispielprojekt-1.0.0.zip
 ```
 
@@ -195,6 +195,8 @@ kurzen Beschreibung. Damit lässt sich `TEST_REPORT.md` ergänzen.
 
 | Beobachtung | Was hilft |
 | --- | --- |
+| Rote Meldung „Markup Ninja konnte nicht starten“ | Das Programm ist nicht gestartet. Die Meldung nennt, was der Browser dazu gemeldet hat. Bitte ein Bildschirmfoto davon an die Entwicklung geben; das Projekt-ZIP ist davon nicht betroffen. |
+| Nur Knöpfe, oben keine Versionsnummer, links „Kein Projekt“, rechts „Einen Moment …“ | Das Programm ist nicht gestartet, und auch die Startprüfung kam nicht zum Zug. Wie oben: Bildschirmfoto an die Entwicklung, am PC zusätzlich die Konsole der Entwicklerwerkzeuge (F12). |
 | „Ohne Verbindung zur Lernplattform“ | Das Paket wurde nicht als Lernpaket geöffnet (zum Beispiel direkt als Datei). Arbeiten und Herunterladen gehen trotzdem; **Übung beenden** fehlt. |
 | „Lernplattform: keine Verbindung“ | Die Lernplattform hat den Start nicht angenommen. Arbeiten und Herunterladen gehen; das Lernpaket neu öffnen. |
 | „Abschluss nicht gemeldet“ | Die Lernplattform hat den Abschluss nicht angenommen (die Meldung nennt den Fehlercode). Noch einmal versuchen; das Projekt vorher herunterladen. |
