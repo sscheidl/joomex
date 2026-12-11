@@ -15,9 +15,9 @@ from .rich import ARROWS, GREEK, OPERATORS, SUB_CHARS, SUP_CHARS, flatten
 
 CHARGE = re.compile(r"[⁰¹²³⁴⁵⁶⁷⁸⁹]*[⁺⁻]")
 SCIENCE_CATEGORIES = {"formula", "ion", "equation", "math", "symbol", "trap", "table_ion", "label", "inline_de",
-                      "inline_en"}
+                      "inline_en", "chem_sentence"}
 EXPRESSION_CATEGORIES = {"formula", "ion", "equation", "math", "symbol", "trap", "table_ion"}
-PROSE_CATEGORIES = {"prose_de", "prose_en", "science_de", "science_en"}
+PROSE_CATEGORIES = {"prose_de", "prose_en", "science_de", "science_en", "heading", "caption"}
 
 
 def norm(text: str) -> str:
@@ -109,7 +109,28 @@ class Counter2:
         return {"rate": round(100.0 * self.hit / self.total, 3) if self.total else None, "n": self.total}
 
 
-def score(pages: list[tuple[dict, dict]]) -> dict:
+SCIENCE_CHARS = set(SUB_CHARS) | set(SUP_CHARS) | ARROWS | GREEK | OPERATORS
+
+
+def page_summary(t: dict) -> dict:
+    def pct(a, b):
+        return round(100.0 * a / b, 3) if b else None
+    return {
+        # order-independent: unit errors plus every recognized character that belongs to no reference unit
+        "cerWithSpurious": pct(t["unitEdits"] + t["unassignedChars"], t["gtChars"]),
+        # in output order (includes reading-order effects; tables have a legitimate other order)
+        "orderedCer": pct(t["orderedEdits"], t["gtChars"]), "orderedWer": pct(t["orderedWordEdits"], t["gtWords"]),
+        "insertions": t["insertions"], "deletions": t["deletions"], "substitutions": t["substitutions"],
+        "spuriousCharRate": pct(t["unassignedChars"], t["gtChars"]),
+        "spuriousWordRate": pct(t["unassignedWords"], t["gtWords"]),
+        "falseScienceSymbols": t["falseScienceSymbols"],
+        "falseScienceSymbolsPer1000ProseChars": round(1000.0 * t["falseScienceSymbolsInProse"] / t["proseChars"], 3)
+        if t["proseChars"] else None,
+        "gtChars": t["gtChars"],
+    }
+
+
+def score(pages: list[tuple[dict, dict]], seen: set | None = None) -> dict:
     """pages: (ground truth page, result page with 'words' [{text, box (px), seq}])."""
     by_category: dict[str, Accumulator] = defaultdict(Accumulator)
     by_group: dict[str, Accumulator] = defaultdict(Accumulator)
@@ -117,15 +138,40 @@ def score(pages: list[tuple[dict, dict]]) -> dict:
     by_font_kind: dict[str, dict[str, Accumulator]] = defaultdict(lambda: defaultdict(Accumulator))
     classes = {name: Counter2() for name in ("subscript", "superscript", "charge", "arrow", "greek", "operator")}
     traps = {"units": 0, "corrections": 0, "exact": 0, "examples": []}
+    # Review GPT-02: whole-page accounting. Nothing recognized may drop out of the evaluation.
+    page_totals = {"gtChars": 0, "gtWords": 0, "orderedEdits": 0, "insertions": 0, "deletions": 0, "substitutions": 0,
+                   "orderedWordEdits": 0, "unitEdits": 0, "unassignedChars": 0, "unassignedWords": 0,
+                   "falseScienceSymbols": 0, "falseScienceSymbolsInProse": 0, "proseChars": 0}
     known = Accumulator()
     order_pairs = 0
     order_errors = 0
     spurious_chars = 0
     details = []
+    clipped = 0
     for gt, result in pages:
-        units = gt["lines"]
-        assigned, unassigned = assign(result.get("words", []), units)
+        # A unit that extends beyond the page image was never fully visible: excluded and counted (review GPT, 12.2).
+        width, height = gt.get("width"), gt.get("height")
+        excluded = {u["id"] for u in gt["lines"] if width and not (u["box"][0] >= 0 and u["box"][1] >= 0 and
+                                                                   u["box"][2] <= width and u["box"][3] <= height)}
+        clipped += len(excluded)
+        assigned, unassigned = assign(result.get("words", []), gt["lines"])
+        excluded_words = {id(w) for i in excluded for w in assigned.get(i, [])}
+        units = [u for u in gt["lines"] if u["id"] not in excluded]
         spurious_chars += sum(len(w["text"]) for w in unassigned)
+        unassigned_text = norm(" ".join(w["text"] for w in sorted(unassigned, key=lambda w: w["seq"])))
+        page_totals["unassignedChars"] += len(unassigned_text.replace(" ", ""))
+        page_totals["unassignedWords"] += len(unassigned_text.split())
+        page_totals["falseScienceSymbols"] += sum(c in SCIENCE_CHARS for c in unassigned_text)
+        gt_page = norm(" ".join(u["text"] for u in units))
+        ocr_page = norm(" ".join(w["text"] for w in sorted(result.get("words", []), key=lambda w: w["seq"])
+                                 if id(w) not in excluded_words))
+        page_totals["gtChars"] += len(gt_page)
+        page_totals["gtWords"] += len(gt_page.split())
+        for op in Levenshtein.editops(gt_page, ocr_page):
+            key = {"insert": "insertions", "delete": "deletions", "replace": "substitutions"}[op.tag]
+            page_totals[key] += 1
+            page_totals["orderedEdits"] += 1
+        page_totals["orderedWordEdits"] += Levenshtein.distance(gt_page.split(), ocr_page.split())
         first_seq = {}
         for unit in units:
             gt_text = norm(unit["text"])
@@ -139,11 +185,25 @@ def score(pages: list[tuple[dict, dict]]) -> dict:
             by_group[group].add(gt_text, ocr)
             if category in SCIENCE_CATEGORIES:
                 by_group["science"].add(gt_text, ocr)
+            if seen is not None and category in EXPRESSION_CATEGORIES:
+                # review GPT-01: expressions that also occur in the model's training lines, reported apart
+                key = "expressionSeenInTraining" if (gt["page"], unit["id"]) in seen else "expressionUnseen"
+                by_group[key].add(gt_text, ocr)
             by_condition[gt["condition"]][group].add(gt_text, ocr)
             by_font_kind["unseenFont" if gt.get("testOnlyFont") else "seenFont"][group].add(gt_text, ocr)
             if unit.get("known"):
                 known.add(gt_text, ocr)
             hits = char_hits(gt_text, ocr)
+            unit_edits = Levenshtein.distance(gt_text, ocr)
+            page_totals["unitEdits"] += unit_edits
+            false_science = 0
+            for op in Levenshtein.opcodes(gt_text, ocr):
+                if op.tag in ("insert", "replace"):
+                    false_science += sum(c in SCIENCE_CHARS for c in ocr[op.dest_start:op.dest_end])
+            page_totals["falseScienceSymbols"] += false_science
+            if category in PROSE_CATEGORIES:
+                page_totals["falseScienceSymbolsInProse"] += false_science
+                page_totals["proseChars"] += len(gt_text)
             for ch, hit in zip(gt_text, hits):
                 if ch in SUB_CHARS:
                     classes["subscript"].add(hit)
@@ -188,5 +248,7 @@ def score(pages: list[tuple[dict, dict]]) -> dict:
         "readingOrder": {"pairs": order_pairs, "errors": order_errors,
                          "rate": round(100.0 * order_errors / order_pairs, 3) if order_pairs else None},
         "spuriousChars": spurious_chars,
+        "clippedUnitsExcluded": clipped,
+        "page": page_summary(page_totals),
         "errors": details,
     }

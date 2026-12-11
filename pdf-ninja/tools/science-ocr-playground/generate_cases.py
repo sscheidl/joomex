@@ -129,14 +129,17 @@ class Page:
             entry.update(extra)
         self.lines.append(entry)
 
-    def line(self, sample: Sample, indent: float = 0.0, size_pt: float | None = None) -> None:
+    def line(self, sample: Sample, indent: float = 0.0, size_pt: float | None = None) -> bool:
         style = self.style(size_pt)
         x = self.margin + indent
+        if x + measure(sample.runs, style) > self.width - self.margin * 0.5:
+            return False   # would be clipped at the page edge (review GPT, 12.2): not rendered, not ground truth
         baseline = self.y + style.size_px
         box = draw_runs(self.draw, x, baseline, sample.runs, style)
         self.record(sample, sample.text, box, sample.category, tags_of(sample),
                     {"precomposed": style.precomposed})
         self.y += style.size_px * self.rng.uniform(1.45, 1.75)
+        return True
 
     def gap(self) -> None:
         self.y += self.size_pt * self.dpi / 72.0 * self.rng.uniform(0.6, 1.2)

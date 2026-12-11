@@ -10,6 +10,7 @@ The first name is the reference for "previously correct units that became wrong"
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import statistics
 import sys
@@ -32,6 +33,8 @@ ROWS = [
     ("Exact math/units %", lambda r: r["categories"].get("math", {}).get("exact")),
     ("Exact expressions (all) %", lambda r: r["groups"].get("expression", {}).get("exact")),
     ("Exact known textbook expressions %", lambda r: r["known"].get("exact")),
+    ("Exact expressions seen in training %", lambda r: r["groups"].get("expressionSeenInTraining", {}).get("exact")),
+    ("Exact expressions not seen in training %", lambda r: r["groups"].get("expressionUnseen", {}).get("exact")),
     ("Ionic charges %", lambda r: r["classes"]["charge"]["rate"]),
     ("Subscript characters %", lambda r: r["classes"]["subscript"]["rate"]),
     ("Superscript characters %", lambda r: r["classes"]["superscript"]["rate"]),
@@ -44,6 +47,14 @@ ROWS = [
     ("Unauthorized corrections (traps)", lambda r: f'{r["traps"]["corrections"]} / {r["traps"]["units"]}'),
     ("Reading order errors %", lambda r: r["readingOrder"]["rate"]),
     ("Spurious characters", lambda r: r["spuriousChars"]),
+    ("Page CER incl. unassigned text %", lambda r: r["page"]["cerWithSpurious"]),
+    ("Page CER in output order %", lambda r: r["page"]["orderedCer"]),
+    ("Page WER in output order %", lambda r: r["page"]["orderedWer"]),
+    ("Insertions / deletions / substitutions", lambda r: f'{r["page"]["insertions"]} / {r["page"]["deletions"]} / {r["page"]["substitutions"]}'),
+    ("Spurious characters % of reference", lambda r: r["page"]["spuriousCharRate"]),
+    ("Spurious words % of reference", lambda r: r["page"]["spuriousWordRate"]),
+    ("False science symbols (count)", lambda r: r["page"]["falseScienceSymbols"]),
+    ("False science symbols per 1000 prose chars", lambda r: r["page"]["falseScienceSymbolsPer1000ProseChars"]),
     ("Seconds per page (median)", lambda r: r.get("timing", {}).get("medianSeconds")),
     ("Peak RAM MiB (max)", lambda r: r.get("timing", {}).get("peakMiB")),
 ]
@@ -55,51 +66,94 @@ def _mean(r, cats):
     return round(edits / chars, 3) if chars else None
 
 
-def load(work: Path, split: str, name: str, level: str):
+class IncompleteRun(SystemExit):
+    pass
+
+
+def load(work: Path, split: str, name: str, level: str, allow_partial: bool = False):
+    """Results of one run, checked fail-closed (review GPT-03): the run must belong to this dataset (manifest hash),
+    cover every page of it, have no failed page, and every page file must name its page and the dataset."""
     bench = work / "bench" / split
     results = work / "results" / name / split
+    manifest_hash = hashlib.sha256((bench / "manifest.json").read_bytes()).hexdigest()
+    run_path = results / "run.json"
+    if not run_path.exists():
+        raise IncompleteRun(f"{name}: no run.json (not produced by the current run_benchmark.py)")
+    run = json.loads(run_path.read_text(encoding="utf-8"))
+    expected = sorted(p.stem for p in bench.glob("page-*.json"))
+    problems = []
+    if run.get("dataset") != manifest_hash:
+        problems.append("results belong to another dataset (manifest hash differs)")
+    if not run.get("complete"):
+        problems.append(f"failed pages {run.get('failedPages')}")
+    if len(run.get("pages", [])) != len(set(run.get("pages", []))):
+        problems.append("duplicate pages in run.json")
+    if run.get("partial") or sorted(run.get("pages", [])) != expected:
+        if not allow_partial:
+            problems.append(f"run covers {len(run.get('pages', []))} of {len(expected)} pages")
     pages, seconds, peaks, extraction = [], [], [], []
-    for gt_path in sorted(bench.glob("page-*.json")):
-        result_path = results / gt_path.name
+    for stem in (run.get("pages", []) if allow_partial else expected):
+        gt_path, result_path = bench / f"{stem}.json", results / f"{stem}.json"
         if not result_path.exists():
+            problems.append(f"missing result {stem}")
+            continue
+        try:
+            result = json.loads(result_path.read_text(encoding="utf-8"))
+        except ValueError as error:
+            problems.append(f"corrupted result {stem}: {error}")
+            continue
+        if result.get("page") != stem or result.get("dataset") != manifest_hash or result.get("status") != "ok":
+            problems.append(f"result {stem}: page/dataset/status mismatch ({result.get('status')})")
             continue
         gt = json.loads(gt_path.read_text(encoding="utf-8"))
-        result = json.loads(result_path.read_text(encoding="utf-8"))
         seconds.append(result.get("seconds", 0))
         peaks.append(result.get("peakKiB", 0))
         if "extracted" in result:
             layer = norm(" ".join(w["text"] for w in result["words"]))
-            extracted = norm(" ".join(w["text"] for w in result["extracted"]))
-            tool = norm(result.get("toolText") or "")
-            pdfjs = norm(" ".join(w["text"] for w in result.get("pdfjs") or [])) if result.get("pdfjs") is not None else None
-            extraction.append((layer, extracted, tool, pdfjs))
+            extraction.append({"layer": layer,
+                               "pdftotext": norm(" ".join(w["text"] for w in result["extracted"])),
+                               "pdfninja": norm(result.get("toolText") or "") if result.get("toolText") is not None else None,
+                               "pdfjs": norm(" ".join(w["text"] for w in result["pdfjs"])) if result.get("pdfjs") is not None else None})
         if level == "extracted":
             result = {"words": result.get("extracted", [])}
         elif level == "pdfjs":
+            if result.get("pdfjs") is None:
+                problems.append(f"result {stem}: no PDF.js extraction")
             result = {"words": result.get("pdfjs") or []}
         pages.append((gt, result))
-    return pages, seconds, peaks, extraction
+    if problems:
+        raise IncompleteRun(f"{name}: benchmark run not usable: " + "; ".join(problems[:10]))
+    return pages, seconds, peaks, extraction, run
 
 
 def extraction_report(extraction):
+    """Text the readers extract from the written PDF, compared with the words of the layer (review GPT-05): character
+    insertions, deletions and substitutions in order, the edit distance, the word-sequence distance, exact equality
+    after white-space normalization, and the character multiset difference (lost characters) for reference."""
     if not extraction:
         return None
     from collections import Counter
-
-    def lost(layer: str, other: str | None) -> int | None:
-        """Characters of the layer (without white space) that the extraction does not contain (multiset)."""
-        if other is None:
-            return None
-        missing = Counter(c for c in layer if not c.isspace()) - Counter(c for c in other if not c.isspace())
-        return sum(missing.values())
-
-    def total(index: int):
-        values = [lost(item[0], item[index]) for item in extraction]
-        return None if any(v is None for v in values) else sum(values)
-
-    return {"layerChars": sum(len(item[0]) for item in extraction),
-            "pdftotextEditsVsLayer": sum(Levenshtein.distance(item[0], item[1]) for item in extraction),
-            "pdftotextLostChars": total(1), "pdfninjaLostChars": total(2), "pdfjsLostChars": total(3)}
+    report = {"layerChars": sum(len(e["layer"]) for e in extraction)}
+    for backend in ("pdftotext", "pdfjs", "pdfninja"):
+        if any(e[backend] is None for e in extraction):
+            report[backend] = "NOT MEASURED"
+            continue
+        r = {"insertions": 0, "deletions": 0, "substitutions": 0, "editDistance": 0, "wordDistance": 0,
+             "exactPages": 0, "pages": len(extraction), "lostChars": 0, "addedChars": 0}
+        for e in extraction:
+            layer, other = e["layer"], e[backend]
+            if backend == "pdfninja":   # PDF Ninja's extraction has no word separators: compare without spaces
+                layer, other = layer.replace(" ", ""), other.replace(" ", "")
+            for op in Levenshtein.editops(layer, other):
+                r[{"insert": "insertions", "delete": "deletions", "replace": "substitutions"}[op.tag]] += 1
+            r["editDistance"] += Levenshtein.distance(layer, other)
+            r["wordDistance"] += Levenshtein.distance(layer.split(), other.split())
+            r["exactPages"] += layer == other
+            a, b = Counter(c for c in layer if not c.isspace()), Counter(c for c in other if not c.isspace())
+            r["lostChars"] += sum((a - b).values())
+            r["addedChars"] += sum((b - a).values())
+        report[backend] = r
+    return report
 
 
 def main() -> None:
@@ -108,21 +162,31 @@ def main() -> None:
     parser.add_argument("--split", default="test")
     parser.add_argument("--level", choices=["layer", "extracted", "pdfjs"], default="layer")
     parser.add_argument("--out", type=Path)
+    parser.add_argument("--seen", type=Path, help="overlap.py output: report expressions seen in training apart")
+    parser.add_argument("--allow-partial", action="store_true",
+                        help="score a run of only some pages (marked PARTIAL; never for quality gates)")
     parser.add_argument("names", nargs="+")
     args = parser.parse_args()
 
     reports = {}
     unit_ok = {}
     for name in args.names:
-        pages, seconds, peaks, extraction = load(args.work, args.split, name, args.level)
-        report = score(pages)
+        pages, seconds, peaks, extraction, run = load(args.work, args.split, name, args.level, args.allow_partial)
+        seen = {tuple(u) for u in json.loads(args.seen.read_text(encoding="utf-8"))["seenUnits"]} if args.seen else None
+        report = score(pages, seen)
         report["pages"] = len(pages)
         report["timing"] = {"medianSeconds": round(statistics.median(seconds), 2) if seconds else None,
                             "peakMiB": round(max(peaks) / 1024, 1) if peaks and max(peaks) else None}
         report["extraction"] = extraction_report(extraction)
+        report["run"] = {k: run.get(k) for k in ("dataset", "seed", "backend", "profile", "lang", "engine", "models",
+                                                  "partial")}
+        report["pageSet"] = sorted(gt["page"] for gt, _ in pages)
         reports[name] = report
         unit_ok[name] = {(e["page"], e["id"]) for e in report["errors"]}
     reference = args.names[0]
+    for name in args.names[1:]:
+        if reports[name]["pageSet"] != reports[reference]["pageSet"]:
+            raise IncompleteRun(f"{name} and {reference} cover different pages; no comparison")
     for name in args.names[1:]:
         # units correct in the reference but wrong here
         reports[name]["regressionsVsReference"] = len(unit_ok[name] - unit_ok[reference])
@@ -131,7 +195,9 @@ def main() -> None:
     out = args.out or (args.work / "reports" / f"{args.split}-{args.level}-{'-'.join(args.names)}")
     out.parent.mkdir(parents=True, exist_ok=True)
     out.with_suffix(".json").write_text(json.dumps(reports, ensure_ascii=False, indent=1), encoding="utf-8")
-    lines = [f"Split: {args.split}, level: {args.level}, pages: {reports[reference]['pages']}", "",
+    partial = any(reports[n]["run"].get("partial") for n in args.names) or args.allow_partial
+    lines = [f"Split: {args.split}, level: {args.level}, pages: {reports[reference]['pages']}"
+             + (" – PARTIAL RUN, not valid for quality gates" if partial else ""), "",
              "| Metric | " + " | ".join(args.names) + " |", "|---|" + "---:|" * len(args.names)]
     for label, get in ROWS:
         values = []

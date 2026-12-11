@@ -18,7 +18,7 @@ ELEMENTS_COMMON = ["H", "C", "N", "O", "S", "P", "Cl", "Na", "K", "Ca", "Mg", "F
 ELEMENT_WEIGHTS = [10, 9, 7, 10, 6, 4, 6, 6, 5, 5, 4, 5, 4, 3, 3, 3, 2, 2, 2, 2, 2, 2, 2, 2, 2, 1, 1, 1, 1, 1, 1, 1,
                    1, 1]
 GROUPS = [["O", "H"], ["N", "O3"], ["S", "O4"], ["C", "O3"], ["P", "O4"], ["N", "H4"], ["C", "H3"], ["C", "N"],
-          ["C", "O", "O", "H"], ["N", "H3"], ["H", "2O"], ["C", "H2"], ["S", "O3"], ["N", "O2"], ["Cl", "O3"]]
+          ["C", "O", "O", "H"], ["N", "H3"], ["H2", "O"], ["C", "H2"], ["S", "O3"], ["N", "O2"], ["Cl", "O3"]]
 STATES = ["(aq)", "(s)", "(l)", "(g)"]
 ARROWS = ["→", "→", "→", "⇌", "⇌", "⇄", "="]
 
@@ -98,7 +98,7 @@ def ion_runs(rng: random.Random) -> list[Run]:
     if rng.random() < 0.12:
         # complex ion: [M(L)n]^z
         metal = rng.choice(["Cu", "Fe", "Co", "Ni", "Ag", "Zn", "Cr", "Al"])
-        ligand = rng.choice([["N", "H3"], ["H", "2O"], ["C", "N"], ["O", "H"], ["Cl"]])
+        ligand = rng.choice([["N", "H3"], ["H2", "O"], ["C", "N"], ["O", "H"], ["Cl"]])
         count = rng.choice(["2", "4", "6"])
         return concat(n("["), n(metal), n("("), _group_runs(ligand), n(")"), sub(count), n("]"),
                       sup(charge_text(rng)))
@@ -355,13 +355,13 @@ def table_rows(rng: random.Random, german: bool) -> list[list[Sample]]:
     rows.append([Sample([n(h)], "table_header") for h in header])
     picks = rng.sample(ION_NAMES_DE, rng.randint(4, 8))
     for name, ion in picks:
-        if rng.random() < 0.5:
-            ion_runs_ = _f(ion)
-        else:
-            ion_runs_ = ion_runs(rng)
+        textbook = rng.random() < 0.5
+        ion_runs_ = _f(ion) if textbook else ion_runs(rng)
         value = _number(rng, german)
         amount = _number(rng, german)
-        rows.append([Sample([n(name)], "table_text"), Sample(ion_runs_, "table_ion"),
+        # Textbook ions are realistic but not "unseen": they are marked known (review GPT-01).
+        ion_cell = Sample(ion_runs_, "table_ion", {"known"}, known=True) if textbook else Sample(ion_runs_, "table_ion")
+        rows.append([Sample([n(name)], "table_text"), ion_cell,
                      Sample([n(value)], "table_number"), Sample([n(amount)], "table_number")])
     return rows
 

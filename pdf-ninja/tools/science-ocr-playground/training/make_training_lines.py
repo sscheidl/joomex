@@ -81,8 +81,10 @@ def symbol_soup(rng: random.Random) -> list[Run]:
 
 
 def table_row(rng: random.Random, german: bool) -> list[Run]:
-    name, ion = rng.choice(ION_NAMES_DE)
-    ion_runs = _f(ion) if rng.random() < 0.4 else train_species(rng)
+    name, _ = rng.choice(ION_NAMES_DE)
+    # Review GPT-01: the predefined ions of the table list are reserved for the benchmark; training rows always use a
+    # generated species that passed the split and the reserved-expression check.
+    ion_runs = train_species(rng)
     value = f"{rng.uniform(0.01, 900):.{rng.randint(0, 3)}f}"
     if german:
         value = value.replace(".", ",")

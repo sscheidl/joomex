@@ -24,12 +24,18 @@ import csv
 import io
 import json
 import os
+import hashlib
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
 import time
 from pathlib import Path
+
+
+def sha256_file(path: Path) -> str:
+    return hashlib.sha256(Path(path).read_bytes()).hexdigest()
 
 
 def rusage_run(cmd: list[str], env=None, timeout=900) -> tuple[subprocess.CompletedProcess, float, int]:
@@ -150,26 +156,50 @@ def main() -> None:
 
     bench = args.work / "bench" / args.split
     out = args.work / "results" / args.name / args.split
-    out.mkdir(parents=True, exist_ok=True)
+    # No stale results: the folder of this run is emptied first (review GPT-03).
+    if out.exists():
+        shutil.rmtree(out)
+    out.mkdir(parents=True)
     args.keep_pdf_dir = str(out)
+    manifest_path = bench / "manifest.json"
+    dataset = sha256_file(manifest_path)
     pages = sorted(bench.glob("page-*.json"))[: args.pages]
-    (out.parent / "settings.json").write_text(json.dumps({k: v for k, v in vars(args).items() if k != "work"},
-                                                         default=str, indent=1))
+    identity = {
+        "dataset": dataset, "split": args.split, "seed": json.loads(manifest_path.read_text())["seed"],
+        "pages": [p.stem for p in pages], "partial": args.pages is not None, "backend": args.backend,
+        "profile": args.profile, "lang": args.lang if args.backend == "cli" else None,
+        "engine": sha256_file(Path(args.testtool)) if args.backend == "pdfninja" else sha256_file(Path(shutil.which(args.tesseract) or args.tesseract)),
+        "models": {p.name: sha256_file(p) for p in sorted(Path(args.tessdata).glob("*.traineddata"))} if args.tessdata else None,
+        "settings": {k: v for k, v in vars(args).items() if k not in ("work", "keep_pdf_dir")},
+    }
 
     def one(gt_path: Path):
         gt = json.loads(gt_path.read_text(encoding="utf-8"))
-        if args.backend == "cli":
-            result = run_cli(gt_path.with_suffix(".png"), gt, args)
-        else:
-            result = run_pdfninja(gt_path.with_suffix(".pdf"), gt, args)
+        try:
+            if args.backend == "cli":
+                result = run_cli(gt_path.with_suffix(".png"), gt, args)
+            else:
+                result = run_pdfninja(gt_path.with_suffix(".pdf"), gt, args)
+            result["status"] = "ok"
+        except Exception as error:  # a failed page is recorded as failed, never left out
+            result = {"status": "failed", "error": str(error)[-2000:], "words": [], "seconds": 0, "peakKiB": 0}
+        result["page"] = gt_path.stem
+        result["dataset"] = dataset
         (out / gt_path.name).write_text(json.dumps(result, ensure_ascii=False), encoding="utf-8")
-        return gt_path.stem, result["seconds"]
+        return gt_path.stem, result
 
     start = time.perf_counter()
+    failed = []
     with futures.ThreadPoolExecutor(args.jobs) as pool:
-        for stem, seconds in pool.map(one, pages):
-            print(f"{stem} {seconds:.1f}s", flush=True)
-    print(f"{len(pages)} pages in {time.perf_counter() - start:.0f}s -> {out}")
+        for stem, result in pool.map(one, pages):
+            print(f"{stem} {result['status']} {result['seconds']:.1f}s", flush=True)
+            if result["status"] != "ok":
+                failed.append(stem)
+    identity["failedPages"] = failed
+    identity["complete"] = not failed
+    (out / "run.json").write_text(json.dumps(identity, indent=1, default=str), encoding="utf-8")
+    print(f"{len(pages)} pages in {time.perf_counter() - start:.0f}s -> {out}" + (f"; FAILED: {failed}" if failed else ""))
+    return 1 if failed else 0
 
 
 if __name__ == "__main__":

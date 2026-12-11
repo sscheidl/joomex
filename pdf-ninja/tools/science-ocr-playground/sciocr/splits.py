@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import hashlib
 
-from .expressions import KNOWN, TRAPS, _f
+from .expressions import ION_NAMES_DE, KNOWN, TRAPS, _f
 from .rich import semantic
 
 
@@ -18,7 +18,8 @@ def split_of(text: str) -> str:
 
 
 # Fixed test expressions: excluded from training and tuning by exact text.
-FIXED_TEST = {semantic(_f(t)) for t, _ in TRAPS} | {semantic(_f(t)) for t in KNOWN}
+FIXED_TEST = ({semantic(_f(t)) for t, _ in TRAPS} | {semantic(_f(t)) for t in KNOWN}
+              | {semantic(_f(ion)) for _, ion in ION_NAMES_DE})   # the ions of the mineral-water tables (GPT-01)
 
 
 def paragraph_split(paragraph: str) -> str:

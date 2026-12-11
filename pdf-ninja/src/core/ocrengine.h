@@ -33,6 +33,20 @@ struct OcrWord
     bool startsLine = false;
 };
 
+/// One word of one reading of a page, as the profile Science combines them (exposed for unit tests).
+struct OcrCandidate
+{
+    QString text;
+    QRect bounds;
+    bool startsLine = false;
+    float confidence = 0.0f;  ///< Tesseract word confidence, 0-100
+    int sequence = 0;         ///< position in the reading order of its own reading
+};
+
+/// The combination of the standard and the science reading of the profile Science (ocrengine.cpp). Deterministic and
+/// independent of Tesseract; exposed for unit tests.
+std::vector<OcrWord> combineReadings(const std::vector<OcrCandidate>& standard, const std::vector<OcrCandidate>& science);
+
 class OcrEngine
 {
 public:

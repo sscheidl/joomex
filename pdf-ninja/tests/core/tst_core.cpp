@@ -1,11 +1,14 @@
 // PDF Ninja - unit tests of the core (geometry, document model, safe writing)
 // SPDX-License-Identifier: MIT
 #include "documentmodel.h"
+#include "ocrengine.h"
 #include "pagegeometry.h"
 #include "rasterpage.h"
 #include "safefile.h"
 
+#include <QElapsedTimer>
 #include <QFile>
+#include <QImage>
 #include <QIODevice>
 #include <QTemporaryDir>
 #include <QtTest>
@@ -289,6 +292,127 @@ private slots:
                                                       [](QIODevice*) { return QString(); }, nullptr);
         QVERIFY(!r.ok);
         QVERIFY(!r.error.isEmpty());
+    }
+
+    // ---- profile Science: combination of the standard and the science reading (review GPT-04, GPT-06) ----
+
+    static OcrCandidate word(const char* text, int x, int y, int width, int sequence, bool startsLine = false,
+                             float confidence = 96.0f, int height = 30)
+    {
+        return { QString::fromUtf8(text), QRect(x, y, width, height), startsLine, confidence, sequence };
+    }
+
+    static QString joined(const std::vector<OcrWord>& words)
+    {
+        QStringList parts;
+        for (const OcrWord& w : words)
+        {
+            parts << (w.startsLine && !parts.isEmpty() ? QStringLiteral("| ") : QString()) + w.text;
+        }
+        return parts.join(QLatin1Char(' '));
+    }
+
+    void combineMissingFirstMiddleLastWord()
+    {
+        // "H₂O reagiert mit Na⁺ heftig" on one line; the standard reading lost the three formulas.
+        const std::vector<OcrCandidate> standard{ word("reagiert", 200, 100, 150, 0, true), word("mit", 380, 100, 60, 1),
+                                                  word("heftig", 600, 100, 110, 2) };
+        const std::vector<OcrCandidate> science{ word("H₂O", 100, 100, 80, 0, true, 60), word("reagiert", 200, 100, 150, 1),
+                                                 word("mit", 380, 100, 60, 2), word("Na⁺", 470, 100, 90, 3, false, 55),
+                                                 word("heftig", 600, 100, 110, 4), word("CO₂", 740, 100, 80, 5, false, 58) };
+        const auto words = combineReadings(standard, science);
+        QCOMPARE(joined(words), QStringLiteral("H₂O reagiert mit Na⁺ heftig CO₂"));
+        QVERIFY(words.front().startsLine);
+        QCOMPARE(std::count_if(words.begin(), words.end(), [](const OcrWord& w) { return w.startsLine; }), 1);
+    }
+
+    void combineEntireMissingLineAndEmptyStandard()
+    {
+        const std::vector<OcrCandidate> standard{ word("Erste", 100, 100, 100, 0, true), word("Zeile", 220, 100, 100, 1),
+                                                  word("Dritte", 100, 300, 120, 2, true), word("Zeile", 240, 300, 100, 3) };
+        const std::vector<OcrCandidate> science{ word("2", 100, 200, 20, 0, true, 70), word("H₂", 130, 200, 40, 1, false, 70),
+                                                 word("→", 180, 200, 30, 2, false, 70), word("H₂O", 220, 200, 60, 3, false, 70) };
+        QCOMPARE(joined(combineReadings(standard, science)), QStringLiteral("Erste Zeile | 2 H₂ → H₂O | Dritte Zeile"));
+        QCOMPARE(joined(combineReadings({}, science)), QStringLiteral("2 H₂ → H₂O"));
+    }
+
+    void combineTwoColumnsAndTable()
+    {
+        // Two columns: the left column is read first. A formula missing in the right column's first line must stay there.
+        const std::vector<OcrCandidate> standard{ word("links", 100, 100, 100, 0, true), word("eins", 220, 100, 80, 1),
+                                                  word("links", 100, 150, 100, 2, true), word("zwei", 220, 150, 80, 3),
+                                                  word("rechts", 700, 100, 120, 4, true), word("eins", 840, 100, 80, 5),
+                                                  word("rechts", 700, 150, 120, 6, true) };
+        const std::vector<OcrCandidate> science{ word("SO₄²⁻", 840, 150, 100, 0, false, 65) };
+        QCOMPARE(joined(combineReadings(standard, science)),
+                 QStringLiteral("links eins | links zwei | rechts eins | rechts SO₄²⁻"));
+        // Table row read cell by cell: a missing ion cell goes between its neighbours of the same row.
+        const std::vector<OcrCandidate> row{ word("Calcium", 100, 100, 140, 0, true), word("120,5", 600, 100, 90, 1) };
+        const std::vector<OcrCandidate> ion{ word("Ca²⁺", 350, 100, 80, 0, false, 62) };
+        QCOMPARE(joined(combineReadings(row, ion)), QStringLiteral("Calcium Ca²⁺ 120,5"));
+    }
+
+    void combineKeepsLineBoundariesAndProse()
+    {
+        // A tall science box spanning two standard lines must not merge them.
+        const std::vector<OcrCandidate> standard{ word("Satz", 100, 100, 100, 0, true, 80), word("eins", 220, 100, 80, 1, false, 80),
+                                                  word("Satz", 100, 140, 100, 2, true, 80), word("zwei", 220, 140, 80, 3, false, 80) };
+        const std::vector<OcrCandidate> tall{ word("Σ", 210, 100, 100, 0, true, 50, 70) };
+        QCOMPARE(joined(combineReadings(standard, tall)), QStringLiteral("Satz eins | Satz zwei"));
+        // Confident prose is never replaced by a science reading of the same place.
+        const std::vector<OcrCandidate> prose{ word("Lösung", 100, 100, 150, 0, true, 95) };
+        const std::vector<OcrCandidate> greek{ word("Lösuηg", 100, 100, 150, 0, true, 70) };
+        QCOMPARE(joined(combineReadings(prose, greek)), QStringLiteral("Lösung"));
+        // An unsure standard reading of a formula is replaced.
+        const std::vector<OcrCandidate> garbled{ word("CaCO,", 100, 100, 120, 0, true, 60) };
+        const std::vector<OcrCandidate> formula{ word("CaCO₃", 100, 100, 120, 0, true, 75) };
+        QCOMPARE(joined(combineReadings(garbled, formula)), QStringLiteral("CaCO₃"));
+    }
+
+    void combineDropsScienceOnlyNoise()
+    {
+        // Punctuation-only marks that only the science model saw (table rules, specks) are not text.
+        const std::vector<OcrCandidate> standard{ word("Text", 100, 100, 100, 0, true) };
+        const std::vector<OcrCandidate> science{ word("Text", 100, 100, 100, 0, true), word("—", 100, 400, 300, 1, true, 90),
+                                                 word("|", 500, 400, 5, 2, false, 90) };
+        QCOMPARE(joined(combineReadings(standard, science)), QStringLiteral("Text"));
+    }
+
+    void ocrEngineHonoursCancel()
+    {
+        // Cancelled before the first reading: no words, no second reading (both profiles).
+        QImage image(800, 200, QImage::Format_Grayscale8);
+        image.fill(255);
+        for (const OcrProfile profile : { OcrProfile::Standard, OcrProfile::Science })
+        {
+            OcrEngine engine(profile);
+            QVERIFY(engine.initialize());
+            std::atomic_bool cancel{ true };
+            std::vector<OcrWord> words;
+            QVERIFY(!engine.recognize(image, 300, &cancel, words));
+            QVERIFY(words.empty());
+        }
+    }
+
+    void combineLargePageIsFast()
+    {
+        // The overlap test compares every pair of words. A very dense page: 60 lines of 40 words in both readings.
+        std::vector<OcrCandidate> standard, science;
+        for (int line = 0; line < 60; ++line)
+        {
+            for (int i = 0; i < 40; ++i)
+            {
+                standard.push_back(word("Wort", 50 + i * 60, 50 + line * 40, 50, int(standard.size()), i == 0));
+                science.push_back(word("Wort", 50 + i * 60, 50 + line * 40, 50, int(science.size()), i == 0));
+            }
+        }
+        QElapsedTimer timer;
+        timer.start();
+        const auto words = combineReadings(standard, science);
+        const qint64 ms = timer.elapsed();
+        qInfo("combineReadings: %d + %d words in %lld ms", int(standard.size()), int(science.size()), ms);
+        QCOMPARE(words.size(), standard.size());
+        QVERIFY2(ms < 2000, qPrintable(QString::number(ms)));
     }
 };
 
