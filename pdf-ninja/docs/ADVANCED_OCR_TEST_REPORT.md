@@ -1,4 +1,4 @@
-# Advanced OCR – test report (PDF Ninja 1.2.0-rc.1)
+# Advanced OCR – test report (PDF Ninja 1.2.0-rc.1, rc.2 additions at the end)
 
 MEASURED 2026-12-11. Linux: development container (4 vCPU, Ubuntu 24.04, GCC 13, Qt 6.11.3, Tesseract 5.5.4,
 Leptonica 1.82.0, Poppler `pdftotext`, qpdf, PDF.js 4.10.38). Windows: GitHub Actions run of PR 77 (`windows-2022`,
@@ -52,3 +52,19 @@ of `8d51e87` on top of `main` `5afcd25`.
 
 * The owner's chemistry examination; school computers; a Windows PC outside GitHub Actions.
 * The private publication deny-list (not available here): only the generic publication checks ran (0 findings).
+
+## Additions for 1.2.0-rc.2 (MEASURED 2026-12-11, Linux)
+
+| Suite | Result |
+|---|---|
+| `ctest` | 4/4 pass |
+| `pdf-ninja-coretests` | 27/27 pass, among them 5 cases of `combineReadings` (missing first/middle/last word, missing line, empty standard reading, two columns, table row, two-line groups, confident prose, punctuation-only noise), cancelling in both profiles, a dense page (2400 + 2400 words combined in 20 ms) |
+| `tests/run_export_tests.py` | 42/42 pass (40 + O08, O09); O09 fails on the 1.1.0 build `5afcd25` as intended |
+| `tools/science-ocr-playground/tests/test_scoring.py` | 10/10 pass |
+
+* **O08** (GPT-07): three pages sharing one layer: replaced in a normal and in an anonymizing export – no object of
+  the file (read by number from the cross-reference data, reachable or not) holds the old words; with one sharer
+  stale, all sharers are recognized again and each gets its own current layer.
+* **O09** (GPT-08): forged `/PieceInfo` metadata claiming visible text (no `Tr`; text after `Q`; clip mode 7; wrong
+  hash) – the text and the rendered page stay, a warning names the page, with and without "recognize again". A truly
+  invisible foreign layer with matching metadata may be replaced (documented limit).

@@ -20,7 +20,7 @@ concurrency:
 env:
   PDF4QT_COMMIT: ad154731d1a92c4c0c626ec813b7fa8d69d09e7c   # PDF4QT v1.7.1.0, see pdf-ninja/docs/UPSTREAM.md
   VCPKG_COMMIT: 84297877a7c1a155661ea562462f1b72fab080d1    # = builtin-baseline of pdf-ninja/vcpkg.json
-  VERSION: 1.2.0-rc.1
+  VERSION: 1.2.0-rc.2
 
 jobs:
   windows-x64:

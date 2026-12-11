@@ -13,7 +13,7 @@ param(
     [Parameter(Mandatory = $true)][string]$OutDir,
     [Parameter(Mandatory = $true)][string]$Pdf4QtDir,
     [string]$VcpkgRoot = $env:VCPKG_ROOT,
-    [string]$Version = '1.2.0-rc.1'
+    [string]$Version = '1.2.0-rc.2'
 )
 $ErrorActionPreference = 'Stop'
 $source = Split-Path -Parent $PSScriptRoot

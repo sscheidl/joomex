@@ -1,4 +1,7 @@
-# Advanced OCR – handover for the owner's acceptance test (PDF Ninja 1.2.0-rc.1)
+# Advanced OCR – handover for the owner's acceptance test (PDF Ninja 1.2.0-rc.2)
+
+**Use 1.2.0-rc.2** (section "Artifact of record – rc.2" at the end). It corrects two security defects that also
+affect 1.1.0 and rc.1 (`ADVANCED_OCR_CORRECTIVE_ACTIONS.md`); the rc.1 sections below stay for comparison.
 
 **Internal test build, not released.** Branch `claude/great-shannon-bi2ylm` (the session's assigned development
 branch; the assignment named `feature/pdf-ninja-advanced-ocr`), draft pull request #77, baseline `5afcd25`
@@ -8,9 +11,9 @@ branch; the assignment named `feature/pdf-ninja-advanced-ocr`), draft pull reque
 
 1. GitHub → pull request #77 → *Checks* → **PDF Ninja (Windows)** → the newest green run of the final commit (see
    the table at the end) → *Artifacts*:
-   * `PDF-Ninja-1.2.0-rc.1-win-x64-internal` – ZIP with `PDF-Ninja.exe`
-   * `PDF-Ninja-1.2.0-rc.1-win-x64-reports` – `SHA256SUMS.txt`, `build-manifest.json`, test reports, licences
-   * `PDF-Ninja-1.2.0-rc.1-corresponding-source` – has to accompany the EXE whenever it is passed on (LGPL-3.0)
+   * `PDF-Ninja-1.2.0-rc.2-win-x64-internal` (rc.1: `…-rc.1-…`) – ZIP with `PDF-Ninja.exe`
+   * `PDF-Ninja-1.2.0-rc.2-win-x64-reports` – `SHA256SUMS.txt`, `build-manifest.json`, test reports, licences
+   * `PDF-Ninja-1.2.0-rc.2-corresponding-source` – has to accompany the EXE whenever it is passed on (LGPL-3.0)
 2. Compare the SHA-256 of `PDF-Ninja.exe` with `SHA256SUMS.txt` and with the table at the end
    (`Get-FileHash -Algorithm SHA256 PDF-Ninja.exe`). Artifacts expire 14 days after the run; a new run of the same
    commit can be started with *Re-run jobs*.
@@ -34,7 +37,10 @@ Expected behaviour and limits (measured on synthetic pages, `ADVANCED_OCR_BENCHM
 
 * Subscripts, superscripts and charges become Unicode (`H₂SO₄`, `Fe³⁺`, `10⁻²`); most are read correctly, but not
   all: whole formulas and especially whole equations are often off by one character. Check what you copy.
-* Prose is read as by Standard (the science reading is used only where it contains formula characters).
+* Prose is read almost as by Standard (the science reading is used only where it contains formula characters and the
+  standard reading is unsure there; occasional single Greek letters in words remain, e.g. "Erklδre").
+* rc.2 is more cautious than rc.1: it no longer takes science readings of drawings and specks, and therefore also
+  misses some single subscripts and charges that rc.1 got right; whole formulas are found about as often.
 * Nothing is corrected chemically: a wrong formula on paper stays wrong.
 * Structural formulas, fractions and other two-dimensional mathematics, handwriting and labels inside diagrams are
   not reliable; very large print with raised charges can be missed by the page layout analysis, and unusual
@@ -71,3 +77,11 @@ Expected behaviour and limits (measured on synthetic pages, `ADVANCED_OCR_BENCHM
 
 Each later CI run of this branch builds its own EXE with its own hash (MSVC builds are not bit-identical); use the
 values above for the acceptance test, or the `SHA256SUMS.txt` of the run you downloaded.
+
+## Artifact of record – rc.2
+
+| Item | Value |
+|---|---|
+| Application version | 1.2.0-rc.2 (internal test build – not released) |
+| Branch / pull request | `claude/great-shannon-bi2ylm` / #77 (draft) |
+| Code commit | filled in after the CI run |

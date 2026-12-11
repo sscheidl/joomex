@@ -1,5 +1,11 @@
 # Advanced OCR – benchmark and milestone evidence
 
+**rc.2 note:** the numbers below are those of the rc.1 report (2026-12-11, rc.1 scoring). GPT's review found weaknesses
+in the scoring and in the training/test separation; the corrected tools, the overlap figures and a re-measurement of
+rc.1 and rc.2 on the same pages are in `ADVANCED_OCR_CORRECTIVE_ACTIONS.md`. In particular, "held-out" below means a
+separate hash split of whole expressions, not "never seen in training": 21–24 % of the test formulas and ions occur
+inside training lines.
+
 All values MEASURED on 2026-12-11 in the Linux development container (4 vCPU, 15 GiB RAM, Ubuntu 24.04; Tesseract
 5.5.4 built from the tag, Leptonica 1.82.0 of Ubuntu, Qt 6.11.3, PDF4QT `ad154731`), unless marked otherwise. The
 Windows build uses Leptonica 1.87.0; Windows timings are NOT MEASURED here. Tools and commands:

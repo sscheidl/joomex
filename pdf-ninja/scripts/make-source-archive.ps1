@@ -1,6 +1,6 @@
 # PDF Ninja - corresponding-source archive for a Windows build (LGPL-3.0 section 4 d 0, GPL-3.0 section 6).
 #
-#   pwsh scripts/make-source-archive.ps1 -OutDir out -Pdf4QtDir <checkout> -VcpkgRoot <vcpkg> [-Version 1.2.0-rc.1]
+#   pwsh scripts/make-source-archive.ps1 -OutDir out -Pdf4QtDir <checkout> -VcpkgRoot <vcpkg> [-Version 1.2.0-rc.2]
 #
 # Produces <OutDir>/PDF-Ninja-<Version>-corresponding-source.zip with
 #   pdf-ninja/            the source of PDF Ninja at HEAD (plus the CI workflow),
@@ -14,7 +14,7 @@ param(
     [Parameter(Mandatory = $true)][string]$OutDir,
     [Parameter(Mandatory = $true)][string]$Pdf4QtDir,
     [Parameter(Mandatory = $true)][string]$VcpkgRoot,
-    [string]$Version = '1.2.0-rc.1'
+    [string]$Version = '1.2.0-rc.2'
 )
 $ErrorActionPreference = 'Stop'
 $source = Split-Path -Parent $PSScriptRoot             # pdf-ninja/

@@ -1,4 +1,6 @@
-# Advanced OCR – design (PDF Ninja 1.2.0-rc.1)
+# Advanced OCR – design (PDF Ninja 1.2.0-rc.2)
+
+Changes since 1.2.0-rc.1 (review GPT-01 to GPT-08): `ADVANCED_OCR_CORRECTIVE_ACTIONS.md`.
 
 Status of the milestones, measurements and evidence: `ADVANCED_OCR_BENCHMARK.md`, `ADVANCED_OCR_TEST_REPORT.md`,
 `ADVANCED_OCR_HANDOVER.md`. Tools: `tools/science-ocr-playground/`.
@@ -28,7 +30,10 @@ twice – with the unchanged standard models and with the science model – and 
 overlapping words: the science words are taken where they contain characters the standard models cannot write
 (`±²³·¹×÷`, Greek, `–‰`, superscript and subscript digits and signs, arrows, `−√∞≈≠≤≥`) and the standard reading is
 not confident there (a standard word is "confident" with a Tesseract word confidence of at least 92 and at least one
-letter or digit). Prose therefore stays as Standard reads it; the science model alone would lose prose quality
+letter or digit). Since rc.2 the science words must also reach a confidence of 1 (words read from drawings, specks and
+diagram lines come out near 0), a group whose standard words span more than one line keeps them, and a place only the
+science model read is placed by line membership (review GPT-04, GPT-06). Prose therefore stays as Standard reads it;
+the science model alone would lose prose quality
 (`ADVANCED_OCR_BENCHMARK.md`). The **Standard** profile is unchanged (same models, same settings, same code path).
 No second runtime, no Python, no network, no GPU.
 
@@ -76,16 +81,27 @@ equals a "corrected" version.
 
 * `OcrProfile { Standard, Science }` (`ocrengine.h`); the engine reads only the files of its profile from the
   embedded resources (one reader function per model set). Science runs two `TessBaseAPI` instances on the same
-  grayscale image and combines the words (`combine()` in `ocrengine.cpp`; offline prototype with the same rule:
-  `tools/science-ocr-playground/engines/combine.py`). About 1.9× the OCR time of Standard.
+  grayscale image and combines the words (`combineReadings()` in `ocrengine.cpp`, declared in `ocrengine.h` for the
+  unit tests in `tests/core/tst_core.cpp`; `tools/science-ocr-playground/engines/combine.py` is the offline prototype
+  of the rc.1 rule and is not kept in step). About 1.9× the OCR time of Standard.
 * `OcrSettings { profile, replaceOwnLayers }` in `ExportOptions::ocr`.
 * **Recognize again**: pages with a current PDF Ninja layer are skipped as before unless `replaceOwnLayers` is set.
-  Then the verified own layer is replaced by the writer (or removed when nothing is recognized); in an anonymizing
-  export, `prepareOcrForAnonymization` removes it before the metadata is dropped. Foreign or flattened layers are
-  handled as before (never removed; warned). A result identical to the old layer is accepted (the writer keeps the
-  page unchanged). The check after writing is unchanged and covers these pages.
+  Every searchable export (since rc.2, not only anonymizing ones) first removes the layers it rewrites
+  (`prepareOcrLayers`): stale layers, with the option also current ones, and every layer sharing a content or data
+  object with one of them, because PDF4QT deletes the data stream of a rewritten layer even when another page uses it
+  (duplicated pages share their layer). Old layer objects that no page references any more are then removed, so no old
+  words stay behind in unreachable objects (GPT-07).
+* **What "own layer" means.** PDF4QT recognizes its layer by metadata in `/PieceInfo` (a SHA-256 of the stream, a font
+  key, a data stream) and by the form of the stream. A hash binds the metadata to the stream; it does not prove who
+  wrote it – there is no authentication. Since rc.2 PDF Ninja removes or replaces a layer only when its stream shows
+  every text in rendering mode 3, following the mode through `q`/`Q` from the visible default; before, a crafted file
+  could claim visible text as a layer and have it removed (GPT-08, also in 1.1.0). A truly invisible foreign text layer
+  with matching metadata can still be taken for an own layer and replaced; the visible page does not change. Foreign,
+  flattened or doubtful layers are left untouched and named in a warning. The check after writing is unchanged and
+  covers all pages with a new layer.
 * Interface: *File → Save as searchable PDF …* first asks for the profile and the option *Recognize again pages
   that PDF Ninja already made searchable*. The choice is remembered for the session only (no settings file). The
   status bar names the profile and the pages that kept their earlier layer.
-* Test tool: job keys `ocrProfile`, `ocrReplaceOwn`; command `ocr-image`. Tests O06, O07 (export), GUI test
-  `searchableSaveWithScienceProfileReplacesEarlierLayers`, and a science save in the packaging smoke test.
+* Test tool: job keys `ocrProfile`, `ocrReplaceOwn`; command `ocr-image`. Tests O06–O09 (export), core tests of
+  `combineReadings` and of cancelling, GUI test `searchableSaveWithScienceProfileReplacesEarlierLayers`, and a science
+  save in the packaging smoke test.

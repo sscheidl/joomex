@@ -1,5 +1,9 @@
 # Review order for Codex – PDF Ninja 1.2.0-rc.1: advanced OCR (profile "Science & Technology")
 
+**Note (2026-12-11):** after GPT's review of `6310707`, corrective commits followed (1.2.0-rc.2:
+`ADVANCED_OCR_CORRECTIVE_ACTIONS.md`). `6310707` stays the immutable reference of the rc.1 review; a review of rc.2
+covers the range `6310707..<rc.2 commit>` in addition and checks the corrections GPT-01 to GPT-08 independently.
+
 ## 0. Frame
 
 | | |

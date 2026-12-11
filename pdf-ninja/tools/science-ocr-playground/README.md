@@ -60,3 +60,18 @@ training books and training fonts are used.
 * `engines/pdfjs_text.mjs`: PDF.js text extraction (`run_benchmark.py --pdfjs <node_modules/pdfjs-dist>`).
 * `make_training_lines.py --mix a|prose|headings`; `train.sh` honours `PROTO` (keep the alphabet of an earlier run so
   its checkpoint fits) and `EXTRA_PACKS` (more pack folders). The final model is run B (`ocr-models.json`).
+
+## Since the corrective review (rc.2)
+
+* `run_benchmark.py` empties the result folder of a run, records failed pages as failed and writes `run.json`
+  (dataset hash, seed, pages, engine and model hashes); `score_results.py` refuses incomplete, failed, stale or foreign
+  results and comparisons of different page sets (`--allow-partial` only for exploration, marked in the report).
+* New metrics: page CER including text outside every reference region, page CER/WER in output order with insertions,
+  deletions and substitutions, spurious character and word rates, false science symbols (overall and per 1000 prose
+  characters); units clipped at the page edge are excluded and counted; extraction is compared as a sequence for
+  pdftotext, PDF.js and PDF Ninja.
+* `analysis/overlap.py` measures which benchmark units also occur in the training lines of a model; `score_results.py
+  --seen <file>` reports seen and unseen expressions apart.
+* `generate_challenge.py`: `chem` (realistic worksheets, `sciocr/realistic.py`), `prose` (prose only, capital
+  headings), `fp` (blank pages, structure drawings, diagrams, empty grids, marks, noise).
+* `tests/test_scoring.py`: regression tests of the scoring (`python -m unittest discover -s tests`).

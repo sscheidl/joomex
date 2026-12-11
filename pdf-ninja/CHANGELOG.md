@@ -1,5 +1,29 @@
 # Changelog
 
+## 1.2.0-rc.2 – 2026-12-11 – internal test build (not released)
+
+Corrections after GPT's independent review of rc.1 (`docs/ADVANCED_OCR_CORRECTIVE_ACTIONS.md`):
+
+* **Security (also in 1.1.0):** a crafted file whose `/PieceInfo` claimed VISIBLE text as a PDF Ninja text layer
+  (text before any `Tr`, or after a `Q` that restores the visible mode, with a matching SHA-256) made a searchable
+  export remove that text. PDF Ninja now replaces or removes a layer only when its stream shows every text in rendering
+  mode 3; otherwise the page is left as it is and named in a warning (GPT-08, test O09).
+* **Integrity:** pages that share one PDF Ninja layer (a duplicated page) no longer leave the old layer behind as an
+  unreachable object with the old words when all of them are recognized again, and recognizing one of them no longer
+  damages the layer data of the others (PDF4QT deletes the shared data stream; also in 1.1.0). All searchable exports
+  now remove the layers they rewrite before recognition, together with every layer sharing objects with them, and
+  delete old layer objects no page uses any more (GPT-07, test O08).
+* **Science profile:** science words with a confidence below 1 are no longer taken (they came from drawings, specks and
+  diagram lines: 249 false science symbols on the false-positive pages of the dev data became 1); a group whose
+  standard words span two lines keeps them; words only the science model read are placed by line membership instead
+  of after the nearest word (GPT-04, GPT-06). The combination is `combineReadings()` with unit tests.
+* **Benchmark tools:** evaluation fails closed on missing, failed, stale or foreign results (GPT-03); whole-page
+  metrics count text outside any reference region (GPT-02); extraction is compared as a sequence for pdftotext,
+  PDF.js and PDF Ninja (GPT-05); training/test overlap is measured and reported (GPT-01); generators no longer let
+  reserved ions into training, render `H₂O` groups correctly and skip lines that would be clipped; new data sets
+  (realistic chemistry worksheets, prose only, false-positive pages, a second seed).
+* Version 1.2.0-rc.2 in the Windows workflow (owner's approval of 2026-12-11).
+
 ## 1.2.0-rc.1 – 2026-12-11 – internal test build (not released)
 
 * New recognition profile **Science & Technology** for the searchable export: German and English text with
