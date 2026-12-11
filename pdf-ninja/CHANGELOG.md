@@ -1,6 +1,18 @@
 # Changelog
 
-## 1.2.0-rc.3 – in progress – internal test build (not released)
+## 1.2.0-rc.3 – 2026-12-11 – internal test build (not released)
+
+Recognition (*Science & Technology*; model unchanged, `docs/ADVANCED_OCR_RC3.md`):
+
+* Greek letters only where printed science puts them: `ρH` → pH, `NαOH` → NaOH, `Lδösung` → Lösung, while σ-Bindung,
+  β-Carotin, μmol, ΔH, Hδ⁺ stay. One glyph read twice (`σg`, `→+`, `₂₀`) is written once.
+* A check mark is no longer written as `√`; a root keeps its sign when the radicand follows.
+* Plain numbers stay as the standard reading has them (table borders no longer turn 37,5 into `3 / δ`).
+* Reaction arrows read as `—`, `>` or junk are recognized from the page image (long stroke with a head).
+* Small science characters (≈, ±) keep the height of their line, so viewers keep them in the line.
+* Dev set: exact units 56.3 → 58.6 %, false Greek letters 56 → 23, false roots 13 → 0, arrows 56.6 → 66.0 %,
+  table numbers 89.7 → 94.0 %. Held-out sets not re-run for this build.
+* Version 1.2.0-rc.3 in the Windows workflow (owner's request of 2026-12-11 to build RC3).
 
 Interface (owner's requests of 2026-12-11):
 

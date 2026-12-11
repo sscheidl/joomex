@@ -34,6 +34,16 @@ FONTS = {
     "TeXGyreAdventor": ("/usr/share/texmf/fonts/opentype/public/tex-gyre/texgyreadventor-regular.otf", "sans", True),
 }
 FALLBACK = {"sans": "DejaVuSans", "serif": "DejaVuSerif"}
+# Italic faces for the RC3 selection set only (generate_rc3.py); not part of FONTS, so the training fonts and the
+# earlier benchmark sets stay as they were.
+ITALIC_FONTS = {
+    "LiberationSansItalic": ("/usr/share/fonts/truetype/liberation/LiberationSans-Italic.ttf", "sans", True),
+    "LiberationSerifItalic": ("/usr/share/fonts/truetype/liberation/LiberationSerif-Italic.ttf", "serif", True),
+    "NotoSansItalic": ("/usr/share/fonts/truetype/noto/NotoSans-Italic.ttf", "sans", True),
+    "CarlitoItalic": ("/usr/share/fonts/truetype/crosextra/Carlito-Italic.ttf", "sans", True),
+    "DejaVuSerifItalic": ("/usr/share/fonts/truetype/dejavu/DejaVuSerif-Italic.ttf", "serif", True),
+}
+ALL_FONTS = {**FONTS, **ITALIC_FONTS}
 
 TRAIN_FONTS = [k for k, v in FONTS.items() if not v[2]]
 TEST_FONTS = list(FONTS)
@@ -41,19 +51,19 @@ TEST_FONTS = list(FONTS)
 
 @lru_cache(maxsize=None)
 def cmap(font_name: str) -> frozenset[int]:
-    font = TTFont(FONTS[font_name][0], lazy=True)
+    font = TTFont(ALL_FONTS[font_name][0], lazy=True)
     return frozenset(font.getBestCmap().keys())
 
 
 @lru_cache(maxsize=512)
 def pil_font(font_name: str, pixels: int) -> ImageFont.FreeTypeFont:
-    return ImageFont.truetype(FONTS[font_name][0], max(4, pixels))
+    return ImageFont.truetype(ALL_FONTS[font_name][0], max(4, pixels))
 
 
 def font_for(font_name: str, char: str) -> str:
     if char.isspace() or ord(char) in cmap(font_name):
         return font_name
-    fallback = FALLBACK[FONTS[font_name][1]]
+    fallback = FALLBACK[ALL_FONTS[font_name][1]]
     return fallback if ord(char) in cmap(fallback) else "DejaVuSans"
 
 

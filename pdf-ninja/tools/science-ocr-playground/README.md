@@ -74,4 +74,8 @@ training books and training fonts are used.
   --seen <file>` reports seen and unseen expressions apart.
 * `generate_challenge.py`: `chem` (realistic worksheets, `sciocr/realistic.py`), `prose` (prose only, capital
   headings), `fp` (blank pages, structure drawings, diagrams, empty grids, marks, noise).
+* `generate_rc3.py` / `score_rc3.py` (RC3): `rc3dev` (tuning) and `rc3test` (held-out) worksheet pages with
+  legitimate Greek, italic lines, check marks, roots, equations, calculations, bordered tables and structure drawings
+  (italic faces only here, so the earlier sets are unchanged); scored for Greek, roots, arrows and numbers kept and
+  inserted falsely (`docs/ADVANCED_OCR_RC3.md`).
 * `tests/test_scoring.py`: regression tests of the scoring (`python -m unittest discover -s tests`).

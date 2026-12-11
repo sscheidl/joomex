@@ -11,6 +11,7 @@
 #include <QImage>
 #include <QIODevice>
 #include <QTemporaryDir>
+#include <QPainter>
 #include <QtTest>
 
 using namespace pdfninja;
@@ -392,6 +393,77 @@ private slots:
             QVERIFY(!engine.recognize(image, 300, &cancel, words));
             QVERIFY(words.empty());
         }
+    }
+
+    /// RC3: Greek letters only where printed science puts them; a double reading of one glyph is removed; a lone
+    /// root sign without a radicand (a check mark) is not taken; a plain number stays as the standard model reads it.
+    void scienceWordChecks()
+    {
+        const auto sym = [](const char* t, int x, int w, float c = 90.0f) { return OcrSymbol{ QString::fromUtf8(t), QRect(x, 100, w, 30), c }; };
+        OcrCandidate std1{ QStringLiteral("pH"), QRect(100, 100, 40, 30), true, 80.0f, 0, { sym("p", 100, 18), sym("H", 120, 20) } };
+        OcrCandidate rho{ QStringLiteral("ρH"), QRect(100, 100, 40, 30), true, 80.0f, 0, { sym("ρ", 100, 18), sym("H", 120, 20) } };
+        QVERIFY(normalizeScienceWord(rho, { &std1 }));
+        QCOMPARE(rho.text, QStringLiteral("pH"));
+        OcrCandidate delta{ QStringLiteral("Lδsung"), QRect(100, 100, 90, 30), true, 80.0f, 0, {} };
+        QVERIFY(!normalizeScienceWord(delta, {}));
+        for (const char* ok : { "σ-Bindung", "β-Carotin", "μmol", "ΔH", "Hδ⁺", "Clδ⁻", "λ", "ρ(H₂O)" })
+        {
+            OcrCandidate w{ QString::fromUtf8(ok), QRect(100, 100, 90, 30), true, 80.0f, 0, {} };
+            QVERIFY2(normalizeScienceWord(w, {}) && w.text == QString::fromUtf8(ok), ok);
+        }
+        OcrCandidate twice{ QStringLiteral("σg-"), QRect(100, 100, 50, 30), true, 80.0f, 0,
+                            { sym("σ", 100, 15), sym("g", 108, 8), sym("-", 125, 10) } };
+        QVERIFY(normalizeScienceWord(twice, {}));
+        QCOMPARE(twice.text, QStringLiteral("σ-"));
+        OcrCandidate nitrate{ QStringLiteral("NO₃"), QRect(100, 100, 50, 30), true, 80.0f, 0,
+                              { sym("N", 100, 20), sym("O", 120, 20), sym("₃", 134, 10) } };
+        QVERIFY(normalizeScienceWord(nitrate, {}));
+        QCOMPARE(nitrate.text, QStringLiteral("NO₃"));
+
+        const auto word = [](const char* t, int x, int w, int seq, float c) {
+            return OcrCandidate{ QString::fromUtf8(t), QRect(x, 100, w, 30), seq == 0, c, seq, {} }; };
+        // A check mark read as √ at the end of a line: the standard reading stays.
+        QCOMPARE(joined(combineReadings({ word("korrekt", 100, 140, 0, 95), word("v", 300, 20, 1, 40) },
+                                        { word("korrekt", 100, 140, 0, 95), word("√", 300, 20, 1, 80) })),
+                 QStringLiteral("korrekt v"));
+        // A root with its radicand as the next word stays.
+        QCOMPARE(joined(combineReadings({ word("V", 100, 20, 0, 40), word("16", 125, 30, 1, 95) },
+                                        { word("√", 100, 20, 0, 80), word("16", 125, 30, 1, 95) })),
+                 QStringLiteral("√ 16"));
+        // Table borders: "3 / δ" for the plain number 37,5 is not taken; 10⁻⁴ for "10" is.
+        QCOMPARE(joined(combineReadings({ word("37,5", 100, 60, 0, 70) }, { word("3", 100, 15, 0, 60), word("/", 118, 10, 1, 60),
+                                                                           word("δ", 135, 20, 2, 60) })),
+                 QStringLiteral("37,5"));
+        QCOMPARE(joined(combineReadings({ word("10", 100, 40, 0, 70) }, { word("10⁻⁴", 100, 55, 0, 70) })),
+                 QStringLiteral("10⁻⁴"));
+    }
+
+    /// RC3: a long stroke with a head in the page image is a reaction arrow; a dash and "=" are not.
+    void arrowsFromTheImage()
+    {
+        QImage page(200, 60, QImage::Format_Grayscale8);
+        const auto draw = [&](bool head, bool twoStrokes)
+        {
+            page.fill(255);
+            QPainter p(&page);
+            p.setPen(QPen(Qt::black, 3));
+            p.drawLine(20, 30, 170, 30);
+            if (twoStrokes)
+                p.drawLine(20, 40, 170, 40);
+            if (head)
+            {
+                p.drawLine(170, 30, 155, 20);
+                p.drawLine(170, 30, 155, 40);
+            }
+        };
+        draw(true, false);
+        QCOMPARE(arrowFromImage(page, QRect(18, 18, 155, 24)).value_or(QString()), QStringLiteral("→"));
+        page = page.mirrored(true, false);
+        QCOMPARE(arrowFromImage(page, QRect(27, 18, 155, 24)).value_or(QString()), QStringLiteral("←"));
+        draw(false, false);
+        QVERIFY(!arrowFromImage(page, QRect(18, 28, 155, 5)).has_value());
+        draw(false, true);
+        QVERIFY(!arrowFromImage(page, QRect(18, 28, 155, 15)).has_value());
     }
 
     void combineLargePageIsFast()

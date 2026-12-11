@@ -5,11 +5,14 @@
 #include <QDir>
 #include <QFile>
 #include <QImage>
+#include <QRegularExpression>
 
 #include <algorithm>
 #include <cstdlib>
 #include <initializer_list>
+#include <limits>
 #include <map>
+#include <optional>
 #include <set>
 
 
@@ -90,6 +93,11 @@ static const QString& scienceCharacters()
     return characters;
 }
 
+static bool isScienceCharacter(QChar c)
+{
+    return scienceCharacters().contains(c);
+}
+
 // A standard word at or above this confidence (0-100) that contains a letter or a digit is kept even when the science
 // reading of the same place has science characters: prose stays as the standard profile reads it. A word of
 // punctuation only (">" or "—" where an arrow is printed) is not protected. Tuned on the dev split only
@@ -101,6 +109,239 @@ static constexpr float confidentStandardWord = 92.0f;
 // formula words rarely do. Tuned on the dev split and the false-positive set only (docs/ADVANCED_OCR_CORRECTIVE_ACTIONS.md).
 static constexpr float scienceMinimumConfidence = 1.0f;
 
+static bool isLatinLetter(QChar c)
+{
+    return c.isLetter() && c.script() == QChar::Script_Latin;
+}
+
+static bool isArrow(QChar c)
+{
+    return QStringLiteral("←→↔⇄⇌").contains(c);
+}
+
+static bool isSign(QChar c)
+{
+    return QStringLiteral("⁺⁻+-−").contains(c);
+}
+
+// The Latin letters a Greek letter is mistaken for (and the reverse) in print: a Greek letter in a position Greek
+// letters do not take becomes the letter the standard reading has there only when it is one of these.
+static QString latinLookAlikes(QChar greek)
+{
+    switch (greek.unicode())
+    {
+    case 0x03B1: return QStringLiteral("a");   // α
+    case 0x03B2: return QStringLiteral("ßB");  // β
+    case 0x03B3: return QStringLiteral("yv");  // γ
+    case 0x03B5: return QStringLiteral("e");   // ε
+    case 0x03B7: return QStringLiteral("n");   // η
+    case 0x03B9: return QStringLiteral("i");   // ι
+    case 0x03BA: return QStringLiteral("k");   // κ
+    case 0x03BC: return QStringLiteral("u");   // μ
+    case 0x03BD: return QStringLiteral("v");   // ν
+    case 0x03BF: return QStringLiteral("o");   // ο
+    case 0x03C1: return QStringLiteral("p");   // ρ
+    case 0x03C3: return QStringLiteral("o");   // σ
+    case 0x03C4: return QStringLiteral("tr");  // τ
+    case 0x03C5: return QStringLiteral("uv");  // υ
+    case 0x03C7: return QStringLiteral("x");   // χ
+    case 0x03C9: return QStringLiteral("w");   // ω
+    default: return QString();
+    }
+}
+
+// Where a lowercase Greek letter stands in printed scientific text: alone (α, λ = 589 nm), before a hyphen or bracket
+// (σ-Bindung, β-Carotin, ρ(H₂O)), μ as the unit prefix before a Latin letter (μmol, μg), or after an atom symbol as a
+// partial charge with its sign (Hδ⁺, Clδ⁻). It does not stand between Latin letters (NαOH, Lδösung), directly before a
+// Latin capital (ρH), before the rest of a Latin word (αus), or after a Latin letter without a sign (waτ). Uppercase
+// Greek (ΔH, ΔT, kΩ) is not restricted.
+static bool greekInPlace(const QString& text, qsizetype i)
+{
+    const QChar c = text.at(i);
+    const bool latinBefore = i > 0 && isLatinLetter(text.at(i - 1));
+    const bool latinAfter = i + 1 < text.size() && isLatinLetter(text.at(i + 1));
+    const bool signAfter = i + 1 < text.size() && isSign(text.at(i + 1));
+    if (latinBefore)
+    {
+        return signAfter;
+    }
+    if (latinAfter)
+    {
+        return c == QChar(0x03BC) && text.at(i + 1).isLower();   // μ before a lowercase unit letter
+    }
+    return true;
+}
+
+static bool isScienceCharacter(QChar c);
+
+// One printed character read twice: the science model sometimes writes two labels for one glyph ("σg", "βB", "→+",
+// "→↔", "⇄⇌"). Their boxes lie on top of each other (horizontally at least 40 % of the narrower one, vertically at
+// least half of the lower one); neighbouring characters, and a subscript under a superscript (SO₄²⁻), do not. A letter
+// and the subscript or superscript tucked under or over it (HNO₃, Fe³⁺), and two characters that are not science
+// characters (the boxes of neighbouring letters overlap too), are never taken for one character. The science
+// character stays; of two subscripts or superscripts the more confident one; of two other science characters the
+// wider one (the glyph read in full).
+static void removeDoubleReadings(OcrCandidate& word)
+{
+    for (size_t i = 0; i + 1 < word.symbols.size();)
+    {
+        const OcrSymbol& a = word.symbols[i];
+        const OcrSymbol& b = word.symbols[i + 1];
+        const int across = std::min(a.bounds.right(), b.bounds.right()) - std::max(a.bounds.left(), b.bounds.left());
+        const int down = std::min(a.bounds.bottom(), b.bounds.bottom()) - std::max(a.bounds.top(), b.bounds.top());
+        static const QString scripts = QStringLiteral("⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻ⁿ₀₁₂₃₄₅₆₇₈₉₊₋");
+        const bool same = a.text.size() == 1 && b.text.size() == 1 &&
+                          scripts.contains(a.text.at(0)) == scripts.contains(b.text.at(0)) &&
+                          across * 5 >= std::min(a.bounds.width(), b.bounds.width()) * 2 &&
+                          down * 2 >= std::min(a.bounds.height(), b.bounds.height());
+        const bool scienceA = same && isScienceCharacter(a.text.at(0));
+        const bool scienceB = same && isScienceCharacter(b.text.at(0));
+        if (!same || !(scienceA || scienceB))
+        {
+            ++i;
+            continue;
+        }
+        const bool bothScripts = scripts.contains(a.text.at(0)) && scripts.contains(b.text.at(0));
+        const size_t drop = scienceA != scienceB ? (scienceA ? i + 1 : i)
+                            : bothScripts       ? (a.confidence >= b.confidence ? i + 1 : i)
+                                                : (a.bounds.width() >= b.bounds.width() ? i + 1 : i);
+        word.symbols.erase(word.symbols.begin() + qsizetype(drop));
+        word.text.remove(qsizetype(drop), 1);
+    }
+}
+
+bool normalizeScienceWord(OcrCandidate& word, const std::vector<const OcrCandidate*>& standardWords)
+{
+    QString& text = word.text;
+    if (qsizetype(word.symbols.size()) == text.size())
+    {
+        removeDoubleReadings(word);
+    }
+    const bool haveSymbols = qsizetype(word.symbols.size()) == text.size();
+    for (qsizetype i = 0; i < text.size(); ++i)
+    {
+        const QChar c = text.at(i);
+        if (c.isLower() && c.script() == QChar::Script_Greek && !greekInPlace(text, i))
+        {
+            // Visual evidence: the character the standard reading has at the same place. It replaces the Greek
+            // letter only when it is the Latin look-alike; otherwise the science word is not trusted.
+            QChar evidence;
+            if (haveSymbols)
+            {
+                const QRect box = word.symbols[size_t(i)].bounds;
+                qint64 best = 0;
+                for (const OcrCandidate* w : standardWords)
+                {
+                    for (const OcrSymbol& symbol : w->symbols)
+                    {
+                        const QRect common = symbol.bounds.intersected(box);
+                        const qint64 area = common.isEmpty() ? 0 : qint64(common.width()) * common.height();
+                        if (area > best && symbol.text.size() == 1)
+                        {
+                            best = area;
+                            evidence = symbol.text.at(0);
+                        }
+                    }
+                }
+                if (best * 5 < qint64(box.width()) * box.height() * 2)   // less than 40 % of the Greek letter
+                {
+                    evidence = QChar();
+                }
+            }
+            if (evidence.isNull() || !latinLookAlikes(c).contains(evidence))
+            {
+                return false;
+            }
+            text[i] = evidence;
+            if (haveSymbols)
+            {
+                word.symbols[size_t(i)].text = QString(evidence);
+            }
+        }
+        else if (c == QChar(0x221A))   // √: an operand follows in the word, or the word ends (see the caller)
+        {
+            if (i + 1 < text.size() && !(text.at(i + 1).isLetterOrNumber() || text.at(i + 1) == u'('))
+            {
+                return false;
+            }
+        }
+        else if (isArrow(c) || c == QChar(0x2212))   // arrows, minus sign: not next to +, -, = or another arrow
+        {
+            for (const qsizetype n : { i - 1, i + 1 })
+            {
+                if (n >= 0 && n < text.size() &&
+                    (text.at(n) == u'+' || text.at(n) == u'-' || text.at(n) == u'=' || isArrow(text.at(n))))
+                {
+                    return false;
+                }
+            }
+        }
+    }
+    return true;
+}
+
+static bool isOrdinaryNumber(const QString& text)
+{
+    static const QRegularExpression number(QStringLiteral("^[0-9]+([.,][0-9]+)*$"));
+    return number.match(text).hasMatch();
+}
+
+// The words joined without spaces, subscript and superscript digits and signs as ordinary characters (10²³ → 1023),
+// or left out (\p keepScripts false: 10⁻⁴ → 10).
+static QString flattened(const std::vector<const OcrCandidate*>& words, bool keepScripts = true)
+{
+    static const QString scripts = QStringLiteral("₀₁₂₃₄₅₆₇₈₉⁰¹²³⁴⁵⁶⁷⁸⁹₊₋⁺⁻");
+    static const QString plain = QStringLiteral("01234567890123456789+-+-");
+    QString out;
+    for (const OcrCandidate* w : words)
+    {
+        for (const QChar c : w->text)
+        {
+            const qsizetype k = scripts.indexOf(c);
+            if (k < 0)
+            {
+                out += c;
+            }
+            else if (keepScripts)
+            {
+                out += plain.at(k);
+            }
+        }
+    }
+    return out;
+}
+
+// An ordinary number (digits, decimal comma or point) in a group taken from the science reading is written as the
+// standard reading has it at the same place, when that is an ordinary number too: the standard models read plain
+// numbers more reliably (benchmark, table numbers). Subscripts, superscripts and operators are not numbers here.
+static std::optional<QString> standardNumber(const OcrCandidate& scienceWord,
+                                             const std::vector<const OcrCandidate*>& standardWords)
+{
+    QString digits;
+    const QRect box = scienceWord.bounds.adjusted(-2, -2, 2, 2);
+    std::vector<const OcrSymbol*> inside;
+    for (const OcrCandidate* w : standardWords)
+    {
+        for (const OcrSymbol& symbol : w->symbols)
+        {
+            if (box.contains(symbol.bounds.center()))
+            {
+                inside.push_back(&symbol);
+            }
+        }
+    }
+    std::sort(inside.begin(), inside.end(), [](const OcrSymbol* a, const OcrSymbol* b)
+              { return a->bounds.left() < b->bounds.left(); });
+    for (const OcrSymbol* symbol : inside)
+    {
+        digits += symbol->text;
+    }
+    if (digits.isEmpty() || !isOrdinaryNumber(digits))
+    {
+        return std::nullopt;
+    }
+    return digits;
+}
 
 struct OcrEngine::Private
 {
@@ -164,24 +405,43 @@ static bool recognizeWith(tesseract::TessBaseAPI& api, const QImage& gray, int d
     if (success)
     {
         std::unique_ptr<tesseract::ResultIterator> iterator(api.GetIterator());
-        if (iterator)
+        if (iterator && !iterator->Empty(tesseract::RIL_SYMBOL))
         {
+            // Walk the characters; a word starts at the first character of each word. The characters (with box and
+            // confidence) are kept for the checks of the profile Science.
             bool startsLine = true;
+            bool inWord = false;
             do
             {
-                startsLine = startsLine || iterator->IsAtBeginningOf(tesseract::RIL_TEXTLINE);
-                constexpr auto level = tesseract::RIL_WORD;
-                std::unique_ptr<char[]> utf8(iterator->GetUTF8Text(level));
-                const QString text = QString::fromUtf8(utf8.get()).trimmed();
-                int left = 0, top = 0, right = 0, bottom = 0;
-                if (!text.isEmpty() && iterator->BoundingBox(level, &left, &top, &right, &bottom) &&
-                    right > left && bottom > top)
+                if (iterator->IsAtBeginningOf(tesseract::RIL_WORD))
                 {
-                    words.push_back({ text, QRect(left, top, right - left, bottom - top), startsLine,
-                                      iterator->Confidence(level), int(words.size()) });
-                    startsLine = false;
+                    startsLine = startsLine || iterator->IsAtBeginningOf(tesseract::RIL_TEXTLINE);
+                    inWord = false;
+                    constexpr auto level = tesseract::RIL_WORD;
+                    std::unique_ptr<char[]> utf8(iterator->GetUTF8Text(level));
+                    const QString text = QString::fromUtf8(utf8.get()).trimmed();
+                    int left = 0, top = 0, right = 0, bottom = 0;
+                    if (!text.isEmpty() && iterator->BoundingBox(level, &left, &top, &right, &bottom) &&
+                        right > left && bottom > top)
+                    {
+                        words.push_back({ text, QRect(left, top, right - left, bottom - top), startsLine,
+                                          iterator->Confidence(level), int(words.size()), {} });
+                        startsLine = false;
+                        inWord = true;
+                    }
                 }
-            } while (iterator->Next(tesseract::RIL_WORD));
+                if (inWord)
+                {
+                    std::unique_ptr<char[]> utf8(iterator->GetUTF8Text(tesseract::RIL_SYMBOL));
+                    int left = 0, top = 0, right = 0, bottom = 0;
+                    if (utf8 && iterator->BoundingBox(tesseract::RIL_SYMBOL, &left, &top, &right, &bottom))
+                    {
+                        words.back().symbols.push_back({ QString::fromUtf8(utf8.get()),
+                                                         QRect(left, top, std::max(1, right - left), std::max(1, bottom - top)),
+                                                         iterator->Confidence(tesseract::RIL_SYMBOL) });
+                    }
+                }
+            } while (iterator->Next(tesseract::RIL_SYMBOL));
         }
     }
     api.Clear();
@@ -233,6 +493,31 @@ int horizontalGap(const QRect& a, const QRect& b)
 {
     return std::max(0, std::max(a.left(), b.left()) - std::min(a.right(), b.right()));
 }
+
+// A science word placed in a standard line gets the height of the standard word next to it: small characters (≈, ±,
+// ·) have boxes only a few pixels high, and viewers that build lines from the positions and sizes of the words (text
+// selection, copy, pdftotext) would otherwise put them on a line of their own.
+QRect withLineHeight(const QRect& word, const QRect& neighbour)
+{
+    return QRect(word.left(), neighbour.top(), word.width(), neighbour.height());
+}
+
+// The standard word of \p words that overlaps \p box most horizontally, or else the nearest one.
+const OcrCandidate* nearestWord(const QRect& box, const std::vector<const OcrCandidate*>& words)
+{
+    const OcrCandidate* best = nullptr;
+    int bestScore = std::numeric_limits<int>::min();
+    for (const OcrCandidate* w : words)
+    {
+        const int score = std::min(box.right(), w->bounds.right()) - std::max(box.left(), w->bounds.left());
+        if (score > bestScore)
+        {
+            bestScore = score;
+            best = w;
+        }
+    }
+    return best;
+}
 } // namespace
 
 // Profile Science: the two readings of the page are grouped by overlapping word boxes (union-find). A group takes the
@@ -240,16 +525,40 @@ int horizontalGap(const QRect& a, const QRect& b)
 // about all of its own words there (confident: confidence of at least 92 and a letter or digit in the word); a group
 // whose standard words span more than one line keeps them, and science words below scienceMinimumConfidence are never
 // taken. A place only the science model read (no standard word in the group) is taken only when its words contain a
-// letter, a digit or a science character and reach that confidence too (review GPT-06). The decision looks only at characters, confidence and geometry, never
-// at what a formula means.
+// letter, a digit or a science character and reach that confidence too (review GPT-06). Science words that
+// normalizeScienceWord finds implausible count as below that confidence. The decision looks only at characters,
+// confidence and geometry, never at what a formula means.
 //
 // Order (review GPT-04): the standard reading order. A science-only group goes into the standard line it shares the
 // height with (nearest such line horizontally, for columns): after the last word left of it, or before the first word.
 // A group on no standard line is a missing line: it goes after the last word of the nearest line above it in the same
 // column (or before the first word of the nearest line below), and starts a line. Groups at the same place keep the
 // order of the science reading.
-std::vector<OcrWord> combineReadings(const std::vector<OcrCandidate>& standard, const std::vector<OcrCandidate>& science)
+std::vector<OcrWord> combineReadings(const std::vector<OcrCandidate>& standard, const std::vector<OcrCandidate>& scienceReading)
 {
+    // Implausible science words (normalizeScienceWord, below) count as unsure: their group keeps the standard words, a
+    // science-only group is dropped.
+    std::vector<OcrCandidate> science = scienceReading;
+    // A root sign at the end of a word needs its radicand right behind it: the next word of the science reading on the
+    // same line, starting with a letter, digit or bracket within one word height. Otherwise the sign is a printed
+    // check mark (✓), which no model here can write.
+    for (size_t k = 0; k < science.size(); ++k)
+    {
+        OcrCandidate& w = science[k];
+        if (!w.text.endsWith(QChar(0x221A)))
+        {
+            continue;
+        }
+        const OcrCandidate* next = k + 1 < science.size() ? &science[k + 1] : nullptr;
+        const bool radicand = next && !next->startsLine && !next->text.isEmpty() &&
+                              (next->text.at(0).isLetterOrNumber() || next->text.at(0) == u'(') &&
+                              next->bounds.left() - w.bounds.right() <= w.bounds.height() &&
+                              verticalOverlap(next->bounds, w.bounds) * 2 >= std::min(next->bounds.height(), w.bounds.height());
+        if (!radicand)
+        {
+            w.confidence = -1.0f;
+        }
+    }
     const size_t total = standard.size() + science.size();
     std::vector<size_t> parent(total);
     for (size_t i = 0; i < total; ++i)
@@ -316,6 +625,14 @@ std::vector<OcrWord> combineReadings(const std::vector<OcrCandidate>& standard, 
         std::sort(standardWords.begin(), standardWords.end(), bySequence);
         std::sort(scienceWords.begin(), scienceWords.end(), bySequence);
 
+        for (const OcrCandidate* w : scienceWords)
+        {
+            OcrCandidate& word = science[size_t(w - science.data())];
+            if (!normalizeScienceWord(word, standardWords))
+            {
+                word.confidence = -1.0f;
+            }
+        }
         if (!standardWords.empty())
         {
             const bool special = std::any_of(scienceWords.begin(), scienceWords.end(), hasScienceCharacter);
@@ -331,14 +648,33 @@ std::vector<OcrWord> combineReadings(const std::vector<OcrCandidate>& standard, 
             });
             const bool sure = std::all_of(scienceWords.begin(), scienceWords.end(),
                                           [](const OcrCandidate* w) { return w->confidence >= scienceMinimumConfidence; });
-            const bool takeScience = special && !confident && oneLine && sure;
+            // Where the standard reading is a plain number, the science reading is taken only when it has the same
+            // digits, read with or without its subscripts and superscripts (10²³ for 1023, 10⁻⁴ for 10): table borders
+            // and stray marks next to numbers make the science model write symbols that are not there ("3 / δ" for
+            // 37,5).
+            const bool plainNumber = std::all_of(standardWords.begin(), standardWords.end(),
+                                                 [](const OcrCandidate* w) { return isOrdinaryNumber(w->text); });
+            const QString standardDigits = flattened(standardWords);
+            const bool sameDigits = !plainNumber || flattened(scienceWords) == standardDigits ||
+                                    flattened(scienceWords, false) == standardDigits;
+            const bool takeScience = special && !confident && oneLine && sure && sameDigits;
             const std::vector<const OcrCandidate*>& chosen = takeScience ? scienceWords : standardWords;
             for (size_t k = 0; k < chosen.size(); ++k)
             {
                 const bool startsLine = takeScience ? (k == 0 && standardWords.front()->startsLine) : chosen[k]->startsLine;
                 // Standard words keep their own place; science words take the place of the first standard word.
                 const double anchor = takeScience ? double(standardWords.front()->sequence) : double(chosen[k]->sequence);
-                placed.push_back({ { chosen[k]->text, chosen[k]->bounds, startsLine }, anchor, int(k), false });
+                QString text = chosen[k]->text;
+                QRect bounds = chosen[k]->bounds;
+                if (takeScience)
+                {
+                    if (isOrdinaryNumber(text))
+                    {
+                        text = standardNumber(*chosen[k], standardWords).value_or(text);
+                    }
+                    bounds = withLineHeight(bounds, nearestWord(bounds, standardWords)->bounds);
+                }
+                placed.push_back({ { text, bounds, startsLine }, anchor, int(k), false });
             }
             continue;
         }
@@ -368,6 +704,7 @@ std::vector<OcrWord> combineReadings(const std::vector<OcrCandidate>& standard, 
                 sameLine = l;
             }
         }
+        std::optional<QRect> neighbour;   // the standard word next to a science-only group in its line (if any)
         if (standard.empty())
         {
             anchor = scienceWords.front()->sequence;
@@ -394,6 +731,7 @@ std::vector<OcrWord> combineReadings(const std::vector<OcrCandidate>& standard, 
                 startsLine = standard[size_t(line.front())].startsLine;
                 demoted.insert(line.front());
             }
+            neighbour = standard[size_t(before >= 0 ? before : line.front())].bounds;
         }
         else
         {
@@ -430,8 +768,8 @@ std::vector<OcrWord> combineReadings(const std::vector<OcrCandidate>& standard, 
         for (size_t k = 0; k < scienceWords.size(); ++k)
         {
             const bool start = k == 0 ? startsLine : (newLine && scienceWords[k]->startsLine);
-            placed.push_back({ { scienceWords[k]->text, scienceWords[k]->bounds, start }, anchor,
-                               scienceWords[k]->sequence, newLine });
+            const QRect bounds = neighbour ? withLineHeight(scienceWords[k]->bounds, *neighbour) : scienceWords[k]->bounds;
+            placed.push_back({ { scienceWords[k]->text, bounds, start }, anchor, scienceWords[k]->sequence, newLine });
         }
     }
     std::stable_sort(placed.begin(), placed.end(), [](const Placed& a, const Placed& b)
@@ -476,6 +814,65 @@ std::vector<OcrWord> combineReadings(const std::vector<OcrCandidate>& standard, 
     return words;
 }
 
+std::optional<QString> arrowFromImage(const QImage& gray, const QRect& box)
+{
+    // A reaction arrow is a long horizontal stroke with a head at one end (→, ←) or both (↔): the ink is much higher
+    // at the head than along the stroke. A dash, hyphen or minus sign is equally thin over its whole length, and ">"
+    // is hardly wider than high. Measured on the page image itself (Format_Grayscale8, dark ink on light paper).
+    const QRect crop = box.adjusted(-1, -1, 1, 1).intersected(gray.rect());
+    if (crop.width() < 2 * crop.height() || crop.width() < 12)
+    {
+        return std::nullopt;
+    }
+    std::vector<int> extent(size_t(crop.width()), 0);
+    std::vector<int> runs(size_t(crop.width()), 0);
+    for (int x = 0; x < crop.width(); ++x)
+    {
+        int first = -1, last = -1;
+        bool inside = false;
+        for (int y = 0; y < crop.height(); ++y)
+        {
+            const bool ink = gray.constScanLine(crop.top() + y)[crop.left() + x] < 128;
+            if (ink)
+            {
+                first = first < 0 ? y : first;
+                last = y;
+                runs[size_t(x)] += inside ? 0 : 1;
+            }
+            inside = ink;
+        }
+        extent[size_t(x)] = first < 0 ? 0 : last - first + 1;
+    }
+    const int third = crop.width() / 3;
+    std::vector<int> middle(extent.begin() + third, extent.end() - third);
+    std::sort(middle.begin(), middle.end());
+    const int stroke = middle[middle.size() / 2];
+    const int doubles = int(std::count_if(runs.begin() + third, runs.end() - third, [](int r) { return r >= 2; }));
+    if (stroke <= 0 || doubles * 2 > int(middle.size()))
+    {
+        return std::nullopt;   // no stroke in the middle, or two strokes (=, ⇌): left as read
+    }
+    const int left = *std::max_element(extent.begin(), extent.begin() + third);
+    const int right = *std::max_element(extent.end() - third, extent.end());
+    const bool headLeft = left * 2 >= stroke * 5;    // at least 2.5 × the stroke
+    const bool headRight = right * 2 >= stroke * 5;
+    const bool plainLeft = left * 5 <= stroke * 8;   // at most 1.6 × the stroke
+    const bool plainRight = right * 5 <= stroke * 8;
+    if (headRight && plainLeft)
+    {
+        return QStringLiteral("→");
+    }
+    if (headLeft && plainRight)
+    {
+        return QStringLiteral("←");
+    }
+    if (headLeft && headRight)
+    {
+        return QStringLiteral("↔");
+    }
+    return std::nullopt;
+}
+
 bool OcrEngine::recognize(const QImage& image, int dpi, const std::atomic_bool* cancel, std::vector<OcrWord>& words)
 {
     words.clear();
@@ -507,6 +904,21 @@ bool OcrEngine::recognize(const QImage& image, int dpi, const std::atomic_bool* 
         return false;
     }
     words = combineReadings(standard, science);
+    // Words read as dashes, ">" or a wrong arrow are checked against the page image: a long stroke with a head is a
+    // reaction arrow (profile Science only; experiment of RC3, docs/ADVANCED_OCR_RC3.md).
+    for (OcrWord& w : words)
+    {
+        static const QString dashes = QStringLiteral("-–—−~>→←↔+");
+        const bool dashLike = !w.text.isEmpty() && w.text.size() <= 4 &&
+                              std::all_of(w.text.cbegin(), w.text.cend(), [](QChar c) { return dashes.contains(c); });
+        if (dashLike)
+        {
+            if (const auto arrow = arrowFromImage(gray, w.bounds))
+            {
+                w.text = *arrow;
+            }
+        }
+    }
     return true;
 }
 
