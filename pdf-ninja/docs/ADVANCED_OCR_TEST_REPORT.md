@@ -10,7 +10,7 @@ owner's chemistry examination (not available here), school hardware, a clean Win
 | Suite | Baseline 1.1.0 (`5afcd25`) | 1.2.0-rc.1 |
 |---|---|---|
 | `ctest`: core, fixtures, gui, gui-hidpi | 4/4 pass | 4/4 pass (gui with the new test `searchableSaveWithScienceProfileReplacesEarlierLayers`) |
-| `tests/run_export_tests.py` | 38/38 pass | see below |
+| `tests/run_export_tests.py` | 38/38 pass | 40/40 pass (38 + O06, O07) |
 | Smoke test `--smoke-test` with the packaging fixtures | – | standard save as before; science save: 2 layers replaced, no doubled text, redacted name absent |
 
 New export tests:
@@ -34,3 +34,21 @@ New export tests:
   whose new layer equals the old one (accepted only for pages recognized again on request).
 * No new file access: the science model is read from the embedded resources by a reader that accepts only
   `sci.traineddata`; no temporary files, no logging of recognized text, no network code was added.
+
+## Windows (GitHub Actions, PR 77)
+
+| Run | Commit (PR head) | Result |
+|---|---|---|
+| 48815556845 | `9f15452` | build, unit/GUI tests, packaging checks passed; export runner ended at a Unicode message on the cp1252 console (fixed) |
+| 48818233493 | `022148e` | all 40 export tests passed; the runner could not write its report as cp1252 (fixed) |
+| **48820539770** | **`8d51e87`** | **green: build, QtTest (core, gui, gui-hidpi), 40/40 export and anonymization tests, packaging checks (imports only Windows DLLs, isolated and UNC start, read-only folder, licences, manifest), smoke test with a standard and a science save, corresponding-source archive** |
+
+Smoke test of the final run (isolated folder): standard save as in 1.1.0; science save of the same window: 2 pages
+recognized, 2 earlier layers replaced, 0 kept, redacted name absent, no text doubled; peak working set 52 MB.
+The `pull_request` build uses GitHub's merge ref, so `build-manifest.json` names the merge commit; the code is that
+of `8d51e87` on top of `main` `5afcd25`.
+
+## Not tested
+
+* The owner's chemistry examination; school computers; a Windows PC outside GitHub Actions.
+* The private publication deny-list (not available here): only the generic publication checks ran (0 findings).

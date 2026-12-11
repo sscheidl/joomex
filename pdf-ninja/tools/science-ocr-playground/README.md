@@ -52,3 +52,11 @@ BEST=<tessdata_best dir> LANGDATA=<langdata dir> training/train.sh $W $W/lines-a
 with the ground truth, `combine_lang_model` with the German and English word lists, `lstmtraining --continue_from
 deu.lstm --old_traineddata deu.traineddata`, then `--stop_training --convert_to_int`. Only training-split expressions,
 training books and training fonts are used.
+
+## Combination prototype and training mixes
+
+* `engines/combine.py`: the selection rule of the profile "Science & Technology" applied offline to two `cli` runs
+  (standard and science), for tuning on the dev split (`--confident 92 --punct` is the product rule).
+* `engines/pdfjs_text.mjs`: PDF.js text extraction (`run_benchmark.py --pdfjs <node_modules/pdfjs-dist>`).
+* `make_training_lines.py --mix a|prose|headings`; `train.sh` honours `PROTO` (keep the alphabet of an earlier run so
+  its checkpoint fits) and `EXTRA_PACKS` (more pack folders). The final model is run B (`ocr-models.json`).

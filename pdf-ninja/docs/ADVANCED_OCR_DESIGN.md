@@ -23,8 +23,14 @@ Tesseract 5.5.4, Leptonica 1.87.0, Qt 6.11.3, EXE 47,064,576 bytes).
 
 ## Decision
 
-One first-party Tesseract model `sci.traineddata`, used alone in a new profile **Science & Technology**; the
-**Standard** profile is unchanged (same models, same settings). No second runtime, no Python, no network, no GPU.
+One first-party Tesseract model `sci.traineddata` in a new profile **Science & Technology**, which reads every page
+twice – with the unchanged standard models and with the science model – and combines the readings per group of
+overlapping words: the science words are taken where they contain characters the standard models cannot write
+(`±²³·¹×÷`, Greek, `–‰`, superscript and subscript digits and signs, arrows, `−√∞≈≠≤≥`) and the standard reading is
+not confident there (a standard word is "confident" with a Tesseract word confidence of at least 92 and at least one
+letter or digit). Prose therefore stays as Standard reads it; the science model alone would lose prose quality
+(`ADVANCED_OCR_BENCHMARK.md`). The **Standard** profile is unchanged (same models, same settings, same code path).
+No second runtime, no Python, no network, no GPU.
 
 Rejected after measurement (`ADVANCED_OCR_BENCHMARK.md`):
 
@@ -33,7 +39,9 @@ Rejected after measurement (`ADVANCED_OCR_BENCHMARK.md`):
 | `tessdata_best` deu+eng instead of fast (M2) | no gain on formulas, prose not better, 2.6× slower | no "High Accuracy" profile |
 | Upscaling ×1.5, PSM 4 (M2) | no gain | not used |
 | Geometric sub/superscript reconstruction on the standard output (M2) | impossible: the digits themselves are misread | not used |
-| Multi-language `sci+deu+eng` (per-word vote) | prose kept, but most formula gains lost | not used |
+| Multi-language `sci+deu+eng` (Tesseract's per-word vote) | prose kept, but most formula gains lost | not used |
+| Science model alone | prose CER +1.7 pp on dev | replaced by the combination |
+| Combination with a confidence comparison or a minimum science confidence | most formula gains lost | not used |
 | Separate formula recognizer (M4, ONNX) | not needed for one-dimensional chemistry notation; adds a runtime | SKIPPED |
 
 ## The science model (M3)
@@ -67,7 +75,9 @@ equals a "corrected" version.
 ## Product integration (M5)
 
 * `OcrProfile { Standard, Science }` (`ocrengine.h`); the engine reads only the files of its profile from the
-  embedded resources (one reader function per profile).
+  embedded resources (one reader function per model set). Science runs two `TessBaseAPI` instances on the same
+  grayscale image and combines the words (`combine()` in `ocrengine.cpp`; offline prototype with the same rule:
+  `tools/science-ocr-playground/engines/combine.py`). About 1.9× the OCR time of Standard.
 * `OcrSettings { profile, replaceOwnLayers }` in `ExportOptions::ocr`.
 * **Recognize again**: pages with a current PDF Ninja layer are skipped as before unless `replaceOwnLayers` is set.
   Then the verified own layer is replaced by the writer (or removed when nothing is recognized); in an anonymizing
