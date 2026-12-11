@@ -42,7 +42,10 @@ of each version carries the EXE, that archive, the licence texts and `SHA256SUMS
   same image on another page – PDF Ninja warns) stays. PDF Ninja does not claim that a document is anonymous.
 * Replaced pages are lossless images and can increase file size. The searchable export adds OCR to those images.
 * Encrypted PDFs cannot be saved; digital signatures become invalid (warning before saving).
-* OCR targets printed German and English. Chemical notation, handwriting and labels inside graphics may need manual review.
+* OCR targets printed German and English. The profile *Science & Technology* (1.2.0-rc.1, test build) adds chemical
+  formulas, charges, arrows, Greek letters and operators; it reads many but not all of them correctly (see
+  `docs/ADVANCED_OCR_BENCHMARK.md`). Structural formulas, two-dimensional mathematics (fractions, roots), handwriting
+  and labels inside graphics are not recognized reliably. Check every result.
 * No text editing.
 
 ## Searchable export
@@ -57,7 +60,10 @@ out. A text layer PDF Ninja added earlier is kept only while the page is unchang
 example another scan pasted on it), PDF Ninja refreshes its text layer even when another page is redacted in the
 same export. It names pages whose old OCR text cannot be safely separated from other page content. The recognizer
 works on the finished pages, including pages after redaction, and keeps the visible PDF intact.
-The German and English models are bundled, so OCR runs locally without a network connection. The export can be cancelled,
+Before saving, PDF Ninja asks for the recognition profile: **Standard** (printed German and English, as in 1.1.0) or
+**Science & Technology** (also formulas such as H₂SO₄, SO₄²⁻, reaction arrows, Greek letters, units; takes longer),
+and whether pages that PDF Ninja already made searchable are recognized again (their earlier text layer is replaced).
+The German and English models and the science model are bundled, so OCR runs locally without a network connection. The export can be cancelled,
 and the status bar reports how many pages received text and how long recognition took.
 
 ## Start

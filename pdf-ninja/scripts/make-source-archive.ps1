@@ -139,6 +139,10 @@ $($portLines -join "`n")
 $modelLines
      Verification: CMake checks the SHA-256 above (pdf-ninja/cmake/OcrModels.cmake) on every configure and stops on
      a mismatch. Offline: put the three files into a folder and configure with -DPDF_NINJA_OCR_MODELS_DIR=<folder>.
+     The licence text of tessdata_best (base of the science model) is fetched the same way and SHA-256 checked:
+     https://raw.githubusercontent.com/tesseract-ocr/tessdata_best/e12c65a915945e4c28e237a9b52bc4a8f39a0cec/LICENSE
+     (put it into that folder as tessdata-best-LICENSE when configuring offline). The science model itself,
+     pdf-ninja/ocr-models/sci.traineddata, is part of this archive (pinned in cmake/OcrModels.cmake).
 
 Rebuilding with a modified Qt
 

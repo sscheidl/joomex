@@ -32,7 +32,8 @@ shared upstream build gets it through Qt), on Windows GDI is used instead.
 
 OCR (1.1.0): the upstream option `PDF4QT_ENABLE_OCR` belongs to the upstream top-level project, which is not used,
 and the upstream adapter (`Pdf4QtOcrTesseract`) is not built. PDF Ninja calls Tesseract itself (`src/core/ocrengine.cpp`,
-vcpkg port `tesseract` with Leptonica) and embeds the pinned `tessdata_fast` models (`cmake/OcrModels.cmake`). Of the
+vcpkg port `tesseract` with Leptonica) and embeds the pinned `tessdata_fast` models and, since 1.2.0-rc.1, the first-party science model
+`ocr-models/sci.traineddata` (`cmake/OcrModels.cmake`). Of the
 engine-independent OCR classes of the core library it uses `PDFOCRTextLayerWriter` (the invisible text layer) and
 `PDFOCRPagePreparer::analyze` (existing text and images of a page). `PDFOCRModelManager` contains download code
 (Qt Network); it is unreachable from the application, and the upstream model catalog `ocr.qrc` is not compiled in. Qt Network is linked only because the core library requires it; it is built

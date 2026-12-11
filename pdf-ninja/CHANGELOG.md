@@ -1,5 +1,25 @@
 # Changelog
 
+## 1.2.0-rc.1 – 2026-12-11 – internal test build (not released)
+
+* New recognition profile **Science & Technology** for the searchable export: German and English text with
+  chemical formulas, ionic charges, subscripts and superscripts as Unicode (H₂SO₄, SO₄²⁻, Fe³⁺, 10⁻²), reaction and
+  equilibrium arrows (→, ⇌), Greek letters and operators (Δ, ≤, ±, ·). It uses a first-party Tesseract model
+  (`ocr-models/sci.traineddata`, fine-tuned from tessdata_best German, Apache-2.0) together with the standard models:
+  per group of overlapping words, the science reading is taken where it contains characters the standard models
+  cannot write and the standard model is not confident about that place; prose stays as Standard reads it. Nothing
+  is corrected or completed by chemical knowledge. Offline, embedded in the EXE; no Python, no GPU, no new runtime.
+* **Standard** is unchanged (deu+eng tessdata_fast, the recognizer of 1.1.0).
+* *Save as searchable PDF* asks for the profile and offers **Recognize again pages that PDF Ninja already made
+  searchable**: verified earlier PDF Ninja text layers are replaced (also in exports with redactions), never
+  doubled; foreign or flattened layers are handled as before. Without the option, such pages keep their layer and the
+  status bar says so.
+* Tests: export tests O06 (science profile, Unicode through layer and extraction) and O07 (replacing layers, normal
+  and anonymizing export), GUI test for the profile and replacement, a science save in the packaging smoke test.
+* Development tools in `tools/science-ocr-playground` (synthetic benchmark, scoring, training); results in
+  `docs/ADVANCED_OCR_BENCHMARK.md`. Publication check: one approved first-party model file (owner's decision of
+  2026-12-11). Version 1.2.0-rc.1 in the Windows workflow (owner's approval of 2026-12-11).
+
 ## 1.1.0 – 2026-12-05
 
 * Added optional searchable PDF export with bundled German and English Tesseract models. OCR uses the final page
