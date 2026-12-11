@@ -34,6 +34,16 @@ of each version carries the EXE, that archive, the licence texts and `SHA256SUMS
     nothing that belongs only to a replaced page is left in the file;
   * the file is written next to the target as a temporary file, re-opened and checked, and only then moved into
     place in one step.
+* Tool bar: open, insert pages, save as, searchable PDF, **OCR** (all pages, the current page or chosen page
+  numbers), undo/redo, rotate left/right, redact, zoom, and the language of the interface (**EN / DE**).
+* Keyboard: Ctrl+O open, Ctrl+I insert pages, Ctrl+S save, Ctrl+Shift+S save as, Ctrl+E save as searchable PDF,
+  Ctrl+Shift+E recognize the current page, Ctrl+Z / Ctrl+Y undo/redo, Ctrl+X / Ctrl+C / Ctrl+V cut, copy and paste
+  pages (with their redaction rectangles; pasted after the current page), Ctrl+A select all pages, Ctrl+D duplicate,
+  Ctrl+L / Ctrl+R rotate, Del delete pages (page list) or the selected rectangle (page view), Ctrl+1 / Ctrl+2 / Ctrl+0
+  whole page, width, 100 %, Ctrl+Q exit, F1 about.
+* The interface is English or German: it follows the language of Windows, can be switched at any time
+  (*View → Language* or **EN/DE** in the tool bar) and started with `--lang=de` or `--lang=en`. The choice is not
+  stored.
 * No installation, no administrator rights, no network access, no telemetry, no settings file, no document history.
 
 ## Limits
@@ -60,9 +70,12 @@ out. A text layer PDF Ninja added earlier is kept only while the page is unchang
 example another scan pasted on it), PDF Ninja refreshes its text layer even when another page is redacted in the
 same export. It names pages whose old OCR text cannot be safely separated from other page content. The recognizer
 works on the finished pages, including pages after redaction, and keeps the visible PDF intact.
-Before saving, PDF Ninja asks for the recognition profile: **Standard** (printed German and English, as in 1.1.0) or
-**Science & Technology** (also formulas such as H₂SO₄, SO₄²⁻, reaction arrows, Greek letters, units; takes longer),
-and whether pages that PDF Ninja already made searchable are recognized again (their earlier text layer is replaced).
+Before saving, PDF Ninja asks which pages to recognize (all, the current page, or page numbers such as `1-3, 5`; the
+other pages are saved as they are), the recognition profile – **Science & Technology** (preselected: printed German
+and English text plus formulas such as H₂SO₄, SO₄²⁻, reaction arrows, Greek letters, units; takes longer) or
+**Standard** (printed German and English, as in 1.1.0) – and whether pages that PDF Ninja already made searchable are
+recognized again (their earlier text layer is replaced). The **OCR** button and the *File* menu open the same dialog
+with the current page or the page numbers preselected.
 The German and English models and the science model are bundled, so OCR runs locally without a network connection. The export can be cancelled,
 and the status bar reports how many pages received text and how long recognition took.
 

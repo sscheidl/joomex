@@ -1,5 +1,25 @@
 # Changelog
 
+## 1.2.0-rc.3 – in progress – internal test build (not released)
+
+Interface (owner's requests of 2026-12-11):
+
+* Tool bar: **Insert pages**, **Searchable PDF** and an **OCR** button (all pages, the current page, chosen page
+  numbers), rotate left/right next to undo/redo, and **EN/DE** at the right end.
+* The searchable save asks for the pages to recognize: all, the current page, or page numbers (`1-3, 5`). Pages that
+  are not chosen are saved as they are; a stale PDF Ninja layer is still refreshed and layers that share objects with
+  a replaced layer are rewritten with it (GPT-07). Chosen pages are recognized also when they have text of their own
+  (words over that text are still left out). Test O10.
+* **Science & Technology** is preselected for searchable saves (chemistry tests); Standard stays available and
+  unchanged.
+* New icons for rotating (drawn by the program, sharp at every scale and in dark mode) and for OCR.
+* Keyboard shortcuts: Ctrl+X / Ctrl+C / Ctrl+V cut, copy and paste pages (with their redaction rectangles), Ctrl+A
+  select all pages, Ctrl+I insert pages, Ctrl+E searchable PDF, Ctrl+Shift+E OCR of the current page, Ctrl+Q exit,
+  F1 about, Ctrl+Shift+Z redo, besides the existing ones.
+* German interface: all texts translated (`src/app/i18n/de.json`, a JSON table embedded in the EXE; no binary
+  translation files). It follows the language of Windows, switches at once (*View → Language*, **EN/DE**) and can be
+  chosen with `--lang=de|en`; nothing is stored. A test checks that every text is translated.
+
 ## 1.2.0-rc.2 – 2026-12-11 – internal test build (not released)
 
 Corrections after GPT's independent review of rc.1 (`docs/ADVANCED_OCR_CORRECTIVE_ACTIONS.md`):

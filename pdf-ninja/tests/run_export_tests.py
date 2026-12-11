@@ -1102,6 +1102,36 @@ def t_ocr_replace_own_layer():
     return 'earlier layer kept by default; replaced once on request, in a normal and an anonymizing export'
 
 
+def t_ocr_page_scope():
+    """RC3: text recognition of chosen pages only. Pages outside the choice keep what they have; pages whose PDF Ninja
+    layer shares objects with a replaced layer are recognized again with it (GPT-07), so none keeps a damaged layer."""
+    require('pdftotext', 'qpdf')
+    source = scan_page_fixture('ocr-scope', [b'BT /F1 28 Tf 40 300 Td (Obstgarten im Herbst) Tj ET'], [b''])
+    two = [{'source': 0, 'page': 0}, {'source': 0, 'page': 0}]
+    only2, only2_out = export('ocr-scope-second', [source.name], two, ocr=True, ocrPages=[1])
+    assert only2['ok'] and only2['ocrPages'] == 1 and sorted(only2['ocrWords']) == ['1'], only2
+    assert 'Obstgarten' not in text(only2_out, 1) and text(only2_out, 2).count('Obstgarten') == 1, only2
+    assert not tool('text', only2_out, 0)['ownLayerCurrent'] and tool('text', only2_out, 1)['ownLayerCurrent']
+
+    # Three pages share one layer (duplicates). Replacing the layer of page 1 only rewrites all three.
+    first, searchable = export('ocr-scope-first', [source.name], [{'source': 0, 'page': 0}], ocr=True)
+    dup_result, dup = export('ocr-scope-dup', [searchable], [{'source': 0, 'page': 0}] * 3)
+    assert first['ok'] and dup_result['ok'], (first, dup_result)
+    three = [{'source': 0, 'page': i} for i in range(3)]
+    result, out = export('ocr-scope-shared', [dup], three, ocr=True, ocrProfile='science', ocrReplaceOwn=True,
+                         ocrPages=[0])
+    assert result['ok'] and result['ocrReplacedLayers'] == 3, result
+    for i in range(3):
+        assert tool('text', out, i)['ownLayerCurrent'], i
+        assert text(out, i + 1).count('Obstgarten') <= 1, text(out, i + 1)
+    # Without sharing, a replacement outside the choice does not happen.
+    both = [{'source': 0, 'page': 0}, {'source': 0, 'page': 1}]
+    kept, kept_out = export('ocr-scope-kept', [only2_out], both, ocr=True, ocrReplaceOwn=True, ocrPages=[0])
+    assert kept['ok'] and kept['ocrReplacedLayers'] == 0 and kept['ocrPages'] == 1, kept
+    assert tool('text', kept_out, 1)['ownLayerCurrent'] and tool('text', kept_out, 0)['ownLayerCurrent'], kept
+    return 'only the chosen pages are recognized; layers shared with a replaced layer are rewritten together'
+
+
 def every_object_stream(pdf: Path) -> dict[int, bytes]:
     """Decoded data of EVERY stream object listed in the cross-reference data, reachable or not (qpdf reads objects
     by number; a rewrite with qpdf would drop unreachable objects and hide them)."""
@@ -1389,6 +1419,7 @@ def main() -> int:
            t_ocr_replace_own_layer)
     record('O08', 'GPT-07: no orphaned old layer after replacing pages that share it', t_ocr_shared_layer_cleanup)
     record('O09', 'GPT-08: forged layer metadata cannot make PDF Ninja remove visible text', t_ocr_forged_layer)
+    record('O10', 'RC3: recognition of chosen pages only (shared layers rewritten together)', t_ocr_page_scope)
     record('R02', 'scan with invisible OCR text layer', t_r02)
     record('R03', 'native page: text, vectors, form XObject, annotations, field; document data (R07)', t_r03_r07)
     record('R03b', 'export without masks keeps document data', t_r03_normal)

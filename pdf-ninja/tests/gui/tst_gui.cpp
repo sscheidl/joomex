@@ -1,6 +1,7 @@
 // PDF Ninja - interface tests (QtTest, offscreen). Mouse and keyboard events are sent to the real widgets.
 // These are not interactive tests on Windows; see docs/TEST_REPORT.md.
 // SPDX-License-Identifier: MIT
+#include "language.h"
 #include "mainwindow.h"
 #include "pageview.h"
 #include "pdfengine.h"
@@ -11,9 +12,12 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QMenuBar>
 #include <QMimeData>
 #include <QScrollBar>
 #include <QSplitter>
+#include <QToolBar>
+#include <QToolButton>
 #include <QTemporaryDir>
 #include <QUrl>
 #include <QtTest>
@@ -342,6 +346,113 @@ private slots:
         QVERIFY2(page1.count(QStringLiteral("RIBOSOMEN")) <= 1 && page2.count(QStringLiteral("CHLOROPHYLL")) <= 1,
                  qPrintable(page1 + page2));
         QVERIFY(context.analyzeExistingText(0).ownLayerCurrent && context.analyzeExistingText(1).ownLayerCurrent);
+    }
+
+    /// RC3: the recognition profile preselected for searchable saves is Science & Technology (chemistry tests), and
+    /// typed page numbers are read as expected.
+    void ocrDefaultsAndPageNumbers()
+    {
+        MainWindow w;
+        QCOMPARE(int(w.ocrSettings().profile), int(OcrProfile::Science));
+        QVERIFY(!w.ocrSettings().pages.has_value());
+        QCOMPARE(parsePageList(QStringLiteral("1-3, 5"), 6), (QSet<int>{ 0, 1, 2, 4 }));
+        QCOMPARE(parsePageList(QStringLiteral("4-"), 6), (QSet<int>{ 3, 4, 5 }));
+        QCOMPARE(parsePageList(QStringLiteral(" -2; 6 "), 6), (QSet<int>{ 0, 1, 5 }));
+        QCOMPARE(parsePageList(QStringLiteral("2–3"), 6), (QSet<int>{ 1, 2 }));
+        for (const char* wrong : { "", "0", "7", "3-2", "a", "1,,x", "1-9" })
+        {
+            QVERIFY2(parsePageList(QString::fromLatin1(wrong), 6).isEmpty(), wrong);
+        }
+    }
+
+    /// RC3: only the chosen page is recognized; the other page keeps no text layer.
+    void searchableSaveOfTheCurrentPageOnly()
+    {
+        auto w = open("ocr-ui.pdf");
+        QVERIFY(w);
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString target = dir.filePath(QStringLiteral("page2.pdf"));
+        w->setTestHooks({ target, false, OcrSettings{ OcrProfile::Standard, false, QSet<int>{ 1 } } });
+        QVERIFY(w->saveDocument(true, true));
+        const ExportResult& result = w->lastExportResults().constLast();
+        QVERIFY2(result.ok, qPrintable(result.error));
+        QCOMPARE(result.statistics.ocrPages, (QList<int>{ 1 }));
+        LoadResult written = loadPdfFile(target, [](QString*) { return false; });
+        QCOMPARE(int(written.status), int(LoadResult::Status::Ok));
+        PageDrawContext context(written.source.document);
+        QVERIFY(!context.analyzeExistingText(0).ownLayerCurrent && !context.analyzeExistingText(0).ownLayerStale);
+        QVERIFY(context.analyzeExistingText(1).ownLayerCurrent);
+    }
+
+    /// RC3: Ctrl+C / Ctrl+X / Ctrl+V copy, cut and paste pages (with their redactions) after the current page; each
+    /// is one undo step. Pasting after another file was opened inserts nothing.
+    void copyCutAndPastePages()
+    {
+        auto w = open("scan.pdf");
+        QVERIFY(w);
+        DocumentModel* doc = w->document();
+        ThumbnailView* list = thumbnails(*w);
+        const std::vector<PageEntry> original = doc->pages();
+        QVERIFY(doc->addMask(original[0].uid, QRectF(50, 50, 100, 40)) != 0);
+        list->selectUids({ original[0].uid }, original[0].uid);
+        QTest::keyClick(w.get(), Qt::Key_C, Qt::ControlModifier);
+        list->selectUids({ original[2].uid }, original[2].uid);
+        QTest::qWait(20);
+        QTest::keyClick(w.get(), Qt::Key_V, Qt::ControlModifier);
+        QCOMPARE(doc->pageCount(), 4);
+        const PageEntry& pasted = doc->pages()[3];
+        QCOMPARE(pasted.sourcePage, original[0].sourcePage);
+        QCOMPARE(int(pasted.masks.size()), 1);
+        QVERIFY(pasted.uid != original[0].uid && pasted.masks[0].id != doc->pages()[0].masks[0].id);
+
+        list->selectUids({ original[1].uid }, original[1].uid);
+        QTest::keyClick(w.get(), Qt::Key_X, Qt::ControlModifier);
+        QCOMPARE(doc->pageCount(), 3);
+        list->selectUids({ doc->pages()[0].uid }, doc->pages()[0].uid);
+        QTest::qWait(20);
+        QTest::keyClick(w.get(), Qt::Key_V, Qt::ControlModifier);
+        QCOMPARE(doc->pageCount(), 4);
+        QCOMPARE(doc->pages()[1].sourcePage, original[1].sourcePage);
+        QVERIFY(doc->undo());
+        QCOMPARE(doc->pageCount(), 3);
+
+        doc->markSaved(); // no question about unsaved changes
+        QVERIFY(w->openFile(fixture("ocr-ui.pdf")));
+        const int pages = doc->pageCount();
+        w->pastePages();
+        QCOMPARE(doc->pageCount(), pages);
+    }
+
+    /// RC3: the tool bar offers the searchable save, the OCR choices and both rotations; the interface switches to
+    /// German and back while the window is open.
+    void toolBarAndLanguage()
+    {
+        auto w = open("scan.pdf");
+        QVERIFY(w);
+        auto* bar = w->findChild<QToolBar*>(QStringLiteral("toolbar"));
+        QVERIFY(bar);
+        QStringList texts;
+        for (QAction* a : bar->actions())
+        {
+            texts << a->iconText();
+        }
+        QVERIFY2(texts.contains(QStringLiteral("Searchable PDF")) && texts.contains(QStringLiteral("Insert pages")),
+                 qPrintable(texts.join(QLatin1Char('|'))));
+        auto* ocr = w->findChild<QToolButton*>(QStringLiteral("ocrButton"));
+        QVERIFY(ocr && ocr->menu() && ocr->menu()->actions().size() == 3);
+        QVERIFY(!ocr->icon().pixmap(QSize(24, 24)).isNull());
+
+        const QString file = w->menuBar()->actions().value(0)->text();
+        QCOMPARE(file, QStringLiteral("&File"));
+        QVERIFY(setUiLanguage(UiLanguage::German));
+        QTest::qWait(50); // the language change reaches the widgets as posted events
+        QCOMPARE(w->menuBar()->actions().value(0)->text(), QStringLiteral("&Datei"));
+        QCOMPARE(ocr->menu()->actions().value(1)->text(), QStringLiteral("Texterkennung: a&ktuelle Seite …"));
+        QCOMPARE(w->findChild<QToolButton*>(QStringLiteral("languageButton"))->text(), QStringLiteral("DE"));
+        QVERIFY(setUiLanguage(UiLanguage::English));
+        QTest::qWait(50);
+        QCOMPARE(w->menuBar()->actions().value(0)->text(), QStringLiteral("&File"));
     }
 
     void screenshots()

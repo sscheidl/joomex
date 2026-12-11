@@ -3,11 +3,14 @@
 #include "mainwindow.h"
 
 #include "exporter.h"
+#include "icons.h"
+#include "language.h"
 #include "pageview.h"
 #include "pdfengine.h"
 #include "safefile.h"
 #include "thumbnails.h"
 
+#include <QActionGroup>
 #include <QApplication>
 #include <QButtonGroup>
 #include <QCheckBox>
@@ -21,6 +24,7 @@
 #include <QFileInfo>
 #include <QFutureWatcher>
 #include <QInputDialog>
+#include <QLineEdit>
 #include <QLabel>
 #include <QMenu>
 #include <QMenuBar>
@@ -42,6 +46,7 @@
 
 #include <atomic>
 #include <memory>
+#include <utility>
 
 namespace pdfninja
 {
@@ -169,94 +174,160 @@ MainWindow::~MainWindow() = default;
 
 void MainWindow::createActions()
 {
-    auto make = [this](const QString& text, QIcon::ThemeIcon icon, const QKeySequence& shortcut, auto slot) -> QAction*
+    // Texts are set in retranslate(), also when the language changes.
+    auto make = [this](const QIcon& icon, const QList<QKeySequence>& shortcuts, auto slot) -> QAction*
     {
-        QAction* action = new QAction(QIcon::fromTheme(icon), text, this);
-        if (!shortcut.isEmpty())
-        {
-            action->setShortcut(shortcut);
-        }
-        action->setToolTip(shortcut.isEmpty() ? text : QStringLiteral("%1 (%2)").arg(QString(text).remove(QLatin1Char('&')), shortcut.toString(QKeySequence::NativeText)));
+        QAction* action = new QAction(icon, QString(), this);
+        action->setShortcuts(shortcuts);
         connect(action, &QAction::triggered, this, slot);
         return action;
     };
+    using TI = QIcon::ThemeIcon;
+    m_open = make(QIcon::fromTheme(TI::DocumentOpen), { QKeySequence::Open }, [this] { openWithDialog(); });
+    m_insert = make(QIcon::fromTheme(TI::ListAdd), { QKeySequence(Qt::CTRL | Qt::Key_I) }, [this] { insertWithDialog(); });
+    m_saveAction = make(QIcon::fromTheme(TI::DocumentSave), { QKeySequence::Save }, [this] { save(false); });
+    m_saveAs = make(QIcon::fromTheme(TI::DocumentSaveAs), { QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_S) },
+                    [this] { save(true); });
+    m_saveSearchable = make(QIcon::fromTheme(TI::EditFind), { QKeySequence(Qt::CTRL | Qt::Key_E) },
+                            [this] { startOcr(OcrScope::AllPages); });
+    m_ocrAll = make(ocrIcon(), {}, [this] { startOcr(OcrScope::AllPages); });
+    m_ocrCurrent = make(QIcon(), { QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_E) }, [this] { startOcr(OcrScope::CurrentPage); });
+    m_ocrChosen = make(QIcon(), {}, [this] { startOcr(OcrScope::ChosenPages); });
+    m_quit = make(QIcon::fromTheme(TI::ApplicationExit), { QKeySequence(Qt::CTRL | Qt::Key_Q) }, [this] { close(); });
+    m_undo = make(QIcon::fromTheme(TI::EditUndo), { QKeySequence::Undo }, [this] { m_document.undo(); });
+    m_redo = make(QIcon::fromTheme(TI::EditRedo), { QKeySequence(Qt::CTRL | Qt::Key_Y), QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_Z) },
+                  [this] { m_document.redo(); });
+    m_cutPages = make(QIcon::fromTheme(TI::EditCut), { QKeySequence::Cut }, [this] { cutPages(); });
+    m_copyPages = make(QIcon::fromTheme(TI::EditCopy), { QKeySequence::Copy }, [this] { copyPages(); });
+    m_pastePages = make(QIcon::fromTheme(TI::EditPaste), { QKeySequence::Paste }, [this] { pastePages(); });
+    m_selectAll = make(QIcon::fromTheme(TI::EditSelectAll), { QKeySequence::SelectAll }, [this]
+                       {
+                           std::vector<PageUid> all;
+                           for (const PageEntry& page : m_document.pages())
+                           {
+                               all.push_back(page.uid);
+                           }
+                           if (!all.empty())
+                           {
+                               m_thumbnails->selectUids(all, m_view->page());
+                           }
+                       });
 
-    m_open = make(tr("&Open …"), QIcon::ThemeIcon::DocumentOpen, QKeySequence::Open, [this] { openWithDialog(); });
-    m_insert = make(tr("&Insert pages from PDF …"), QIcon::ThemeIcon::ListAdd, QKeySequence(), [this] { insertWithDialog(); });
-    m_saveAction = make(tr("&Save"), QIcon::ThemeIcon::DocumentSave, QKeySequence::Save, [this] { save(false); });
-    m_saveAs = make(tr("Save &as …"), QIcon::ThemeIcon::DocumentSaveAs, QKeySequence(tr("Ctrl+Shift+S")), [this] { save(true); });
-    m_saveSearchable = make(tr("Save as searchable PDF …"), QIcon::ThemeIcon::DocumentSaveAs, QKeySequence(),
-                            [this] { save(true, true); });
-    m_quit = make(tr("E&xit"), QIcon::ThemeIcon::ApplicationExit, QKeySequence::Quit, [this] { close(); });
-    m_undo = make(tr("&Undo"), QIcon::ThemeIcon::EditUndo, QKeySequence::Undo, [this] { m_document.undo(); });
-    m_redo = make(tr("&Redo"), QIcon::ThemeIcon::EditRedo, QKeySequence(tr("Ctrl+Y")), [this] { m_document.redo(); });
-    m_redo->setShortcuts({ QKeySequence(tr("Ctrl+Y")), QKeySequence::Redo });
-
-    m_anonymize = new QAction(QIcon::fromTheme(QIcon::ThemeIcon::EditSelectAll), tr("&Redact"), this);
+    m_anonymize = new QAction(QIcon::fromTheme(TI::EditSelectAll), QString(), this);
     m_anonymize->setCheckable(true);
-    m_anonymize->setToolTip(tr("Redact: draw white rectangles. Esc ends the tool."));
-    m_anonymize->setStatusTip(tr("Drag with the left mouse button over the areas to remove."));
     connect(m_anonymize, &QAction::toggled, this, &MainWindow::setToolActive);
 
-    m_removeMask = make(tr("Remove selected redaction"), QIcon::ThemeIcon::EditDelete, QKeySequence(), [this] { m_view->deleteSelectedMask(); });
-    m_rotateLeft = make(tr("Rotate pages &left"), QIcon::ThemeIcon::ObjectRotateLeft, QKeySequence(tr("Ctrl+L")), [this] { rotateSelection(-1); });
-    m_rotateRight = make(tr("Rotate pages r&ight"), QIcon::ThemeIcon::ObjectRotateRight, QKeySequence(tr("Ctrl+R")), [this] { rotateSelection(1); });
-    m_duplicate = make(tr("&Duplicate pages"), QIcon::ThemeIcon::EditCopy, QKeySequence(tr("Ctrl+D")), [this] { duplicateSelection(); });
-    m_delete = make(tr("De&lete pages …"), QIcon::ThemeIcon::EditDelete, QKeySequence(), [this] { deleteSelection(); });
+    m_removeMask = make(QIcon::fromTheme(TI::EditDelete), {}, [this] { m_view->deleteSelectedMask(); });
+    m_rotateLeft = make(rotateIcon(false), { QKeySequence(Qt::CTRL | Qt::Key_L) }, [this] { rotateSelection(-1); });
+    m_rotateRight = make(rotateIcon(true), { QKeySequence(Qt::CTRL | Qt::Key_R) }, [this] { rotateSelection(1); });
+    m_duplicate = make(QIcon::fromTheme(TI::DocumentNew), { QKeySequence(Qt::CTRL | Qt::Key_D) }, [this] { duplicateSelection(); });
+    // Del on the page list deletes pages there; in the page view it removes the selected redaction.
+    m_delete = make(QIcon::fromTheme(TI::EditDelete), {}, [this] { deleteSelection(); });
 
-    m_zoomIn = make(tr("Zoom &in"), QIcon::ThemeIcon::ZoomIn, QKeySequence::ZoomIn, [this] { m_view->zoomIn(); });
-    m_zoomOut = make(tr("Zoom &out"), QIcon::ThemeIcon::ZoomOut, QKeySequence::ZoomOut, [this] { m_view->zoomOut(); });
-    m_zoom100 = make(tr("&100 %"), QIcon::ThemeIcon::ZoomFitBest, QKeySequence(tr("Ctrl+0")), [this] { m_view->setZoom(1.0); });
-    m_fitWidth = make(tr("Fit &width"), QIcon::ThemeIcon::ZoomFitBest, QKeySequence(tr("Ctrl+2")), [this] { m_view->setZoomMode(PageView::ZoomMode::FitWidth); });
-    m_fitPage = make(tr("Fit &page"), QIcon::ThemeIcon::ZoomFitBest, QKeySequence(tr("Ctrl+1")), [this] { m_view->setZoomMode(PageView::ZoomMode::FitPage); });
-    m_about = make(tr("&About PDF Ninja"), QIcon::ThemeIcon::HelpAbout, QKeySequence(), [this] { showAbout(); });
+    m_zoomIn = make(QIcon::fromTheme(TI::ZoomIn), { QKeySequence::ZoomIn }, [this] { m_view->zoomIn(); });
+    m_zoomOut = make(QIcon::fromTheme(TI::ZoomOut), { QKeySequence::ZoomOut }, [this] { m_view->zoomOut(); });
+    m_zoom100 = make(QIcon::fromTheme(TI::ZoomFitBest), { QKeySequence(Qt::CTRL | Qt::Key_0) }, [this] { m_view->setZoom(1.0); });
+    m_fitWidth = make(QIcon::fromTheme(TI::ZoomFitBest), { QKeySequence(Qt::CTRL | Qt::Key_2) },
+                      [this] { m_view->setZoomMode(PageView::ZoomMode::FitWidth); });
+    m_fitPage = make(QIcon::fromTheme(TI::ZoomFitBest), { QKeySequence(Qt::CTRL | Qt::Key_1) },
+                     [this] { m_view->setZoomMode(PageView::ZoomMode::FitPage); });
+    m_about = make(QIcon::fromTheme(TI::HelpAbout), { QKeySequence::HelpContents }, [this] { showAbout(); });
+
+    // Language: the names are always shown in their own language.
+    m_english = new QAction(QStringLiteral("English"), this);
+    m_german = new QAction(QStringLiteral("Deutsch"), this);
+    auto* languages = new QActionGroup(this);
+    for (QAction* a : { m_english, m_german })
+    {
+        a->setCheckable(true);
+        languages->addAction(a);
+    }
+    connect(m_english, &QAction::triggered, this, [] { setUiLanguage(UiLanguage::English); });
+    connect(m_german, &QAction::triggered, this, [] { setUiLanguage(UiLanguage::German); });
 }
 
 void MainWindow::createMenusAndToolBar()
 {
-    QMenu* file = menuBar()->addMenu(tr("&File"));
-    file->addAction(m_open);
-    file->addAction(m_insert);
-    file->addSeparator();
-    file->addAction(m_saveAction);
-    file->addAction(m_saveAs);
-    file->addAction(m_saveSearchable);
-    file->addSeparator();
-    file->addAction(m_quit);
+    m_fileMenu = menuBar()->addMenu(QString());
+    m_fileMenu->addAction(m_open);
+    m_fileMenu->addAction(m_insert);
+    m_fileMenu->addSeparator();
+    m_fileMenu->addAction(m_saveAction);
+    m_fileMenu->addAction(m_saveAs);
+    m_fileMenu->addSeparator();
+    m_fileMenu->addAction(m_saveSearchable);
+    m_fileMenu->addAction(m_ocrCurrent);
+    m_fileMenu->addAction(m_ocrChosen);
+    m_fileMenu->addSeparator();
+    m_fileMenu->addAction(m_quit);
 
-    QMenu* edit = menuBar()->addMenu(tr("&Edit"));
-    edit->addAction(m_undo);
-    edit->addAction(m_redo);
-    edit->addSeparator();
-    edit->addAction(m_anonymize);
-    edit->addAction(m_removeMask);
-    edit->addSeparator();
-    edit->addAction(m_rotateLeft);
-    edit->addAction(m_rotateRight);
-    edit->addAction(m_duplicate);
-    edit->addAction(m_delete);
+    m_editMenu = menuBar()->addMenu(QString());
+    m_editMenu->addAction(m_undo);
+    m_editMenu->addAction(m_redo);
+    m_editMenu->addSeparator();
+    m_editMenu->addAction(m_cutPages);
+    m_editMenu->addAction(m_copyPages);
+    m_editMenu->addAction(m_pastePages);
+    m_editMenu->addAction(m_selectAll);
+    m_editMenu->addSeparator();
+    m_editMenu->addAction(m_anonymize);
+    m_editMenu->addAction(m_removeMask);
+    m_editMenu->addSeparator();
+    m_editMenu->addAction(m_rotateLeft);
+    m_editMenu->addAction(m_rotateRight);
+    m_editMenu->addAction(m_duplicate);
+    m_editMenu->addAction(m_delete);
 
-    QMenu* view = menuBar()->addMenu(tr("&View"));
-    view->addAction(m_zoomIn);
-    view->addAction(m_zoomOut);
-    view->addAction(m_zoom100);
-    view->addAction(m_fitWidth);
-    view->addAction(m_fitPage);
+    m_viewMenu = menuBar()->addMenu(QString());
+    m_viewMenu->addAction(m_zoomIn);
+    m_viewMenu->addAction(m_zoomOut);
+    m_viewMenu->addAction(m_zoom100);
+    m_viewMenu->addAction(m_fitWidth);
+    m_viewMenu->addAction(m_fitPage);
+    m_viewMenu->addSeparator();
+    m_languageMenu = m_viewMenu->addMenu(QString());
+    m_languageMenu->addAction(m_english);
+    m_languageMenu->addAction(m_german);
 
-    QMenu* help = menuBar()->addMenu(tr("&Help"));
-    help->addAction(m_about);
+    m_helpMenu = menuBar()->addMenu(QString());
+    m_helpMenu->addAction(m_about);
 
-    QToolBar* bar = addToolBar(tr("Tools"));
+    QToolBar* bar = addToolBar(QString());
+    m_toolBar = bar;
     bar->setObjectName(QStringLiteral("toolbar"));
     bar->setMovable(false);
     bar->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+    const auto iconOnly = [bar](QAction* action)
+    {
+        if (auto* button = qobject_cast<QToolButton*>(bar->widgetForAction(action)))
+            button->setToolButtonStyle(Qt::ToolButtonIconOnly);
+    };
     bar->addWidget(createBrand(bar));
     bar->addSeparator();
     bar->addAction(m_open);
+    bar->addAction(m_insert);
     bar->addAction(m_saveAs);
+    bar->addSeparator();
+    bar->addAction(m_saveSearchable);
+    m_ocrMenu = new QMenu(bar);
+    m_ocrMenu->addAction(m_ocrAll);
+    m_ocrMenu->addAction(m_ocrCurrent);
+    m_ocrMenu->addAction(m_ocrChosen);
+    m_ocrButton = new QToolButton(bar);
+    m_ocrButton->setObjectName(QStringLiteral("ocrButton"));
+    m_ocrButton->setIcon(ocrIcon());
+    m_ocrButton->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+    m_ocrButton->setPopupMode(QToolButton::InstantPopup);
+    m_ocrButton->setMenu(m_ocrMenu);
+    bar->addWidget(m_ocrButton);
     bar->addSeparator();
     bar->addAction(m_undo);
     bar->addAction(m_redo);
+    bar->addSeparator();
+    bar->addAction(m_rotateLeft);
+    bar->addAction(m_rotateRight);
+    iconOnly(m_rotateLeft);
+    iconOnly(m_rotateRight);
     bar->addSeparator();
     bar->addAction(m_anonymize);
     if (QWidget* w = bar->widgetForAction(m_anonymize))
@@ -269,15 +340,9 @@ void MainWindow::createMenusAndToolBar()
     }
     bar->addSeparator();
     bar->addAction(m_zoomOut);
-    if (QWidget* w = bar->widgetForAction(m_zoomOut))
-    {
-        if (auto* button = qobject_cast<QToolButton*>(w))
-            button->setToolButtonStyle(Qt::ToolButtonIconOnly);
-    }
+    iconOnly(m_zoomOut);
     m_zoomButton = new QToolButton(bar);
     m_zoomButton->setText(QStringLiteral("100 %"));
-    m_zoomButton->setToolTip(tr("Zoom"));
-    m_zoomButton->setAccessibleName(tr("Zoom"));
     m_zoomButton->setPopupMode(QToolButton::InstantPopup);
     auto* zoomMenu = new QMenu(m_zoomButton);
     zoomMenu->addAction(m_fitWidth);
@@ -290,11 +355,97 @@ void MainWindow::createMenusAndToolBar()
     m_zoomButton->setMenu(zoomMenu);
     bar->addWidget(m_zoomButton);
     bar->addAction(m_zoomIn);
-    if (QWidget* w = bar->widgetForAction(m_zoomIn))
+    iconOnly(m_zoomIn);
+
+    // The language at the right end of the tool bar.
+    auto* spacer = new QWidget(bar);
+    spacer->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
+    bar->addWidget(spacer);
+    m_languageButton = new QToolButton(bar);
+    m_languageButton->setObjectName(QStringLiteral("languageButton"));
+    m_languageButton->setPopupMode(QToolButton::InstantPopup);
+    auto* languageMenu = new QMenu(m_languageButton);
+    languageMenu->addAction(m_english);
+    languageMenu->addAction(m_german);
+    m_languageButton->setMenu(languageMenu);
+    bar->addWidget(m_languageButton);
+
+    retranslate();
+}
+
+/// Text, text on the tool bar and tooltip with the first shortcut.
+static void setActionTexts(QAction* action, const QString& text, const QString& iconText = QString(),
+                           const QString& tip = QString())
+{
+    action->setText(text);
+    action->setIconText(iconText.isEmpty() ? QString(text).remove(QLatin1Char('&')).remove(QStringLiteral(" …"))
+                                           : iconText);
+    const QString plain = tip.isEmpty() ? QString(text).remove(QLatin1Char('&')) : tip;
+    const QKeySequence shortcut = action->shortcut();
+    action->setToolTip(shortcut.isEmpty() ? plain
+                                          : QStringLiteral("%1 (%2)").arg(plain, shortcut.toString(QKeySequence::NativeText)));
+}
+
+void MainWindow::retranslate()
+{
+    setActionTexts(m_open, tr("&Open …"), tr("Open"));
+    setActionTexts(m_insert, tr("&Insert pages from PDF …"), tr("Insert pages"));
+    setActionTexts(m_saveAction, tr("&Save"));
+    setActionTexts(m_saveAs, tr("Save &as …"), tr("Save as"));
+    setActionTexts(m_saveSearchable, tr("Save as searchable PDF …"), tr("Searchable PDF"),
+                   tr("Save as searchable PDF: recognize the text of scanned pages (OCR)"));
+    setActionTexts(m_ocrAll, tr("Recognize text: &all pages …"));
+    setActionTexts(m_ocrCurrent, tr("Recognize text: &current page …"));
+    setActionTexts(m_ocrChosen, tr("Recognize text: &choose pages …"));
+    setActionTexts(m_quit, tr("E&xit"));
+    setActionTexts(m_undo, tr("&Undo"));
+    setActionTexts(m_redo, tr("&Redo"));
+    setActionTexts(m_cutPages, tr("Cu&t pages"));
+    setActionTexts(m_copyPages, tr("&Copy pages"));
+    setActionTexts(m_pastePages, tr("&Paste pages"), QString(), tr("Paste the copied pages after the current page"));
+    setActionTexts(m_selectAll, tr("Select all pa&ges"));
+    m_anonymize->setText(tr("R&edact"));
+    m_anonymize->setIconText(tr("Redact"));
+    m_anonymize->setToolTip(tr("Redact: draw white rectangles. Esc ends the tool."));
+    m_anonymize->setStatusTip(tr("Drag with the left mouse button over the areas to remove."));
+    setActionTexts(m_removeMask, tr("Remove selected redaction"));
+    setActionTexts(m_rotateLeft, tr("Rotate pages &left"));
+    setActionTexts(m_rotateRight, tr("Rotate pages r&ight"));
+    setActionTexts(m_duplicate, tr("&Duplicate pages"));
+    setActionTexts(m_delete, tr("De&lete pages …"), QString(), tr("Delete pages (Del in the page list)"));
+    setActionTexts(m_zoomIn, tr("Zoom &in"));
+    setActionTexts(m_zoomOut, tr("Zoom &out"));
+    setActionTexts(m_zoom100, tr("&100 %"));
+    setActionTexts(m_fitWidth, tr("Fit &width"));
+    setActionTexts(m_fitPage, tr("Fit &page"));
+    setActionTexts(m_about, tr("&About PDF Ninja"));
+    m_fileMenu->setTitle(tr("&File"));
+    m_editMenu->setTitle(tr("&Edit"));
+    m_viewMenu->setTitle(tr("&View"));
+    m_helpMenu->setTitle(tr("&Help"));
+    m_languageMenu->setTitle(tr("&Language"));
+    m_toolBar->setWindowTitle(tr("Tools"));
+    m_ocrButton->setText(tr("OCR"));
+    m_ocrButton->setToolTip(tr("Text recognition (OCR): all pages, the current page or chosen pages"));
+    m_ocrButton->setAccessibleName(tr("Text recognition (OCR)"));
+    m_zoomButton->setToolTip(tr("Zoom"));
+    m_zoomButton->setAccessibleName(tr("Zoom"));
+    const bool german = currentUiLanguage() == UiLanguage::German;
+    (german ? m_german : m_english)->setChecked(true);
+    m_languageButton->setText(german ? QStringLiteral("DE") : QStringLiteral("EN"));
+    m_languageButton->setToolTip(tr("Language of the user interface"));
+    m_languageButton->setAccessibleName(tr("Language of the user interface"));
+    updateActions();
+    updateStatus();
+}
+
+void MainWindow::changeEvent(QEvent* event)
+{
+    if (event->type() == QEvent::LanguageChange && m_fileMenu)
     {
-        if (auto* button = qobject_cast<QToolButton*>(w))
-            button->setToolButtonStyle(Qt::ToolButtonIconOnly);
+        retranslate();
     }
+    QMainWindow::changeEvent(event);
 }
 
 void MainWindow::updateActions()
@@ -306,6 +457,15 @@ void MainWindow::updateActions()
     m_saveAs->setEnabled(hasDocument && !m_busy);
     m_saveSearchable->setEnabled(hasDocument && !m_busy);
     m_open->setEnabled(!m_busy);
+    for (QAction* a : { m_ocrAll, m_ocrCurrent, m_ocrChosen })
+    {
+        a->setEnabled(hasDocument && !m_busy);
+    }
+    m_ocrButton->setEnabled(hasDocument && !m_busy);
+    m_selectAll->setEnabled(hasDocument && !m_busy);
+    m_copyPages->setEnabled(hasSelection && !m_busy);
+    m_cutPages->setEnabled(hasSelection && !m_busy);
+    m_pastePages->setEnabled(hasDocument && !m_pageClipboard.empty() && !m_busy);
     m_undo->setEnabled(m_document.canUndo() && !m_busy);
     m_redo->setEnabled(m_document.canRedo() && !m_busy);
     // Short texts in menu and tool bar; the step that would be undone is shown in the tooltip.
@@ -529,7 +689,51 @@ bool MainWindow::maybeSave()
     return answer == QMessageBox::Discard;
 }
 
-bool MainWindow::askOcrSettings()
+QSet<int> parsePageList(const QString& text, int pageCount)
+{
+    QSet<int> pages;
+    QString normalized = text;
+    normalized.replace(QChar(0x2013), QLatin1Char('-')).replace(QLatin1Char(';'), QLatin1Char(','));
+    for (const QString& rawPart : normalized.split(QLatin1Char(','), Qt::SkipEmptyParts))
+    {
+        const QString part = rawPart.trimmed();
+        if (part.isEmpty())
+        {
+            continue;
+        }
+        const qsizetype dash = part.indexOf(QLatin1Char('-'));
+        bool okFirst = true, okLast = true;
+        int first = 0, last = 0;
+        if (dash < 0)
+        {
+            first = last = part.toInt(&okFirst);
+        }
+        else
+        {
+            const QString from = part.left(dash).trimmed();
+            const QString to = part.mid(dash + 1).trimmed();
+            first = from.isEmpty() ? 1 : from.toInt(&okFirst);
+            last = to.isEmpty() ? pageCount : to.toInt(&okLast);
+        }
+        if (!okFirst || !okLast || first < 1 || last > pageCount || first > last)
+        {
+            return {};
+        }
+        for (int page = first; page <= last; ++page)
+        {
+            pages.insert(page - 1);
+        }
+    }
+    return pages;
+}
+
+void MainWindow::startOcr(OcrScope scope)
+{
+    m_ocrScope = scope;
+    save(true, true);
+}
+
+bool MainWindow::askOcrSettings(OcrScope scope)
 {
     if (!m_testHooks.saveTarget.isEmpty())
     {
@@ -547,20 +751,59 @@ bool MainWindow::askOcrSettings()
         layout->addWidget(label);
         return label;
     };
+    const auto addHeading = [&](const QString& text)
+    {
+        auto* label = new QLabel(QStringLiteral("<b>%1</b>").arg(text.toHtmlEscaped()), &dialog);
+        layout->addWidget(label);
+    };
     addText(tr("PDF Ninja adds an invisible text layer to the scanned pages. Recognition runs on this computer; "
                "nothing is sent anywhere."), 0);
     layout->addSpacing(8);
+
+    addHeading(tr("Pages"));
+    const int pageCount = m_document.pageCount();
+    const int current = std::max(0, m_document.indexOf(m_view->page()));
+    auto* allPages = new QRadioButton(tr("&All pages"), &dialog);
+    auto* currentPage = new QRadioButton(tr("C&urrent page (%1)").arg(current + 1), &dialog);
+    auto* chosenPages = new QRadioButton(tr("&Pages:"), &dialog);
+    auto* pageList = new QLineEdit(&dialog);
+    pageList->setPlaceholderText(tr("e.g. 1-3, 5"));
+    pageList->setAccessibleName(tr("Page numbers"));
+    auto* pageError = new QLabel(&dialog);
+    pageError->setStyleSheet(QStringLiteral("color: %1;").arg(accentColor().name()));
+    auto* scopeGroup = new QButtonGroup(&dialog);
+    for (QRadioButton* b : { allPages, currentPage, chosenPages })
+    {
+        scopeGroup->addButton(b);
+    }
+    layout->addWidget(allPages);
+    layout->addWidget(currentPage);
+    auto* chosenRow = new QHBoxLayout;
+    chosenRow->addWidget(chosenPages);
+    chosenRow->addWidget(pageList, 1);
+    layout->addLayout(chosenRow);
+    layout->addWidget(pageError);
+    const int indent = allPages->sizeHint().height() + 4;
+    addText(tr("Pages that are not chosen are saved as they are."), indent);
+    (scope == OcrScope::CurrentPage ? currentPage : scope == OcrScope::ChosenPages ? chosenPages : allPages)->setChecked(true);
+    if (scope == OcrScope::ChosenPages)
+    {
+        pageList->setText(QString::number(current + 1));
+        pageList->selectAll();
+    }
+    layout->addSpacing(10);
+
+    addHeading(tr("Recognition"));
+    auto* science = new QRadioButton(tr("Science && &Technology (recommended for chemistry)"), &dialog);
     auto* standard = new QRadioButton(tr("&Standard"), &dialog);
-    auto* science = new QRadioButton(tr("Science && &Technology"), &dialog);
-    const int indent = standard->sizeHint().height() + 4;
-    layout->addWidget(standard);
-    addText(tr("Printed German and English text. Fastest. The recognizer of PDF Ninja 1.1."), indent);
-    layout->addSpacing(6);
     layout->addWidget(science);
     addText(tr("German and English text with chemical formulas, ionic charges, reaction and equilibrium arrows, Greek "
                "letters, operators and units, for example H₂SO₄, SO₄²⁻, Fe³⁺, →, ⇌, Δ, ≤, 10⁻² mol/L. Takes longer. "
                "Characters are written as recognized on the page; nothing is corrected or completed. Structural "
                "formulas and diagrams are not recognized."), indent);
+    layout->addSpacing(6);
+    layout->addWidget(standard);
+    addText(tr("Printed German and English text. Fastest. The recognizer of PDF Ninja 1.1."), indent);
     auto* group = new QButtonGroup(&dialog);
     group->addButton(standard);
     group->addButton(science);
@@ -574,17 +817,45 @@ bool MainWindow::askOcrSettings()
     layout->addSpacing(6);
     addText(tr("Check the recognized text before passing the file on."), 0);
     auto* buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dialog);
-    buttons->button(QDialogButtonBox::Ok)->setText(tr("Continue …"));
+    QPushButton* ok = buttons->button(QDialogButtonBox::Ok);
+    ok->setText(tr("Continue …"));
+    const auto validate = [=]
+    {
+        const bool invalid = chosenPages->isChecked() && parsePageList(pageList->text(), pageCount).isEmpty();
+        pageError->setText(invalid ? tr("Enter page numbers from 1 to %1, for example 1-3, 5.").arg(pageCount) : QString());
+        pageError->setVisible(invalid);
+        ok->setEnabled(!invalid);
+    };
+    connect(pageList, &QLineEdit::textChanged, &dialog, validate);
+    connect(pageList, &QLineEdit::textEdited, &dialog, [chosenPages] { chosenPages->setChecked(true); });
+    connect(scopeGroup, &QButtonGroup::buttonToggled, &dialog, validate);
+    validate();
     connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
     connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
     layout->addWidget(buttons);
-    dialog.setMinimumWidth(520);
+    dialog.setMinimumWidth(540);
+    if (scope == OcrScope::ChosenPages)
+    {
+        pageList->setFocus();
+    }
     if (dialog.exec() != QDialog::Accepted)
     {
         return false;
     }
     m_ocrSettings.profile = science->isChecked() ? OcrProfile::Science : OcrProfile::Standard;
     m_ocrSettings.replaceOwnLayers = replace->isChecked();
+    if (allPages->isChecked())
+    {
+        m_ocrSettings.pages.reset();
+    }
+    else if (currentPage->isChecked())
+    {
+        m_ocrSettings.pages = QSet<int>{ current };
+    }
+    else
+    {
+        m_ocrSettings.pages = parsePageList(pageList->text(), pageCount);
+    }
     return true;
 }
 
@@ -592,7 +863,8 @@ bool MainWindow::save(bool askForName, bool searchable, const QList<int>& ocrFor
 {
     m_lastExports.clear();
     m_lastOffered.clear();
-    if (searchable && (m_document.pageCount() == 0 || m_busy || !askOcrSettings()))
+    const OcrScope scope = std::exchange(m_ocrScope, OcrScope::AllPages);
+    if (searchable && (m_document.pageCount() == 0 || m_busy || !askOcrSettings(scope)))
     {
         return false;
     }
@@ -743,6 +1015,10 @@ bool MainWindow::exportOnce(bool askForName, bool searchable, const QList<int>& 
     options.ocr = m_ocrSettings;
     // The second save for pages left out because of their own text keeps the layers written by the first one.
     options.ocr.replaceOwnLayers = m_ocrSettings.replaceOwnLayers && ocrForcePages.isEmpty();
+    if (!ocrForcePages.isEmpty())
+    {
+        options.ocr.pages.reset();
+    }
     options.acceptSharedResources = true;
     // Only the target the user confirmed may be replaced: it existed then and is still the same file (checked
     // again right before the move); a file that appears later is not overwritten.
@@ -887,6 +1163,61 @@ void MainWindow::duplicateSelection()
     }
 }
 
+void MainWindow::copyPages()
+{
+    const std::set<PageUid> uids = m_thumbnails->selectedUids();
+    if (uids.empty())
+    {
+        return;
+    }
+    m_pageClipboard = m_document.copyPages(uids);
+    statusBar()->showMessage(plural(int(m_pageClipboard.size()), tr("1 page copied. Paste it with Ctrl+V."),
+                                    tr("%1 pages copied. Paste them with Ctrl+V.")), 5000);
+    updateActions();
+}
+
+void MainWindow::cutPages()
+{
+    const std::set<PageUid> uids = m_thumbnails->selectedUids();
+    if (uids.empty())
+    {
+        return;
+    }
+    if (int(uids.size()) >= m_document.pageCount())
+    {
+        QMessageBox::information(this, tr("Cut pages"), tr("The last page of a document cannot be removed. Use Copy pages "
+                                                           "instead."));
+        return;
+    }
+    m_pageClipboard = m_document.copyPages(uids);
+    m_document.deletePages(uids);
+    statusBar()->showMessage(plural(int(m_pageClipboard.size()), tr("1 page cut. Paste it with Ctrl+V."),
+                                    tr("%1 pages cut. Paste them with Ctrl+V.")), 5000);
+    updateActions();
+}
+
+void MainWindow::pastePages()
+{
+    if (m_pageClipboard.empty() || m_document.pageCount() == 0)
+    {
+        return;
+    }
+    const int current = m_document.indexOf(m_view->page());
+    const std::vector<PageUid> inserted =
+        m_document.insertPages(m_pageClipboard, current < 0 ? m_document.pageCount() : current + 1, tr("Paste pages"));
+    if (inserted.empty())
+    {
+        // The pages came from a file that is no longer open (another file was opened, or the document was saved and
+        // reloaded): their content is gone and cannot be pasted.
+        m_pageClipboard.clear();
+        updateActions();
+        statusBar()->showMessage(tr("The copied pages are no longer available. Copy them again."), 6000);
+        return;
+    }
+    m_thumbnails->selectUids(inserted, inserted.front());
+    statusBar()->showMessage(plural(int(inserted.size()), tr("1 page pasted."), tr("%1 pages pasted.")), 5000);
+}
+
 void MainWindow::deleteSelection()
 {
     const std::set<PageUid> uids = m_thumbnails->selectedUids();
@@ -912,6 +1243,10 @@ void MainWindow::deleteSelection()
 void MainWindow::showThumbnailMenu(const QPoint& globalPos)
 {
     QMenu menu(this);
+    menu.addAction(m_cutPages);
+    menu.addAction(m_copyPages);
+    menu.addAction(m_pastePages);
+    menu.addSeparator();
     menu.addAction(m_rotateLeft);
     menu.addAction(m_rotateRight);
     menu.addAction(m_duplicate);

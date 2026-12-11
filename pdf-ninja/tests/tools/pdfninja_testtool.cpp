@@ -15,6 +15,7 @@
 //             "ocrForce": [0, ...],                     (pages to recognize although they have text of their own)
 //             "ocrProfile": "standard" | "science",     (recognition profile, default standard)
 //             "ocrReplaceOwn": false,                   (recognize pages with a current PDF Ninja layer again)
+//             "ocrPages": [0, 2],                       (recognize only these pages; default all)
 //             "ocrWords": { "0": [ { "text": "word", "quad": [x0, y0, ..., x3, y3] }, ... ], ... } }
 //                                                       (verify only; as printed by export)
 // Mask coordinates are in the default user space of the source page. "rotate" is added to /Rotate (quarters).
@@ -116,6 +117,15 @@ static bool readJob(const QString& path, ExportJob* job, ExportOptions* options,
         return false;
     }
     options->ocr.replaceOwnLayers = root.value("ocrReplaceOwn").toBool(false);
+    if (root.contains("ocrPages"))
+    {
+        QSet<int> pages;
+        for (const QJsonValue& v : root.value("ocrPages").toArray())
+        {
+            pages.insert(v.toInt());
+        }
+        options->ocr.pages = pages;
+    }
     options->acceptSharedResources = root.value("acceptShared").toBool(false);
     options->allowOverwrite = root.value("overwrite").toBool(false);
     for (const QJsonValue& value : root.value("protected").toArray())

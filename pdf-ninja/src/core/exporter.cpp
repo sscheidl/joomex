@@ -1536,7 +1536,7 @@ ExportResult buildExportDocument(const ExportJob& job, const ExportOptions& opti
         }
         if (options.searchable)
         {
-            ocrPreparation = prepareOcrLayers(document, cancel, options.ocr.replaceOwnLayers);
+            ocrPreparation = prepareOcrLayers(document, cancel, options.ocr.replaceOwnLayers, options.ocr.pages);
             if (cancel && cancel->load())
             {
                 result.cancelled = true;
@@ -1562,7 +1562,7 @@ ExportResult buildExportDocument(const ExportJob& job, const ExportOptions& opti
     {
         if (options.searchable)
         {
-            ocrPreparation = prepareOcrLayers(document, cancel, options.ocr.replaceOwnLayers);
+            ocrPreparation = prepareOcrLayers(document, cancel, options.ocr.replaceOwnLayers, options.ocr.pages);
             if (cancel && cancel->load())
             {
                 result.cancelled = true;

@@ -99,9 +99,14 @@ equals a "corrected" version.
   with matching metadata can still be taken for an own layer and replaced; the visible page does not change. Foreign,
   flattened or doubtful layers are left untouched and named in a warning. The check after writing is unchanged and
   covers all pages with a new layer.
-* Interface: *File → Save as searchable PDF …* first asks for the profile and the option *Recognize again pages
+* Interface: *File → Save as searchable PDF …* (and the **OCR** button) first asks for the pages (all, current,
+  page numbers), the profile – *Science & Technology* preselected since rc.3 – and the option *Recognize again pages
   that PDF Ninja already made searchable*. The choice is remembered for the session only (no settings file). The
   status bar names the profile and the pages that kept their earlier layer.
-* Test tool: job keys `ocrProfile`, `ocrReplaceOwn`; command `ocr-image`. Tests O06–O09 (export), core tests of
+* Page choice (rc.3, `OcrSettings::pages`): pages outside it are skipped by `addOcrLayers`; with *recognize again*
+  only their own current layers are replaced. Stale layers are refreshed on every page, and layers that share objects
+  with a replaced layer are rewritten with it (`withPagesSharingLayers`), so the GPT-07 guarantees hold for every
+  choice. Chosen pages are recognized also with 40 or more characters of their own text.
+* Test tool: job keys `ocrProfile`, `ocrReplaceOwn`, `ocrPages`; command `ocr-image`. Tests O06–O10 (export), core tests of
   `combineReadings` and of cancelling, GUI test `searchableSaveWithScienceProfileReplacesEarlierLayers`, and a science
   save in the packaging smoke test.

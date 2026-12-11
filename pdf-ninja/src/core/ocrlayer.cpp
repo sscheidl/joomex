@@ -246,15 +246,16 @@ static std::set<int> withPagesSharingLayers(const pdf::PDFDocument& document, st
 }
 
 // Pages whose PDF Ninja layer will be rewritten (removed or replaced) when nothing is shared: stale layers, and with
-// \p replaceOwnLayers also current ones.
-static std::set<int> pagesToRewrite(const pdf::PDFDocument& document, bool replaceOwnLayers)
+// \p replaceOwnLayers also current ones (only those of \p scope, when set).
+static std::set<int> pagesToRewrite(const pdf::PDFDocument& document, bool replaceOwnLayers,
+                                    const std::optional<QSet<int>>& scope)
 {
     std::set<int> pages;
     for (int index = 0; index < int(document.getCatalog()->getPageCount()); ++index)
     {
         const auto layer = pdf::PDFOCRTextLayerWriter::readLayerInfo(&document, index);
         const bool current = layer.isContentOwn && layer.isFontOwn && layer.isDataOwn && layer.fingerprintMatches;
-        if (layer.isPresent && (!current || replaceOwnLayers))
+        if (layer.isPresent && (!current || (replaceOwnLayers && (!scope || scope->contains(index)))))
         {
             pages.insert(index);
         }
@@ -262,13 +263,14 @@ static std::set<int> pagesToRewrite(const pdf::PDFDocument& document, bool repla
     return pages;
 }
 
-OcrPreparation prepareOcrLayers(pdf::PDFDocument& document, const std::atomic_bool* cancel, bool replaceOwnLayers)
+OcrPreparation prepareOcrLayers(pdf::PDFDocument& document, const std::atomic_bool* cancel, bool replaceOwnLayers,
+                                const std::optional<QSet<int>>& pages)
 {
     using Writer = pdf::PDFOCRTextLayerWriter;
     OcrPreparation preparation;
     std::unique_ptr<pdf::PDFDocumentBuilder> builder;
     const auto* catalog = document.getCatalog();
-    const std::set<int> rewrite = withPagesSharingLayers(document, pagesToRewrite(document, replaceOwnLayers));
+    const std::set<int> rewrite = withPagesSharingLayers(document, pagesToRewrite(document, replaceOwnLayers, pages));
     std::set<pdf::PDFObjectReference> layerObjects;
     for (const int index : rewrite)
     {
@@ -321,7 +323,8 @@ QString addOcrLayers(std::shared_ptr<pdf::PDFDocument>& document, const QList<in
     PageDrawContext context(document);
     const pdf::PDFCatalog* catalog = document->getCatalog();
     // Current layers that share objects with a layer rewritten in this run are recognized again too (GPT-07).
-    const std::set<int> rewrite = withPagesSharingLayers(*document, pagesToRewrite(*document, settings.replaceOwnLayers));
+    const std::set<int> rewrite =
+        withPagesSharingLayers(*document, pagesToRewrite(*document, settings.replaceOwnLayers, settings.pages));
     std::vector<pdf::PDFOCRTextLayerWriter::PageRequest> requests;
     std::unique_ptr<OcrEngine> ocr;
     for (int index = 0; index < int(catalog->getPageCount()); ++index)
@@ -336,6 +339,13 @@ QString addOcrLayers(std::shared_ptr<pdf::PDFDocument>& document, const QList<in
             continue;
         }
         const bool refreshing = preparation.refreshPages.contains(index) || preparation.replacedPages.contains(index);
+        // Pages outside the chosen pages keep what they have; a layer removed above (stale, or shared with a rewritten
+        // one) is recognized again in any case, so no page loses its text.
+        const bool chosen = settings.pages && settings.pages->contains(index);
+        if (settings.pages && !chosen && !refreshing && !rewrite.count(index))
+        {
+            continue;
+        }
         // Skipped: pages with a current PDF Ninja layer, pages with enough text of their own (reported when they hold
         // images; recognized when the user asked for them), and pages without images whose only content is a little
         // text. A scan with a digital page number, header or stamp is recognized; the words over that text are
@@ -373,7 +383,7 @@ QString addOcrLayers(std::shared_ptr<pdf::PDFDocument>& document, const QList<in
             {
                 continue;
             }
-            if (!forcePages.contains(index))
+            if (!forcePages.contains(index) && !chosen)
             {
                 run.skippedPages.append({ index, existing.visibleCharacters, existing.invisibleCharacters });
                 continue;

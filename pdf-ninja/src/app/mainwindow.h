@@ -7,11 +7,14 @@
 #include "renderservice.h"
 
 #include <QMainWindow>
+#include <QSet>
 
 #include <optional>
 
 class QAction;
 class QLabel;
+class QMenu;
+class QToolBar;
 class QToolButton;
 
 class QDialog;
@@ -21,6 +24,10 @@ namespace pdfninja
 
 class PageView;
 class ThumbnailView;
+
+/// Page numbers typed by the user ("1-3, 5, 8-"; 1-based, "-" or "–" for ranges, open ends allowed) as zero-based
+/// indices. Empty set for an empty or invalid entry or a page outside 1..\p pageCount.
+QSet<int> parsePageList(const QString& text, int pageCount);
 
 class MainWindow : public QMainWindow
 {
@@ -51,12 +58,26 @@ public:
     void setTestHooks(const TestHooks& hooks) { m_testHooks = hooks; }
     /// The same as the menu commands Save as (\p askForName) and Save as searchable PDF (\p searchable).
     bool saveDocument(bool askForName, bool searchable) { return save(askForName, searchable); }
+    /// Pages chosen for the text recognition of a searchable save: all, the page shown, or typed page numbers.
+    enum class OcrScope
+    {
+        AllPages,
+        CurrentPage,
+        ChosenPages,
+    };
+    /// The recognition profile preselected for the next searchable save (Science & Technology unless changed).
+    const OcrSettings& ocrSettings() const { return m_ocrSettings; }
+    /// Copy, cut and paste of pages within the window (Ctrl+C, Ctrl+X, Ctrl+V).
+    void copyPages();
+    void cutPages();
+    void pastePages();
     /// Results of the exports started by the last save command, in order (a second one when skipped scan pages were
     /// recognized afterwards), and the pages the question about skipped pages listed.
     const QList<ExportResult>& lastExportResults() const { return m_lastExports; }
     const QList<OcrSkippedPage>& lastOfferedOcrPages() const { return m_lastOffered; }
 
 protected:
+    void changeEvent(QEvent* event) override;
     void closeEvent(QCloseEvent* event) override;
     void dragEnterEvent(QDragEnterEvent* event) override;
     void dropEvent(QDropEvent* event) override;
@@ -64,6 +85,9 @@ protected:
 private:
     void createActions();
     void createMenusAndToolBar();
+    /// Sets every text of the window in the current language (also after a change of the language).
+    void retranslate();
+    void startOcr(OcrScope scope);
     void updateActions();
     void updateStatus();
     void updateTitle();
@@ -76,7 +100,7 @@ private:
     bool save(bool askForName, bool searchable = false, const QList<int>& ocrForcePages = {});
     bool exportOnce(bool askForName, bool searchable, const QList<int>& ocrForcePages, bool* reloaded);
     void offerSkippedOcrPages(const QList<OcrSkippedPage>& skipped);
-    bool askOcrSettings();
+    bool askOcrSettings(OcrScope scope);
     void rotateSelection(int quarters);
     void duplicateSelection();
     void deleteSelection();
@@ -99,7 +123,11 @@ private:
     QStringList m_originals;    ///< every file opened or inserted in this session; never overwritten
     bool m_busy = false;
     TestHooks m_testHooks;
-    OcrSettings m_ocrSettings; ///< profile chosen for the last searchable save of this session (not stored on disk)
+    /// Profile chosen for the last searchable save of this session (not stored on disk). Science & Technology by
+    /// default: the program is used for chemistry tests; the page choice is asked for every save.
+    OcrSettings m_ocrSettings{ OcrProfile::Science, false, std::nullopt };
+    OcrScope m_ocrScope = OcrScope::AllPages; ///< preselected in the dialog of the next searchable save
+    std::vector<PageEntry> m_pageClipboard;   ///< copied pages (with their masks); valid while their sources are loaded
     QList<ExportResult> m_lastExports;
     QList<OcrSkippedPage> m_lastOffered;
 
@@ -123,6 +151,24 @@ private:
     QAction* m_fitWidth = nullptr;
     QAction* m_fitPage = nullptr;
     QAction* m_about = nullptr;
+    QAction* m_cutPages = nullptr;
+    QAction* m_copyPages = nullptr;
+    QAction* m_pastePages = nullptr;
+    QAction* m_selectAll = nullptr;
+    QAction* m_ocrAll = nullptr;
+    QAction* m_ocrCurrent = nullptr;
+    QAction* m_ocrChosen = nullptr;
+    QAction* m_english = nullptr;
+    QAction* m_german = nullptr;
+    QMenu* m_fileMenu = nullptr;
+    QMenu* m_editMenu = nullptr;
+    QMenu* m_viewMenu = nullptr;
+    QMenu* m_helpMenu = nullptr;
+    QMenu* m_ocrMenu = nullptr;
+    QMenu* m_languageMenu = nullptr;
+    QToolBar* m_toolBar = nullptr;
+    QToolButton* m_ocrButton = nullptr;
+    QToolButton* m_languageButton = nullptr;
 };
 
 } // namespace pdfninja

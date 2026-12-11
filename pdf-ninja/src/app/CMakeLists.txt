@@ -45,7 +45,14 @@ add_library(pdf_ninja_ui STATIC
     pageview.h pageview.cpp
     thumbnails.h thumbnails.cpp
     renderservice.h renderservice.cpp
+    language.h language.cpp
+    icons.h icons.cpp
 )
+# German interface texts (JSON table, see language.cpp and tests/check_translations.py).
+qt_add_resources(pdf_ninja_ui pdf_ninja_i18n
+    PREFIX "/pdf-ninja/i18n"
+    BASE "${CMAKE_CURRENT_SOURCE_DIR}/i18n"
+    FILES "${CMAKE_CURRENT_SOURCE_DIR}/i18n/de.json")
 target_include_directories(pdf_ninja_ui PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
 target_link_libraries(pdf_ninja_ui PUBLIC pdf_ninja_core Qt6::Widgets Qt6::Concurrent)
 if(MSVC)

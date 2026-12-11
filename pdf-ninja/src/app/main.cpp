@@ -1,5 +1,6 @@
 // PDF Ninja - entry point
 // SPDX-License-Identifier: MIT
+#include "language.h"
 #include "mainwindow.h"
 #include "pageview.h"
 #include "pdfengine.h"
@@ -273,6 +274,17 @@ int main(int argc, char* argv[])
     {
         return smokeTest(app, args[2], args[3], sinceStart, args.value(4), args.value(5));
     }
+
+    // Language of the interface: --lang=de or --lang=en, otherwise that of the system. Not stored anywhere.
+    UiLanguage language = systemUiLanguage();
+    for (const QString& arg : args)
+    {
+        if (arg.startsWith(QLatin1String("--lang=")))
+        {
+            uiLanguageFromCode(arg.mid(7), &language);
+        }
+    }
+    setUiLanguage(language);
 
     MainWindow window;
     window.show();

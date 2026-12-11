@@ -14,6 +14,7 @@
 #include <atomic>
 #include <functional>
 #include <memory>
+#include <optional>
 
 namespace pdf
 {
@@ -46,6 +47,11 @@ struct OcrSettings
     /// Recognize pages again whose text layer PDF Ninja added earlier and that still match it, and replace that layer
     /// (for example to apply another profile). Only layers verified as PDF Ninja's own are replaced.
     bool replaceOwnLayers = false;
+    /// Pages (indices in the exported document) to recognize; unset: all pages. Pages chosen here are recognized also
+    /// when they hold 40 or more characters of their own text (words over that text are still dropped). Pages outside
+    /// keep what they have, except that stale PDF Ninja layers are always refreshed and layers that share objects with
+    /// a rewritten layer are rewritten with it (review GPT-07).
+    std::optional<QSet<int>> pages;
 };
 
 /// What the OCR step did.
@@ -68,12 +74,12 @@ struct OcrPreparation
 };
 
 /// Remove the PDF Ninja layers that the export rewrites, before recognition: stale layers, with \p replaceOwnLayers also
-/// current ones, and every layer that shares an object with one of these (review GPT-07). Anonymizing exports need this
+/// current ones (of \p pages only, when set), and every layer that shares an object with one of these (review GPT-07). Anonymizing exports need this
 /// before the metadata used to verify ownership is discarded; all searchable exports use it, so the layer writer never
 /// replaces a layer whose objects other pages still use. Old layer objects that no page references any more are
 /// removed. Layers that cannot be separated safely are only reported (blockedPages).
 OcrPreparation prepareOcrLayers(pdf::PDFDocument& document, const std::atomic_bool* cancel,
-                                bool replaceOwnLayers = false);
+                                bool replaceOwnLayers = false, const std::optional<QSet<int>>& pages = std::nullopt);
 
 /// Recognize the final page images and keep the original page graphics. Skipped: pages with a current PDF Ninja
 /// layer (unless \p settings asks to replace it), pages with 40 or more characters of their own text (unless listed in
