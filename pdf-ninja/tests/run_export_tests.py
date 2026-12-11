@@ -1264,7 +1264,7 @@ def main() -> int:
     environment = {'platform': platform.platform(), 'python': platform.python_version(),
                    'tools': {t: bool(shutil.which(t)) for t in ('pdftotext', 'pdfimages', 'pdftoppm', 'pdfinfo', 'qpdf')}}
     if args.report:
-        Path(args.report).write_text(json.dumps({'environment': environment, 'results': RESULTS}, indent=1, ensure_ascii=False))
+        Path(args.report).write_text(json.dumps({'environment': environment, 'results': RESULTS}, indent=1, ensure_ascii=False), encoding='utf-8')
     failed = [r for r in RESULTS if r['status'] == 'FAIL']
     print(f"\n{len(RESULTS) - len(failed)} of {len(RESULTS)} not failed ({sum(r['status'] == 'NOT RUN' for r in RESULTS)} not run)")
     return 1 if failed else 0
