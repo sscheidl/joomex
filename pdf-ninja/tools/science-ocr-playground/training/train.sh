@@ -29,7 +29,7 @@ mkdir -p "$OUT/checkpoints" "$OUT/start"
 # 1. line packs: multi-page TIFF + box file -> one .lstmf per 250 lines (skipped when present)
 find "$LINES" -name '*.gt.txt' | sort > "$OUT/gt.list"
 python3 "$(dirname "$0")/pack_lines.py" "$LINES" "$LINES/packs" --jobs "$JOBS"
-find "$LINES/packs" -name '*.lstmf' | sort > "$OUT/all.lstmf"
+find "$LINES/packs" ${EXTRA_PACKS:-} -name '*.lstmf' | sort > "$OUT/all.lstmf"   # EXTRA_PACKS: more pack folders
 python3 - "$OUT" <<'EOF2'
 import random, sys
 out = sys.argv[1]

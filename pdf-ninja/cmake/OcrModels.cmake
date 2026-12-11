@@ -40,7 +40,7 @@ endif()
 # an extended alphabet (docs/ADVANCED_OCR_DESIGN.md, tools/science-ocr-playground). It is part of this repository
 # (ocr-models/sci.traineddata, pinned in ocr-models.json; owner's decision of 2026-12-11) and copied next to the
 # downloaded models. The SHA-256 below must match ocr-models.json; it is checked on every configure.
-set(PDF_NINJA_SCIENCE_MODEL_SHA256 eba0e29ebb05ae7a323743a69bd8c9064ab23ecb720a1076d951801bea4d0524)
+set(PDF_NINJA_SCIENCE_MODEL_SHA256 9d58df108a3e838d38b43ae020affc4f032e18f1736fa796438cc3ccadc412ca)
 set(_sci_source "${PROJECT_SOURCE_DIR}/ocr-models/sci.traineddata")
 set(_sci "${PDF_NINJA_OCR_MODELS_DIR}/sci.traineddata")
 if(NOT EXISTS "${_sci_source}")

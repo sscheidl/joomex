@@ -888,9 +888,9 @@ def native_page(name: str, lines: list[bytes]) -> Path:
     return native
 
 
-def scan_page_fixture(name: str, lines: list[bytes], extras: list[bytes]) -> Path:
+def scan_page_fixture(name: str, lines: list[bytes], extras: list[bytes], dpi: int = 150) -> Path:
     """A grey scan of the given text lines, one page per extra content (drawn over the scan)."""
-    w, h, grey = scan_of(native_page(name, lines))
+    w, h, grey = scan_of(native_page(name, lines), dpi)
     pdf = make_fixtures.PDF()
     catalog, page_tree = pdf.reserve(), pdf.reserve()
     font = make_fixtures.helvetica(pdf)
@@ -1029,11 +1029,13 @@ def t_ocr_stale_layer():
 
 
 FORMULA_LINES = [
-    # Typographic subscripts and superscripts as a word processor prints them: smaller digits with a text rise.
-    b'BT /F1 30 Tf 40 300 Td (H) Tj /F1 19 Tf -7 Ts (2) Tj /F1 30 Tf 0 Ts (SO) Tj /F1 19 Tf -7 Ts (4) Tj ET',
-    b'BT /F1 30 Tf 40 230 Td (Fe) Tj /F1 19 Tf 12 Ts (3+) Tj /F1 30 Tf 0 Ts ( und SO) Tj /F1 19 Tf -7 Ts (4) Tj '
-    b'12 Ts (2-) Tj ET',
-    b'BT /F1 30 Tf 40 160 Td (Calcium und Wasser) Tj ET',
+    # Typographic subscripts and superscripts as a word processor prints them (16 pt, scripts 10 pt with a text rise),
+    # scanned at 300 dpi. Much larger print with raised charges can make Tesseract's page layout drop the whole line
+    # (both profiles; docs/ADVANCED_OCR_TEST_REPORT.md).
+    b'BT /F1 16 Tf 40 300 Td (H) Tj /F1 10 Tf -3.5 Ts (2) Tj /F1 16 Tf 0 Ts (SO) Tj /F1 10 Tf -3.5 Ts (4) Tj ET',
+    b'BT /F1 16 Tf 40 260 Td (Fe) Tj /F1 10 Tf 6.5 Ts (3+) Tj /F1 16 Tf 0 Ts ( und SO) Tj /F1 10 Tf -3.5 Ts (4) Tj '
+    b'6.5 Ts (2-) Tj ET',
+    b'BT /F1 16 Tf 40 220 Td (Calcium und Wasser) Tj ET',
 ]
 
 
@@ -1041,7 +1043,7 @@ def t_ocr_science_profile():
     """Advanced OCR: the profile "science" writes subscripts and superscripts as Unicode characters into the text
     layer, they survive writing and extraction, the visible page stays unchanged and the check after writing passes."""
     require('pdftotext', 'pdftoppm')
-    source = scan_page_fixture('ocr-science', FORMULA_LINES, [b''])
+    source = scan_page_fixture('ocr-science', FORMULA_LINES, [b''], dpi=300)
     pages = [{'source': 0, 'page': 0}]
     standard, standard_out = export('ocr-science-standard', [source.name], pages, ocr=True)
     assert standard['ok'] and standard['ocrPages'] == 1, standard

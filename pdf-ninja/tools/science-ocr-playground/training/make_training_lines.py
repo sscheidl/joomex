@@ -93,7 +93,9 @@ def table_row(rng: random.Random, german: bool) -> list[Run]:
 MIXES = {
     "a": (0.34, 0.22, 0.30, 0.08),
     "prose": (0.25, 0.20, 0.48, 0.03),   # run C: more prose, fewer symbol sequences (case errors in prose with "a")
+    "headings": (0.25, 0.20, 0.48, 0.03),  # run D: as "prose", and a sixth of the prose lines in capitals (headings)
 }
+UPPER = 0.0
 MIX = MIXES["a"]
 
 
@@ -120,6 +122,8 @@ def make_line(rng: random.Random) -> list[Run]:
         return concat(n(left + " "), middle, n(" " + right))
     if r < expr + inline + prose:
         language = "de" if rng.random() < 0.6 else "en"
+        if rng.random() < UPPER:
+            return [n(prose_fragment(rng, language, (1, 6)).upper())]
         return [n(prose_fragment(rng, language, (3, 14)))]
     if r < expr + inline + prose + soup:
         return symbol_soup(rng)
@@ -131,7 +135,7 @@ def render_line(runs: list[Run], rng: random.Random) -> Image.Image:
     condition = rng.choices(CONDITIONS, CONDITION_WEIGHTS)[0]
     from sciocr.render import CONDITIONS as CONDS
     dpi = CONDS[condition][0]
-    size_pt = rng.uniform(8.5, 14.0)
+    size_pt = rng.uniform(8.5, 14.0) if rng.random() < 0.9 else rng.uniform(14.0, 22.0)  # some headings
     style = Style(font, size_pt * dpi / 72.0, script_scale=rng.uniform(0.56, 0.74), sub_shift=rng.uniform(0.08, 0.25),
                   sup_shift=rng.uniform(0.26, 0.45), precomposed=rng.random() < 0.15)
     width = measure(runs, style)
@@ -146,8 +150,9 @@ def render_line(runs: list[Run], rng: random.Random) -> Image.Image:
 
 
 def _init(work: str, mix: str = "a") -> None:
-    global MIX
+    global MIX, UPPER
     MIX = MIXES[mix]
+    UPPER = 1 / 6 if mix == "headings" else 0.0
     for language in ("de", "en"):
         _PROSE[language] = [p for p in corpus.prose(Path(work), language, "train") if paragraph_split(p) == "train"]
 

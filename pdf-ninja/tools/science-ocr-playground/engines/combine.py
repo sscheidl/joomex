@@ -19,6 +19,9 @@ def unicharset(path: Path) -> set[str]:
     return {line.split(" ")[0] for line in lines[1:count + 1] if line}
 
 
+RULE = "threshold"
+PUNCT = False
+SCI_FLOOR = 0.0
 CONFIDENT = 101.0   # standard words at or above this confidence (0-100) are kept even against special characters
 
 
@@ -54,7 +57,12 @@ def combine(standard: list[dict], science: list[dict], alphabet: set[str]) -> li
         std = sorted((standard[i] for k, i in members if k == "s"), key=lambda w: w["seq"])
         special = any(ch not in alphabet and not ch.isspace() for w in sci for ch in w["text"])
         confident = bool(std) and all(w.get("conf", 0) >= CONFIDENT for w in std)
-        chosen = sci if ((special and not confident) or not std) else std
+        if PUNCT:   # a standard word without letters or digits (">", "—", "<") is no prose to protect
+            confident = confident and all(any(c.isalnum() for c in w["text"]) for w in std)
+        if RULE == "conf" and std and sci:
+            confident = confident or min(w.get("conf", 0) for w in sci) < min(w.get("conf", 0) for w in std)
+        doubtful = bool(sci) and min(w.get("conf", 0) for w in sci) < SCI_FLOOR   # the science reading is unsure itself
+        chosen = sci if ((special and not confident and not doubtful) or not std) else std
         if std:
             anchor = std[0]["seq"]
         else:   # only the science model saw something here: place it after the nearest standard word
@@ -77,9 +85,16 @@ def main():
     ap.add_argument("--name", required=True)
     ap.add_argument("--alphabet", nargs="+", type=Path, required=True)
     ap.add_argument("--confident", type=float, default=101.0)
+    ap.add_argument("--rule", choices=["threshold", "conf"], default="threshold")
+    ap.add_argument("--punct", action="store_true")
+    ap.add_argument("--sci-floor", type=float, default=0.0)
     a = ap.parse_args()
-    global CONFIDENT
+    global CONFIDENT, RULE, PUNCT
+    PUNCT = a.punct
+    global SCI_FLOOR
+    SCI_FLOOR = a.sci_floor
     CONFIDENT = a.confident
+    RULE = a.rule
     alphabet = set().union(*(unicharset(p) for p in a.alphabet))
     src_std = a.work / "results" / a.standard / a.split
     src_sci = a.work / "results" / a.science / a.split

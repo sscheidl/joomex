@@ -89,9 +89,11 @@ static const QString& scienceCharacters()
     return characters;
 }
 
-// A standard word at or above this confidence (0-100) is kept even when the science reading of the same place has
-// science characters: prose stays as the standard profile reads it (tuned on the dev split, docs/ADVANCED_OCR_BENCHMARK.md).
-static constexpr float confidentStandardWord = 90.0f;
+// A standard word at or above this confidence (0-100) that contains a letter or a digit is kept even when the science
+// reading of the same place has science characters: prose stays as the standard profile reads it. A word of
+// punctuation only (">" or "—" where an arrow is printed) is not protected. Tuned on the dev split only
+// (docs/ADVANCED_OCR_BENCHMARK.md).
+static constexpr float confidentStandardWord = 92.0f;
 
 namespace
 {
@@ -204,7 +206,8 @@ static bool overlaps(const QRect& a, const QRect& b)
 
 // Profile Science: the two readings of the page are grouped by overlapping word boxes. A group takes the words of the
 // science model when one of them contains a science character and the standard model is not confident about all of
-// its own words there; otherwise the standard words stay. A place only the science model read is taken from it. The
+// its own words there (confident: confidence of at least 92 and a letter or digit in the word); otherwise the
+// standard words stay. A place only the science model read is taken from it. The
 // decision looks only at characters and the recognizer's confidence, never at what a formula means. Order: the
 // standard reading order; science-only places after the nearest standard word.
 static std::vector<OcrWord> combine(const std::vector<Candidate>& standard, const std::vector<Candidate>& science)
@@ -267,7 +270,8 @@ static std::vector<OcrWord> combine(const std::vector<Candidate>& standard, cons
         });
         const bool confident = !standardWords.empty() && std::all_of(standardWords.begin(), standardWords.end(), [](const Candidate* w)
         {
-            return w->confidence >= confidentStandardWord;
+            return w->confidence >= confidentStandardWord &&
+                   std::any_of(w->text.cbegin(), w->text.cend(), [](QChar c) { return c.isLetterOrNumber(); });
         });
         const bool takeScience = standardWords.empty() || (special && !confident);
         const std::vector<const Candidate*>& chosen = takeScience ? scienceWords : standardWords;
