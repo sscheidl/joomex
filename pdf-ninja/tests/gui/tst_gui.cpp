@@ -303,6 +303,44 @@ private slots:
         QCOMPARE(w->document()->pageCount(), 2);
     }
 
+    /// Advanced OCR: through the main window, a file made searchable before is saved again with the profile "Science &
+    /// Technology" and "recognize again": both earlier PDF Ninja layers are replaced and no text is doubled. Without
+    /// "recognize again", the earlier layers are kept.
+    void searchableSaveWithScienceProfileReplacesEarlierLayers()
+    {
+        auto w = open("ocr-ui.pdf");
+        QVERIFY(w);
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        w->setTestHooks({ dir.filePath(QStringLiteral("standard.pdf")), true });
+        QVERIFY(w->saveDocument(true, true));
+        QCOMPARE(w->lastExportResults().size(), 2);
+
+        w->setTestHooks({ dir.filePath(QStringLiteral("kept.pdf")), false, OcrSettings{ OcrProfile::Science, false } });
+        QVERIFY(w->saveDocument(true, true));
+        QCOMPARE(w->lastExportResults().constLast().statistics.ocrCurrentLayers, 2);
+        QVERIFY(w->lastExportResults().constLast().statistics.ocrPages.isEmpty());
+
+        const QString target = dir.filePath(QStringLiteral("science.pdf"));
+        w->setTestHooks({ target, false, OcrSettings{ OcrProfile::Science, true } });
+        QVERIFY(w->saveDocument(true, true));
+        const ExportResult& result = w->lastExportResults().constLast();
+        QVERIFY2(result.ok, qPrintable(result.error));
+        QCOMPARE(result.statistics.ocrReplacedLayers, 2);
+        QCOMPARE(result.statistics.ocrPages, (QList<int>{ 0, 1 }));
+        QCOMPARE(result.statistics.ocrCurrentLayers, 0);
+
+        LoadResult written = loadPdfFile(target, [](QString*) { return false; });
+        QCOMPARE(int(written.status), int(LoadResult::Status::Ok));
+        PageDrawContext context(written.source.document);
+        const QString page1 = context.extractText(0);
+        const QString page2 = context.extractText(1);
+        QVERIFY2(page1.count(QStringLiteral("RIBOSOMEN")) == 1, qPrintable(page1));
+        QVERIFY2(page2.count(QStringLiteral("Arbeitsblatt")) == 1, qPrintable(page2));
+        QVERIFY2(page2.count(QStringLiteral("CHLOROPHYLL")) == 1, qPrintable(page2));
+        QVERIFY(context.analyzeExistingText(0).ownLayerCurrent && context.analyzeExistingText(1).ownLayerCurrent);
+    }
+
     void screenshots()
     {
         const QString folder = qEnvironmentVariable("PDF_NINJA_SCREENSHOTS");

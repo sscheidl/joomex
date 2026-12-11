@@ -77,7 +77,8 @@ static pdf::PDFOCRTextLayerWriter::PageRequest makePageRequest(int index, const 
     return { index, std::move(page), {} };
 }
 
-OcrPreparation prepareOcrForAnonymization(pdf::PDFDocument& document, const std::atomic_bool* cancel)
+OcrPreparation prepareOcrForAnonymization(pdf::PDFDocument& document, const std::atomic_bool* cancel,
+                                          bool replaceOwnLayers)
 {
     using Writer = pdf::PDFOCRTextLayerWriter;
     OcrPreparation preparation;
@@ -90,7 +91,8 @@ OcrPreparation prepareOcrForAnonymization(pdf::PDFDocument& document, const std:
             return {};
         }
         const auto layer = Writer::readLayerInfo(&document, index);
-        if (!layer.isPresent || (layer.isContentOwn && layer.isFontOwn && layer.isDataOwn && layer.fingerprintMatches))
+        const bool current = layer.isContentOwn && layer.isFontOwn && layer.isDataOwn && layer.fingerprintMatches;
+        if (!layer.isPresent || (current && !replaceOwnLayers))
         {
             continue;
         }
@@ -102,13 +104,13 @@ OcrPreparation prepareOcrForAnonymization(pdf::PDFDocument& document, const std:
             }
             if (Writer::removeLayer(builder.get(), &document, index))
             {
-                preparation.refreshPages.insert(index);
+                (current ? preparation.replacedPages : preparation.refreshPages).insert(index);
                 continue;
             }
         }
         preparation.blockedPages.insert(index);
     }
-    if (builder && !preparation.refreshPages.isEmpty())
+    if (builder && !(preparation.refreshPages.isEmpty() && preparation.replacedPages.isEmpty()))
     {
         document = builder->build();
     }
@@ -116,12 +118,14 @@ OcrPreparation prepareOcrForAnonymization(pdf::PDFDocument& document, const std:
 }
 
 QString addOcrLayers(std::shared_ptr<pdf::PDFDocument>& document, const QList<int>& forcePages,
-                     const OcrPreparation& preparation, OcrRun& run,
+                     const OcrSettings& settings, const OcrPreparation& preparation, OcrRun& run,
                      const std::function<void(int)>& pageStarted, const std::atomic_bool* cancel)
 {
     run.staleLayerPages = int(preparation.refreshPages.size() + preparation.blockedPages.size());
+    run.replacedLayerPages = int(preparation.replacedPages.size());
     run.unreplaceablePages = preparation.blockedPages;
     std::set<int> stalePages;
+    std::set<int> replacedPages; // current own layers recognized again on request
     PageDrawContext context(document);
     const pdf::PDFCatalog* catalog = document->getCatalog();
     std::vector<pdf::PDFOCRTextLayerWriter::PageRequest> requests;
@@ -137,19 +141,28 @@ QString addOcrLayers(std::shared_ptr<pdf::PDFDocument>& document, const QList<in
         {
             continue;
         }
-        const bool refreshing = preparation.refreshPages.contains(index);
+        const bool refreshing = preparation.refreshPages.contains(index) || preparation.replacedPages.contains(index);
         // Skipped: pages with a current PDF Ninja layer, pages with enough text of their own (reported when they hold
         // images; recognized when the user asked for them), and pages without images whose only content is a little
         // text. A scan with a digital page number, header or stamp is recognized; the words over that text are
         // dropped below. A PDF Ninja layer that no longer matches its page is recognized again and replaced by the
         // writer (review finding M5).
         PageDrawContext::ExistingText existing = context.analyzeExistingText(index);
-        if (existing.ownLayerCurrent)
+        if (existing.ownLayerCurrent && !settings.replaceOwnLayers)
         {
             ++run.currentLayerPages;
             continue;
         }
-        if (existing.ownLayerStale)
+        if (existing.ownLayerCurrent)
+        {
+            // Recognized again on request (another profile): the writer replaces the verified own layer, and removes
+            // it when nothing is recognized, so the old words never stay next to the new ones. The own layer is not
+            // part of existing.textRectangles, so the new words are not dropped as duplicates of the old ones.
+            ++run.replacedLayerPages;
+            stalePages.insert(index);
+            replacedPages.insert(index);
+        }
+        else if (existing.ownLayerStale)
         {
             ++run.staleLayerPages;
             // An editor can merge the old layer into page content. Warn instead of adding a second text layer there.
@@ -178,10 +191,12 @@ QString addOcrLayers(std::shared_ptr<pdf::PDFDocument>& document, const QList<in
         }
         if (!ocr)
         {
-            ocr = std::make_unique<OcrEngine>();
+            ocr = std::make_unique<OcrEngine>(settings.profile);
             if (!ocr->initialize())
             {
-                return QObject::tr("The bundled German and English OCR models could not be loaded.");
+                return settings.profile == OcrProfile::Science
+                           ? QObject::tr("The bundled science OCR model could not be loaded.")
+                           : QObject::tr("The bundled German and English OCR models could not be loaded.");
             }
         }
 
@@ -262,7 +277,19 @@ QString addOcrLayers(std::shared_ptr<pdf::PDFDocument>& document, const QList<in
                 done.insert(int(index));
             }
         }
-        if (done.size() != requests.size() || size_t(run.words.size()) != report.writtenPages.size())
+        // A layer recognized again on request may come out exactly as before; the writer then keeps it (PDF4QT
+        // idempotency). Accepted only for those pages: the layer on the page is the new result.
+        std::vector<pdf::PDFInteger> unchanged;
+        for (const auto index : report.unchangedPages)
+        {
+            if (!replacedPages.count(int(index)) || !run.words.contains(int(index)))
+            {
+                return QObject::tr("Some recognized pages could not be made searchable.");
+            }
+            done.insert(int(index));
+            unchanged.push_back(index);
+        }
+        if (done.size() != requests.size() || size_t(run.words.size()) != report.writtenPages.size() + unchanged.size())
         {
             return QObject::tr("Some recognized pages could not be made searchable.");
         }
@@ -275,6 +302,11 @@ QString addOcrLayers(std::shared_ptr<pdf::PDFDocument>& document, const QList<in
         {
             run.recognizedPages.append(int(index));
         }
+        for (const auto index : unchanged)
+        {
+            run.recognizedPages.append(int(index));
+        }
+        std::sort(run.recognizedPages.begin(), run.recognizedPages.end());
     }
     return {};
 }

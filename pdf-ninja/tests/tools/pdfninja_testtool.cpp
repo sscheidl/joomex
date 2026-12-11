@@ -6,17 +6,21 @@
 //   pdf-ninja-testtool export <job.json> <out.pdf>
 //   pdf-ninja-testtool verify <job.json> <file.pdf>     the check after writing, applied to any file
 //   pdf-ninja-testtool text <file.pdf> <pageIndex>      characters the engine extracts, and its view of existing text
+//   pdf-ninja-testtool ocr-image <image> <dpi> <profile>  the recognizer alone on an image (words with boxes)
 //
 // job.json: { "sources": ["a.pdf", ...],
 //             "pages": [ { "source": 0, "page": 0, "rotate": 1, "masks": [[x0, y0, x1, y1], ...] }, ... ],
 //             "acceptShared": false, "overwrite": false, "ocr": false, "minDpi": 300, "maxDpi": 600,
 //             "protected": ["original.pdf", ...], "replaceable": "own-output.pdf",
 //             "ocrForce": [0, ...],                     (pages to recognize although they have text of their own)
+//             "ocrProfile": "standard" | "science",     (recognition profile, default standard)
+//             "ocrReplaceOwn": false,                   (recognize pages with a current PDF Ninja layer again)
 //             "ocrWords": { "0": [ { "text": "word", "quad": [x0, y0, ..., x3, y3] }, ... ], ... } }
 //                                                       (verify only; as printed by export)
 // Mask coordinates are in the default user space of the source page. "rotate" is added to /Rotate (quarters).
 // SPDX-License-Identifier: MIT
 #include "exporter.h"
+#include "ocrengine.h"
 #include "safefile.h"
 #include "pdfengine.h"
 
@@ -106,6 +110,12 @@ static bool readJob(const QString& path, ExportJob* job, ExportOptions* options,
     {
         options->ocrForcePages.append(page.toInt());
     }
+    if (root.contains("ocrProfile") && !ocrProfileFromName(root.value("ocrProfile").toString(), &options->ocr.profile))
+    {
+        *error = QStringLiteral("unknown OCR profile");
+        return false;
+    }
+    options->ocr.replaceOwnLayers = root.value("ocrReplaceOwn").toBool(false);
     options->acceptSharedResources = root.value("acceptShared").toBool(false);
     options->allowOverwrite = root.value("overwrite").toBool(false);
     for (const QJsonValue& value : root.value("protected").toArray())
@@ -174,6 +184,33 @@ int main(int argc, char* argv[])
                                             { "textRectangles", int(existing.textRectangles.size()) } })
                      .toJson(QJsonDocument::Compact)
               << Qt::endl;
+        return 0;
+    }
+
+    if (command == QLatin1String("ocr-image") && args.size() == 5)
+    {
+        OcrProfile profile = OcrProfile::Standard;
+        if (!ocrProfileFromName(args[4], &profile))
+        {
+            return fail(QStringLiteral("unknown OCR profile"));
+        }
+        const QImage image(args[2]);
+        OcrEngine engine(profile);
+        std::vector<OcrWord> words;
+        if (image.isNull() || !engine.initialize() || !engine.recognize(image, args[3].toInt(), nullptr, words))
+        {
+            return fail(QStringLiteral("recognition failed"));
+        }
+        QJsonArray list;
+        for (const OcrWord& word : words)
+        {
+            list.append(QJsonObject{ { "text", word.text },
+                                     { "box", QJsonArray{ word.bounds.left(), word.bounds.top(),
+                                                          word.bounds.left() + word.bounds.width(),
+                                                          word.bounds.top() + word.bounds.height() } },
+                                     { "startsLine", word.startsLine } });
+        }
+        out() << QJsonDocument(QJsonObject{ { "words", list } }).toJson(QJsonDocument::Compact) << Qt::endl;
         return 0;
     }
 
@@ -274,6 +311,7 @@ int main(int argc, char* argv[])
                                             { "ocrSkipped", ocrSkipped },
                                             { "ocrCurrentLayers", result.statistics.ocrCurrentLayers },
                                             { "ocrStaleLayers", result.statistics.ocrStaleLayers },
+                                            { "ocrReplacedLayers", result.statistics.ocrReplacedLayers },
                                             { "fileSize", double(result.statistics.fileSize) },
                                             { "milliseconds", double(result.statistics.milliseconds) } }).toJson(QJsonDocument::Compact) << Qt::endl;
         return result.ok ? 0 : 1;

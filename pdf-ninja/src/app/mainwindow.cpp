@@ -9,6 +9,8 @@
 #include "thumbnails.h"
 
 #include <QApplication>
+#include <QButtonGroup>
+#include <QCheckBox>
 #include <QCloseEvent>
 #include <QDialog>
 #include <QDialogButtonBox>
@@ -27,6 +29,7 @@
 #include <QPointer>
 #include <QProgressDialog>
 #include <QPushButton>
+#include <QRadioButton>
 #include <QSplitter>
 #include <QStatusBar>
 #include <QTextBrowser>
@@ -526,10 +529,73 @@ bool MainWindow::maybeSave()
     return answer == QMessageBox::Discard;
 }
 
+bool MainWindow::askOcrSettings()
+{
+    if (!m_testHooks.saveTarget.isEmpty())
+    {
+        m_ocrSettings = m_testHooks.ocrSettings.value_or(OcrSettings());
+        return true;
+    }
+    QDialog dialog(this);
+    dialog.setWindowTitle(tr("Save as searchable PDF"));
+    auto* layout = new QVBoxLayout(&dialog);
+    const auto addText = [&](const QString& text, int indent)
+    {
+        auto* label = new QLabel(text, &dialog);
+        label->setWordWrap(true);
+        label->setContentsMargins(indent, 0, 0, 0);
+        layout->addWidget(label);
+        return label;
+    };
+    addText(tr("PDF Ninja adds an invisible text layer to the scanned pages. Recognition runs on this computer; "
+               "nothing is sent anywhere."), 0);
+    layout->addSpacing(8);
+    auto* standard = new QRadioButton(tr("&Standard"), &dialog);
+    auto* science = new QRadioButton(tr("Science && &Technology"), &dialog);
+    const int indent = standard->sizeHint().height() + 4;
+    layout->addWidget(standard);
+    addText(tr("Printed German and English text. Fastest. The recognizer of PDF Ninja 1.1."), indent);
+    layout->addSpacing(6);
+    layout->addWidget(science);
+    addText(tr("German and English text with chemical formulas, ionic charges, reaction and equilibrium arrows, Greek "
+               "letters, operators and units, for example H₂SO₄, SO₄²⁻, Fe³⁺, →, ⇌, Δ, ≤, 10⁻² mol/L. Takes longer. "
+               "Characters are written as recognized on the page; nothing is corrected or completed. Structural "
+               "formulas and diagrams are not recognized."), indent);
+    auto* group = new QButtonGroup(&dialog);
+    group->addButton(standard);
+    group->addButton(science);
+    (m_ocrSettings.profile == OcrProfile::Science ? science : standard)->setChecked(true);
+    layout->addSpacing(10);
+    auto* replace = new QCheckBox(tr("&Recognize again pages that PDF Ninja already made searchable"), &dialog);
+    replace->setChecked(m_ocrSettings.replaceOwnLayers);
+    layout->addWidget(replace);
+    addText(tr("Replaces the text layer PDF Ninja added earlier, for example to apply another profile to a file saved "
+               "as searchable before. Without this, such pages keep their text layer."), indent);
+    layout->addSpacing(6);
+    addText(tr("Check the recognized text before passing the file on."), 0);
+    auto* buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dialog);
+    buttons->button(QDialogButtonBox::Ok)->setText(tr("Continue …"));
+    connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
+    connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+    layout->addWidget(buttons);
+    dialog.setMinimumWidth(520);
+    if (dialog.exec() != QDialog::Accepted)
+    {
+        return false;
+    }
+    m_ocrSettings.profile = science->isChecked() ? OcrProfile::Science : OcrProfile::Standard;
+    m_ocrSettings.replaceOwnLayers = replace->isChecked();
+    return true;
+}
+
 bool MainWindow::save(bool askForName, bool searchable, const QList<int>& ocrForcePages)
 {
     m_lastExports.clear();
     m_lastOffered.clear();
+    if (searchable && (m_document.pageCount() == 0 || m_busy || !askOcrSettings()))
+    {
+        return false;
+    }
     bool reloaded = false;
     if (!exportOnce(askForName, searchable, ocrForcePages, &reloaded))
     {
@@ -674,6 +740,9 @@ bool MainWindow::exportOnce(bool askForName, bool searchable, const QList<int>& 
     ExportOptions options;
     options.searchable = searchable;
     options.ocrForcePages = ocrForcePages;
+    options.ocr = m_ocrSettings;
+    // The second save for pages left out because of their own text keeps the layers written by the first one.
+    options.ocr.replaceOwnLayers = m_ocrSettings.replaceOwnLayers && ocrForcePages.isEmpty();
     options.acceptSharedResources = true;
     // Only the target the user confirmed may be replaced: it existed then and is still the same file (checked
     // again right before the move); a file that appears later is not overwritten.
@@ -776,8 +845,15 @@ bool MainWindow::exportOnce(bool askForName, bool searchable, const QList<int>& 
     }
     if (searchable)
     {
-        message += tr(" – OCR added text to %1 page(s) in %2 s.")
-                       .arg(result.statistics.ocrPages.size()).arg(result.statistics.ocrMilliseconds / 1000.0, 0, 'f', 1);
+        message += tr(" – OCR (%3) added text to %1 page(s) in %2 s.")
+                       .arg(result.statistics.ocrPages.size()).arg(result.statistics.ocrMilliseconds / 1000.0, 0, 'f', 1)
+                       .arg(options.ocr.profile == OcrProfile::Science ? tr("Science & Technology") : tr("Standard"));
+        if (result.statistics.ocrCurrentLayers > 0)
+        {
+            message += plural(result.statistics.ocrCurrentLayers,
+                              tr(" 1 page kept the text layer PDF Ninja added earlier."),
+                              tr(" %1 pages kept the text layer PDF Ninja added earlier."));
+        }
         if (!result.statistics.ocrSkipped.isEmpty())
         {
             message += plural(int(result.statistics.ocrSkipped.size()),

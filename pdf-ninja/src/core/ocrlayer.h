@@ -2,6 +2,8 @@
 // SPDX-License-Identifier: MIT
 #pragma once
 
+#include "ocrengine.h"
+
 #include <QHash>
 #include <QPointF>
 #include <QList>
@@ -37,6 +39,15 @@ struct OcrSkippedPage
     int invisibleCharacters = 0;
 };
 
+/// How a searchable export recognizes text.
+struct OcrSettings
+{
+    OcrProfile profile = OcrProfile::Standard;
+    /// Recognize pages again whose text layer PDF Ninja added earlier and that still match it, and replace that layer
+    /// (for example to apply another profile). Only layers verified as PDF Ninja's own are replaced.
+    bool replaceOwnLayers = false;
+};
+
 /// What the OCR step did.
 struct OcrRun
 {
@@ -45,23 +56,28 @@ struct OcrRun
     QList<OcrSkippedPage> skippedPages;               ///< image pages skipped because of their own text
     QSet<int> unreplaceablePages;                     ///< pages with stale OCR that could not be safely removed
     int currentLayerPages = 0;                        ///< pages whose PDF Ninja layer still matched: left unchanged
+    int replacedLayerPages = 0;                       ///< current PDF Ninja layers recognized again on request
     int staleLayerPages = 0;                          ///< pages whose PDF Ninja layer no longer matched
 };
 
 struct OcrPreparation
 {
     QSet<int> refreshPages;   ///< stale layers whose verified content was removed
+    QSet<int> replacedPages;  ///< current layers removed because OcrSettings::replaceOwnLayers asked for it
     QSet<int> blockedPages;   ///< stale layers whose content could not be separated safely
 };
 
-/// Remove stale OCR layers before anonymization discards the metadata used to verify ownership.
-OcrPreparation prepareOcrForAnonymization(pdf::PDFDocument& document, const std::atomic_bool* cancel);
+/// Remove stale OCR layers before anonymization discards the metadata used to verify ownership. With
+/// \p replaceOwnLayers, current PDF Ninja layers are removed as well, so the pages are recognized again.
+OcrPreparation prepareOcrForAnonymization(pdf::PDFDocument& document, const std::atomic_bool* cancel,
+                                          bool replaceOwnLayers = false);
 
 /// Recognize the final page images and keep the original page graphics. Skipped: pages with a current PDF Ninja
-/// layer, pages with 40 or more characters of their own text (unless listed in \p forcePages and holding images),
-/// and pages without images that show a little text. Words over existing text are dropped.
+/// layer (unless \p settings asks to replace it), pages with 40 or more characters of their own text (unless listed in
+/// \p forcePages and holding images), and pages without images that show a little text. Words over existing text are
+/// dropped.
 QString addOcrLayers(std::shared_ptr<pdf::PDFDocument>& document, const QList<int>& forcePages,
-                     const OcrPreparation& preparation, OcrRun& run,
+                     const OcrSettings& settings, const OcrPreparation& preparation, OcrRun& run,
                      const std::function<void(int)>& pageStarted, const std::atomic_bool* cancel);
 
 /// Verify the content and resources of pages with a new OCR layer after writing and reopening.

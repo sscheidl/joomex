@@ -13,7 +13,7 @@ param(
     [Parameter(Mandatory = $true)][string]$OutDir,
     [Parameter(Mandatory = $true)][string]$Pdf4QtDir,
     [string]$VcpkgRoot = $env:VCPKG_ROOT,
-    [string]$Version = '1.1.0'
+    [string]$Version = '1.2.0-rc.1'
 )
 $ErrorActionPreference = 'Stop'
 $source = Split-Path -Parent $PSScriptRoot
@@ -116,6 +116,25 @@ if (-not $ocr -or -not $ocr.saved) {
     }
 }
 if ($ocrProblems) { $failures += "Searchable save through the window failed: $($ocrProblems -join '; ')" }
+# Profile "Science & Technology" (advanced OCR): the same window saves the file again with the bundled science model
+# and replaces the PDF Ninja layers it has just written. The redacted name stays out, no text is doubled.
+$sci = if ($ocr) { $ocr.science } else { $null }
+$sciProblems = @()
+if (-not $sci -or -not $sci.saved -or -not $sci.ok) {
+    $sciProblems += "not saved: $($sci | ConvertTo-Json -Compress -Depth 3)"
+} else {
+    if ($sci.replacedLayers -ne 2 -or $sci.ocrPages -ne 2 -or $sci.currentLayers -ne 0) { $sciProblems += "layers: replaced $($sci.replacedLayers), OCR pages $($sci.ocrPages), kept $($sci.currentLayers)" }
+    $t = @($sci.text)
+    if ($t.Count -ne 2) { $sciProblems += "$($t.Count) pages read back" }
+    else {
+        if (-not ($t[0].Contains('MITOCHONDRIEN') -and $t[0].Contains('RIBOSOMEN'))) { $sciProblems += 'page 1 not searchable' }
+        if (([regex]::Matches($t[0], 'RIBOSOMEN')).Count -ne 1) { $sciProblems += 'page 1 text not exactly once' }
+        if ($t[0].Contains('TEST_NAME') -or $t[0].Contains('XYZ')) { $sciProblems += 'redacted name found on page 1' }
+        if (([regex]::Matches($t[1], 'CHLOROPHYLL')).Count -ne 1) { $sciProblems += 'page 2 text not exactly once' }
+        if (([regex]::Matches($t[1], 'Arbeitsblatt')).Count -ne 1) { $sciProblems += 'header of page 2 not exactly once' }
+    }
+}
+if ($sciProblems) { $failures += "Science profile save through the window failed: $($sciProblems -join '; ')" }
 $exeFull = (Resolve-Path (Join-Path $isolated 'PDF-Ninja.exe')).Path
 $windir = $env:WINDIR.TrimEnd('\') + '\'
 $nonSystem = @()
@@ -197,6 +216,7 @@ Copy-Item (Join-Path $source 'THIRD_PARTY_NOTICES.md') $licenses
 Copy-Item (Join-Path $source 'LICENSE') (Join-Path $licenses 'PDF-Ninja-LICENSE.txt')
 Copy-Item (Join-Path $source 'licenses/*') $licenses   # LGPL/GPL texts, Qt third-party notices, SOURCE.txt
 Copy-Item (Join-Path (CacheValue 'PDF_NINJA_OCR_MODELS_DIR') 'LICENSE') (Join-Path $licenses 'tessdata-fast-LICENSE.txt')
+Copy-Item (Join-Path (CacheValue 'PDF_NINJA_OCR_MODELS_DIR') 'tessdata-best-LICENSE') (Join-Path $licenses 'tessdata-best-LICENSE.txt')
 Copy-Item (Join-Path $Pdf4QtDir 'LICENSE') (Join-Path $licenses 'PDF4QT-LICENSE.txt')
 Copy-Item (Join-Path $Pdf4QtDir 'Pdf4QtLibCore/cmaps/LICENSE.txt') (Join-Path $licenses 'Adobe-CMap-resources-LICENSE.txt')
 Copy-Item (Join-Path $Pdf4QtDir 'Pdf4QtLibCore/liberation-fonts-ttf/LICENSE') (Join-Path $licenses 'Liberation-fonts-LICENSE.txt')
@@ -218,6 +238,7 @@ foreach ($run in @(@{ name = 'isolated'; r = $smoke }, @{ name = 'UNC'; r = $unc
         if ($r.report.searchableSave) {
             $o = $r.report.searchableSave
             Write-Host "  Searchable save: saved=$($o.saved) in $($o.milliseconds) ms, exports $((@($o.exports) | ForEach-Object { "ok=$($_.ok) OCR pages [$(@($_.ocrPages) -join ',')]" }) -join ' / '), skipped pages offered $(@($o.offeredPages).Count)"
+            if ($o.science) { Write-Host "  Science profile save: saved=$($o.science.saved) in $($o.science.milliseconds) ms, OCR pages $($o.science.ocrPages), replaced layers $($o.science.replacedLayers)" }
         }
     } else {
         Write-Host "Smoke $($run.name): exit $($r.exitCode), no report; $($r.error) $($r.note)"

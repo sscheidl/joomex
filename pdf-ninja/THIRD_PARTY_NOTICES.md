@@ -34,6 +34,7 @@ actually linked.
 | LibTIFF (port `tiff`, used by Leptonica) | 4.7.2 | LibTIFF license (BSD-style) | libtiff.gitlab.io/libtiff, via vcpkg |
 | liblzma (XZ Utils, used by LibTIFF) | 5.8.4 | 0BSD | tukaani.org/xz, via vcpkg |
 | Tesseract German and English fast language models | commit `87416418657359cb625c412a48b6e1d6d41c29bd` | Apache-2.0 | github.com/tesseract-ocr/tessdata_fast, SHA-256 pins in `cmake/OcrModels.cmake` |
+| PDF Ninja science model `sci.traineddata` (profile "Science & Technology"): modified version of the tessdata_best German model (extended alphabet, fine-tuned, converted to integer; `licenses/science-ocr-model-NOTICE.txt`) | base model commit `e12c65a915945e4c28e237a9b52bc4a8f39a0cec` | Apache-2.0 | github.com/tesseract-ocr/tessdata_best (base); training tools in `tools/science-ocr-playground`; SHA-256 pin in `cmake/OcrModels.cmake` |
 | Microsoft C/C++ runtime (statically linked) | Visual Studio 2022 | Visual Studio license (redistributable code) | Microsoft |
 
 Every vcpkg port that is linked is named in this table; `scripts/ci-package.ps1` fails the build otherwise. Installed

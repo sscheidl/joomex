@@ -1028,6 +1028,74 @@ def t_ocr_stale_layer():
             'retained page pixels are unchanged')
 
 
+FORMULA_LINES = [
+    # Typographic subscripts and superscripts as a word processor prints them: smaller digits with a text rise.
+    b'BT /F1 30 Tf 40 300 Td (H) Tj /F1 19 Tf -7 Ts (2) Tj /F1 30 Tf 0 Ts (SO) Tj /F1 19 Tf -7 Ts (4) Tj ET',
+    b'BT /F1 30 Tf 40 230 Td (Fe) Tj /F1 19 Tf 12 Ts (3+) Tj /F1 30 Tf 0 Ts ( und SO) Tj /F1 19 Tf -7 Ts (4) Tj '
+    b'12 Ts (2-) Tj ET',
+    b'BT /F1 30 Tf 40 160 Td (Calcium und Wasser) Tj ET',
+]
+
+
+def t_ocr_science_profile():
+    """Advanced OCR: the profile "science" writes subscripts and superscripts as Unicode characters into the text
+    layer, they survive writing and extraction, the visible page stays unchanged and the check after writing passes."""
+    require('pdftotext', 'pdftoppm')
+    source = scan_page_fixture('ocr-science', FORMULA_LINES, [b''])
+    pages = [{'source': 0, 'page': 0}]
+    standard, standard_out = export('ocr-science-standard', [source.name], pages, ocr=True)
+    assert standard['ok'] and standard['ocrPages'] == 1, standard
+    result, output = export('ocr-science', [source.name], pages, ocr=True, ocrProfile='science')
+    assert result['ok'] and result['ocrPages'] == 1, result
+    layer = ' '.join(word['text'] for word in result['ocrWords']['0'])
+    found = text(output)
+    for expected in ('H₂SO₄', 'Fe³⁺', 'SO₄²⁻', 'Calcium', 'Wasser'):
+        assert expected in layer, (expected, layer)
+        assert expected in found, (expected, found)
+    assert not any(c in ' '.join(w['text'] for w in standard['ocrWords']['0']) for c in '₂₄³⁺²⁻'), standard
+    assert render(source, 1, 72, 'science-before') == render(output, 1, 72, 'science-after'), 'pixels changed'
+    unknown, _ = export('ocr-science-unknown', [source.name], pages, ocr=True, ocrProfile='nonsense')
+    assert not unknown['ok'], unknown
+    return f"science profile: {layer!r}; standard profile: {' '.join(w['text'] for w in standard['ocrWords']['0'])!r}"
+
+
+def t_ocr_replace_own_layer():
+    """Advanced OCR: a page made searchable by PDF Ninja before keeps its layer unless the export asks to recognize it
+    again; then the verified own layer is replaced (not added a second time), also in an anonymizing export, and the
+    visible page stays unchanged."""
+    require('pdftotext', 'pdftoppm')
+    source = scan_page_fixture('ocr-replace', [b'BT /F1 28 Tf 40 300 Td (Obstgarten im Herbst) Tj ET'], [b''])
+    pages = [{'source': 0, 'page': 0}]
+    first, first_out = export('ocr-replace-first', [source.name], pages, ocr=True)
+    assert first['ok'] and first['ocrPages'] == 1 and text(first_out).count('Obstgarten') == 1, first
+
+    kept, kept_out = export('ocr-replace-kept', [first_out], pages, ocr=True, ocrProfile='science')
+    assert kept['ok'] and kept['ocrPages'] == 0 and kept['ocrCurrentLayers'] == 1, kept
+    assert kept['ocrReplacedLayers'] == 0 and text(kept_out) == text(first_out), kept
+
+    again, again_out = export('ocr-replace-again', [first_out], pages, ocr=True, ocrProfile='science',
+                              ocrReplaceOwn=True)
+    assert again['ok'] and again['ocrPages'] == 1 and again['ocrReplacedLayers'] == 1, again
+    assert again['ocrCurrentLayers'] == 0 and text(again_out).count('Obstgarten') == 1, (again, text(again_out))
+    assert tool('text', again_out, 0)['ownLayerCurrent'], 'the new layer is not a current PDF Ninja layer'
+    assert render(first_out, 1, 72, 'replace-before') == render(again_out, 1, 72, 'replace-after'), 'pixels changed'
+    words = verify_words('ocr-replace-verify', [first_out], pages, again_out, again['ocrWords'])
+    assert words['ok'], words
+
+    # Anonymizing export: another page is redacted, the earlier layer of the kept page is replaced, nothing doubles.
+    mask_source = native_page('ocr-replace-mask', [b'BT /F1 28 Tf 40 250 Td (Beispieltext) Tj ET'])
+    mixed_pages = [{'source': 0, 'page': 0, 'masks': [[30, 230, 290, 280]]}, {'source': 1, 'page': 0}]
+    mixed, mixed_out = export('ocr-replace-mixed', [mask_source, first_out], mixed_pages, ocr=True,
+                              ocrProfile='science', ocrReplaceOwn=True)
+    assert mixed['ok'] and mixed['rasterized'] == 1 and mixed['ocrReplacedLayers'] == 1, mixed
+    assert sorted(mixed['ocrWords']) == ['1'] and not mixed['warnings'], mixed  # page 1 is blank after redaction
+    page2 = text(mixed_out, 2)
+    assert page2.count('Obstgarten') == 1 and 'Beispieltext' not in text(mixed_out, 1), (page2, text(mixed_out, 1))
+    assert render(first_out, 1, 72, 'replace-mixed-before') == render(mixed_out, 2, 72, 'replace-mixed-after'), \
+        'pixels changed'
+    return 'earlier layer kept by default; replaced once on request, in a normal and an anonymizing export'
+
+
 def qdf_update(qdf: bytes, objects: dict[int, bytes]) -> bytes:
     """Incremental update of an uncompressed file with a classic cross-reference table (qpdf --qdf)."""
     trailer = re.search(rb'trailer\s*<<(.*?)>>\s*startxref\s*(\d+)', qdf, re.S)
@@ -1157,6 +1225,9 @@ def main() -> int:
     record('O03', 'check after writing: written layer equals the recognized words', t_ocr_redaction_check)
     record('O04', 'scan pages skipped because of their own text: report and forced OCR', t_ocr_skipped_report)
     record('O05', 'stale PDF Ninja layer on an edited scan page', t_ocr_stale_layer)
+    record('O06', 'profile science: subscripts and superscripts as Unicode in the written layer', t_ocr_science_profile)
+    record('O07', 'replacing an earlier PDF Ninja layer on request (normal and anonymizing export)',
+           t_ocr_replace_own_layer)
     record('R02', 'scan with invisible OCR text layer', t_r02)
     record('R03', 'native page: text, vectors, form XObject, annotations, field; document data (R07)', t_r03_r07)
     record('R03b', 'export without masks keeps document data', t_r03_normal)

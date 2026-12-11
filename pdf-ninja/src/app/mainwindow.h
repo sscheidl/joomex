@@ -45,6 +45,8 @@ public:
     {
         QString saveTarget;
         std::optional<bool> recognizeSkippedPages;
+        /// With saveTarget: the answer of the question for the recognition profile (default: Standard, keep layers).
+        std::optional<OcrSettings> ocrSettings;
     };
     void setTestHooks(const TestHooks& hooks) { m_testHooks = hooks; }
     /// The same as the menu commands Save as (\p askForName) and Save as searchable PDF (\p searchable).
@@ -74,6 +76,7 @@ private:
     bool save(bool askForName, bool searchable = false, const QList<int>& ocrForcePages = {});
     bool exportOnce(bool askForName, bool searchable, const QList<int>& ocrForcePages, bool* reloaded);
     void offerSkippedOcrPages(const QList<OcrSkippedPage>& skipped);
+    bool askOcrSettings();
     void rotateSelection(int quarters);
     void duplicateSelection();
     void deleteSelection();
@@ -96,6 +99,7 @@ private:
     QStringList m_originals;    ///< every file opened or inserted in this session; never overwritten
     bool m_busy = false;
     TestHooks m_testHooks;
+    OcrSettings m_ocrSettings; ///< profile chosen for the last searchable save of this session (not stored on disk)
     QList<ExportResult> m_lastExports;
     QList<OcrSkippedPage> m_lastOffered;
 

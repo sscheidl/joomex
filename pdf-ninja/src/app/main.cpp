@@ -127,6 +127,43 @@ static QJsonObject smokeSearchableSave(const QString& pdf, const QString& mask, 
         }
     }
     report.insert("text", text);
+
+    // The same window saves the file again with the profile "Science & Technology", replacing the layers just
+    // written: the science model loads from the executable and the own layers are replaced, not duplicated.
+    if (saved)
+    {
+        QJsonObject science;
+        const QString scienceTarget = QDir(outputFolder).filePath(QStringLiteral("smoke-science.pdf"));
+        QFile::remove(scienceTarget);
+        window.setTestHooks({ scienceTarget, false, OcrSettings{ OcrProfile::Science, true } });
+        QElapsedTimer scienceTimer;
+        scienceTimer.start();
+        const bool scienceSaved = window.saveDocument(true, true);
+        science.insert("saved", scienceSaved);
+        science.insert("milliseconds", double(scienceTimer.elapsed()));
+        if (!window.lastExportResults().isEmpty())
+        {
+            const ExportResult& result = window.lastExportResults().constLast();
+            science.insert("ok", result.ok);
+            science.insert("error", result.error);
+            science.insert("ocrPages", int(result.statistics.ocrPages.size()));
+            science.insert("replacedLayers", result.statistics.ocrReplacedLayers);
+            science.insert("currentLayers", result.statistics.ocrCurrentLayers);
+        }
+        window.document()->markSaved();
+        QJsonArray scienceText;
+        LoadResult written = loadPdfFile(scienceTarget, [](QString*) { return false; });
+        if (scienceSaved && written.status == LoadResult::Status::Ok)
+        {
+            PageDrawContext context(written.source.document);
+            for (int i = 0; i < int(written.source.pages.size()); ++i)
+            {
+                scienceText.append(context.extractText(i));
+            }
+        }
+        science.insert("text", scienceText);
+        report.insert("science", science);
+    }
     return report;
 }
 
