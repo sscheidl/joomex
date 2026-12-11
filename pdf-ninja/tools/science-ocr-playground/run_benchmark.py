@@ -5,8 +5,9 @@ Backends:
   cli       the Tesseract command line program (engine level, for quick parameter sweeps)
             --tesseract <bin> --tessdata <dir> --lang deu+eng --psm 3 [--scale 1.0] [--config key=value ...]
   pdfninja  the PDF Ninja test tool: the real export with OCR (level 2: words handed to the text layer), then the
-            text extracted from the written PDF with pdftotext -bbox (level 3) and the test tool's own extraction
-            --testtool <bin> [--profile standard|science|...]
+            text extracted from the written PDF with pdftotext -bbox (level 3), the test tool's own extraction and,
+            with --pdfjs, PDF.js
+            --testtool <bin> [--profile standard|science] [--pdfjs <node_modules/pdfjs-dist>]
 
     python run_benchmark.py --work <dir> --split test --name baseline --backend pdfninja --testtool <bin>
 
@@ -108,12 +109,22 @@ def run_pdfninja(page_pdf: Path, gt: dict, args) -> dict:
                           "box": [min(xs) * dpi / 72, (height_pt - max(ys)) * dpi / 72,
                                   max(xs) * dpi / 72, (height_pt - min(ys)) * dpi / 72]})
         extracted = pdftotext_words(out_pdf, height_pt, dpi)
+        pdfjs_items = None
+        if args.pdfjs:
+            js = subprocess.run(["node", str(Path(__file__).parent / "engines" / "pdfjs_text.mjs"), args.pdfjs,
+                                 str(out_pdf)], capture_output=True, text=True)
+            if js.returncode == 0:
+                pdfjs_items = []
+                for item in json.loads(js.stdout)["items"]:
+                    x0, y1 = item["x"] * dpi / 72, (height_pt - item["y"]) * dpi / 72
+                    pdfjs_items.append({"text": item["str"], "seq": len(pdfjs_items),
+                                        "box": [x0, y1 - max(item["h"], 1) * dpi / 72, x0 + item["w"] * dpi / 72, y1]})
         tool = subprocess.run([args.testtool, "text", str(out_pdf), "0"], capture_output=True, text=True, env=env)
         tool_text = json.loads(tool.stdout.strip().splitlines()[-1]).get("text", "") if tool.returncode == 0 else None
         if args.keep_pdf:
             target = Path(args.keep_pdf_dir) / (page_pdf.stem + ".pdf")
             target.write_bytes(out_pdf.read_bytes())
-    return {"words": words, "extracted": extracted, "toolText": tool_text, "seconds": seconds, "peakKiB": peak,
+    return {"words": words, "extracted": extracted, "pdfjs": pdfjs_items, "toolText": tool_text, "seconds": seconds, "peakKiB": peak,
             "ocrMilliseconds": report.get("ocrMilliseconds"), "fileSize": report.get("fileSize")}
 
 
@@ -134,6 +145,7 @@ def main() -> None:
     parser.add_argument("--testtool")
     parser.add_argument("--profile")
     parser.add_argument("--keep-pdf", action="store_true")
+    parser.add_argument("--pdfjs", help="pdfjs-dist folder (node_modules/pdfjs-dist) for a third extraction")
     args = parser.parse_args()
 
     bench = args.work / "bench" / args.split

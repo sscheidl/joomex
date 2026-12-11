@@ -89,9 +89,18 @@ def table_row(rng: random.Random, german: bool) -> list[Run]:
     return concat(n(f"{name} "), ion_runs, n(f" {value} "), unit_runs(rng))
 
 
+# Shares of the line kinds: expressions, prose with embedded expressions, prose, symbol sequences (rest: table rows).
+MIXES = {
+    "a": (0.34, 0.22, 0.30, 0.08),
+    "prose": (0.25, 0.20, 0.48, 0.03),   # run C: more prose, fewer symbol sequences (case errors in prose with "a")
+}
+MIX = MIXES["a"]
+
+
 def make_line(rng: random.Random) -> list[Run]:
+    expr, inline, prose, soup = MIX
     r = rng.random()
-    if r < 0.34:
+    if r < expr:
         # one to three expressions
         runs: list[Run] = []
         for i in range(rng.choices([1, 2, 3], [5, 3, 1])[0]):
@@ -102,17 +111,17 @@ def make_line(rng: random.Random) -> list[Run]:
         if rng.random() < 0.15:
             runs = concat(n(rng.choice(["a) ", "b) ", "1. ", "2. ", "(3) ", "c) "])), runs)
         return concat(runs)
-    if r < 0.56:
+    if r < expr + inline:
         # prose with embedded expressions (no benchmark templates)
         language = "de" if rng.random() < 0.6 else "en"
         left = prose_fragment(rng, language, (1, 7))
         right = prose_fragment(rng, language, (1, 7))
         middle = train_species(rng) if rng.random() < 0.7 else train_expression(rng, "math").runs
         return concat(n(left + " "), middle, n(" " + right))
-    if r < 0.86:
+    if r < expr + inline + prose:
         language = "de" if rng.random() < 0.6 else "en"
         return [n(prose_fragment(rng, language, (3, 14)))]
-    if r < 0.94:
+    if r < expr + inline + prose + soup:
         return symbol_soup(rng)
     return table_row(rng, rng.random() < 0.7)
 
@@ -136,7 +145,9 @@ def render_line(runs: list[Run], rng: random.Random) -> Image.Image:
     return image
 
 
-def _init(work: str) -> None:
+def _init(work: str, mix: str = "a") -> None:
+    global MIX
+    MIX = MIXES[mix]
     for language in ("de", "en"):
         _PROSE[language] = [p for p in corpus.prose(Path(work), language, "train") if paragraph_split(p) == "train"]
 
@@ -161,12 +172,13 @@ def main() -> None:
     parser.add_argument("--seed", type=int, default=7)
     parser.add_argument("--out", type=Path)
     parser.add_argument("--jobs", type=int, default=4)
+    parser.add_argument("--mix", choices=sorted(MIXES), default="a")
     args = parser.parse_args()
     out = args.out or args.work / "train-lines"
     out.mkdir(parents=True, exist_ok=True)
     corpus.fetch(args.work)
     tasks = [(i, args.seed, str(out)) for i in range(args.start, args.start + args.count)]
-    with mp.Pool(args.jobs, initializer=_init, initargs=(str(args.work),)) as pool:
+    with mp.Pool(args.jobs, initializer=_init, initargs=(str(args.work), args.mix)) as pool:
         for k, _ in enumerate(pool.imap_unordered(_job, tasks, chunksize=64)):
             if k % 5000 == 0:
                 print(k, flush=True)

@@ -71,9 +71,12 @@ def load(work: Path, split: str, name: str, level: str):
             layer = norm(" ".join(w["text"] for w in result["words"]))
             extracted = norm(" ".join(w["text"] for w in result["extracted"]))
             tool = norm(result.get("toolText") or "")
-            extraction.append((layer, extracted, tool))
+            pdfjs = norm(" ".join(w["text"] for w in result.get("pdfjs") or [])) if result.get("pdfjs") is not None else None
+            extraction.append((layer, extracted, tool, pdfjs))
         if level == "extracted":
             result = {"words": result.get("extracted", [])}
+        elif level == "pdfjs":
+            result = {"words": result.get("pdfjs") or []}
         pages.append((gt, result))
     return pages, seconds, peaks, extraction
 
@@ -81,37 +84,29 @@ def load(work: Path, split: str, name: str, level: str):
 def extraction_report(extraction):
     if not extraction:
         return None
-    layer_chars = sum(len(l) for l, _, _ in extraction)
-    pdftotext_edits = sum(Levenshtein.distance(l, e) for l, e, _ in extraction)
-    lost = 0
-    for layer, extracted, _ in extraction:
-        pool = list(extracted)
-        for ch in layer:
-            if ch.isspace():
-                continue
-            if ch in pool:
-                pool.remove(ch)
-            else:
-                lost += 1
-    tool_lost = 0
-    for layer, _, tool in extraction:
-        pool = list(tool)
-        for ch in layer:
-            if ch.isspace():
-                continue
-            if ch in pool:
-                pool.remove(ch)
-            else:
-                tool_lost += 1
-    return {"layerChars": layer_chars, "pdftotextEditsVsLayer": pdftotext_edits,
-            "pdftotextLostChars": lost, "pdfninjaLostChars": tool_lost}
+    from collections import Counter
+
+    def lost(layer: str, other: str | None) -> int | None:
+        """Characters of the layer (without white space) that the extraction does not contain (multiset)."""
+        if other is None:
+            return None
+        missing = Counter(c for c in layer if not c.isspace()) - Counter(c for c in other if not c.isspace())
+        return sum(missing.values())
+
+    def total(index: int):
+        values = [lost(item[0], item[index]) for item in extraction]
+        return None if any(v is None for v in values) else sum(values)
+
+    return {"layerChars": sum(len(item[0]) for item in extraction),
+            "pdftotextEditsVsLayer": sum(Levenshtein.distance(item[0], item[1]) for item in extraction),
+            "pdftotextLostChars": total(1), "pdfninjaLostChars": total(2), "pdfjsLostChars": total(3)}
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--work", required=True, type=Path)
     parser.add_argument("--split", default="test")
-    parser.add_argument("--level", choices=["layer", "extracted"], default="layer")
+    parser.add_argument("--level", choices=["layer", "extracted", "pdfjs"], default="layer")
     parser.add_argument("--out", type=Path)
     parser.add_argument("names", nargs="+")
     args = parser.parse_args()

@@ -41,7 +41,12 @@ open(f"{out}/list.train", "w").write("\n".join(files[n_eval:]) + "\n")
 print(f"{len(files)} packs, {n_eval} for evaluation")
 EOF2
 
-# 2. unicharset of the start model merged with the characters of the ground truth
+# 2. unicharset of the start model merged with the characters of the ground truth. With PROTO set (the
+# <run>/data/sci/sci.traineddata of an earlier run), that alphabet is kept, so a checkpoint of that run fits.
+if [ -n "${PROTO:-}" ]; then
+  mkdir -p "$OUT/data/$NAME"
+  cp "$PROTO" "$OUT/data/$NAME/$NAME.traineddata"
+else
 if [ ! -f "$OUT/start/$START.lstm" ]; then
   combine_tessdata -u "$BEST/$START.traineddata" "$OUT/start/$START." > /dev/null
 fi
@@ -63,10 +68,12 @@ cat "$LANGDATA/deu/deu.numbers" "$LANGDATA/eng/eng.numbers" | sort -u > "$OUT/nu
 mkdir -p "$OUT/data/$NAME"
 combine_lang_model --input_unicharset "$OUT/unicharset" --script_dir "$LANGDATA" --numbers "$OUT/numbers" \
   --puncs "$OUT/punc" --words "$OUT/wordlist" --output_dir "$OUT/data" --lang "$NAME" > "$OUT/combine.log" 2>&1
+fi
 
 # 4. training
 if [ -n "$CONTINUE" ]; then
-  FROM=(--continue_from "$CONTINUE")
+  # A checkpoint of another run: its stored learning rates are replaced by the given one.
+  FROM=(--continue_from "$CONTINUE" --reset_learning_rate)
 else
   FROM=(--continue_from "$OUT/start/$START.lstm" --old_traineddata "$BEST/$START.traineddata")
 fi

@@ -36,23 +36,19 @@ if(NOT _best_license_actual STREQUAL _best_license_sha256)
     message(FATAL_ERROR "Unexpected SHA-256 for the tessdata_best license text")
 endif()
 
-# First-party science model of the profile "Science & Technology": fine-tuned from tessdata_best deu (Apache-2.0)
-# with an extended alphabet, see docs/ADVANCED_OCR_DESIGN.md and tools/science-ocr-playground. It is not fetched
-# from tessdata. Place sci.traineddata into PDF_NINJA_OCR_MODELS_DIR before configuring, or set
-# PDF_NINJA_SCIENCE_MODEL_URL to a location that serves exactly this file. The SHA-256 below is checked either way.
-set(PDF_NINJA_SCIENCE_MODEL_SHA256 93ef08fc7e3e12787d0075e84a5ab256f4f2bcd44c971b8fa7270adf9cc86205)
-set(PDF_NINJA_SCIENCE_MODEL_URL "" CACHE STRING "Download location of sci.traineddata (checked against the pinned SHA-256)")
+# First-party science model of the profile "Science & Technology": fine-tuned from tessdata_best deu (Apache-2.0) with
+# an extended alphabet (docs/ADVANCED_OCR_DESIGN.md, tools/science-ocr-playground). It is part of this repository
+# (ocr-models/sci.traineddata, pinned in ocr-models.json; owner's decision of 2026-12-11) and copied next to the
+# downloaded models. The SHA-256 below must match ocr-models.json; it is checked on every configure.
+set(PDF_NINJA_SCIENCE_MODEL_SHA256 eba0e29ebb05ae7a323743a69bd8c9064ab23ecb720a1076d951801bea4d0524)
+set(_sci_source "${PROJECT_SOURCE_DIR}/ocr-models/sci.traineddata")
 set(_sci "${PDF_NINJA_OCR_MODELS_DIR}/sci.traineddata")
-if(NOT EXISTS "${_sci}" AND PDF_NINJA_SCIENCE_MODEL_URL)
-    file(DOWNLOAD "${PDF_NINJA_SCIENCE_MODEL_URL}" "${_sci}.part"
-         EXPECTED_HASH "SHA256=${PDF_NINJA_SCIENCE_MODEL_SHA256}" TLS_VERIFY ON TIMEOUT 90)
-    file(RENAME "${_sci}.part" "${_sci}")
+if(NOT EXISTS "${_sci_source}")
+    message(FATAL_ERROR "The science OCR model ${_sci_source} is missing.")
 endif()
-if(NOT EXISTS "${_sci}")
-    message(FATAL_ERROR "The science OCR model ${_sci} is missing. Place sci.traineddata (SHA-256 "
-                        "${PDF_NINJA_SCIENCE_MODEL_SHA256}) there or set PDF_NINJA_SCIENCE_MODEL_URL.")
-endif()
-file(SHA256 "${_sci}" _sci_actual)
+file(SHA256 "${_sci_source}" _sci_actual)
 if(NOT _sci_actual STREQUAL PDF_NINJA_SCIENCE_MODEL_SHA256)
-    message(FATAL_ERROR "Unexpected SHA-256 for the bundled science OCR model ${_sci}: ${_sci_actual}")
+    message(FATAL_ERROR "Unexpected SHA-256 for the science OCR model ${_sci_source}: ${_sci_actual}")
 endif()
+file(MAKE_DIRECTORY "${PDF_NINJA_OCR_MODELS_DIR}")
+configure_file("${_sci_source}" "${_sci}" COPYONLY)

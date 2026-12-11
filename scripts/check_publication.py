@@ -13,7 +13,10 @@ not depend on the archive's compression. The check imports each project's build.
   src/win/markup-ninja.ico) and of pdf-ninja/ (pdf-ninja/branding-assets.json; only assets/<name>.png|webp|jpg|ico),
   each with its SHA-256, a size cap of at most 1 MiB and a content signature that matches its suffix; the private
   deny-list still scans them
-* no file above 1 MiB unless it is such a verified vendor file
+* one exception for a first-party OCR model (owner's decision of 2026-12-11): pdf-ninja/ocr-models/sci.traineddata,
+  the science model of PDF Ninja, pinned with its SHA-256 and a size cap of at most 8 MiB in
+  pdf-ninja/ocr-models.json; its content must be a Tesseract traineddata file; the private deny-list still scans it
+* no file above 1 MiB unless it is such a verified vendor file or the approved OCR model
 * no local absolute paths (user profiles, home directories), no e-mail addresses except example/noreply domains
 * no credential-like strings (tokens, private keys)
 * no legacy-analysis raw data (case files, original source or target trees)
@@ -166,6 +169,53 @@ def branding_problem(name: str, data: bytes, entry: dict) -> str:
     want = BRANDING_TYPES[Path(name).suffix.lower()]
     if signature_type(data) != want:
         return f'content is not a {want} file'
+    if len(data) > entry['max_bytes']:
+        return f'larger than its cap of {entry["max_bytes"]} bytes'
+    if hashlib.sha256(data).hexdigest() != entry['sha256']:
+        return f'does not match its SHA-256 in {entry["manifest"]}'
+    return ''
+
+
+# ---------------------------------------------------------------- first-party OCR model (owner's decision of 2026-12-11)
+# The science model of PDF Ninja's profile "Science & Technology" (a fine-tuned tessdata_best model, Apache-2.0). Only
+# this one path is possible; the manifest pins its SHA-256 and a size cap.
+MODEL_MANIFEST = 'pdf-ninja/ocr-models.json'
+MODEL_PATHS = {'pdf-ninja/ocr-models/sci.traineddata'}
+MODEL_MAX_BYTES = 8 * 1024 * 1024
+
+
+def load_models(root: Path, findings: list[str]) -> dict[str, dict]:
+    manifest = root / MODEL_MANIFEST
+    if not manifest.is_file():
+        return {}
+    try:
+        entries = json.loads(manifest.read_text(encoding='utf-8'))['files']
+        if not isinstance(entries, dict):
+            raise ValueError('"files" is not an object')
+    except (ValueError, KeyError, TypeError) as error:
+        findings.append(f'{MODEL_MANIFEST}: not readable ({error})')
+        return {}
+    approved = {}
+    for name, entry in entries.items():
+        cap = entry.get('max_bytes') if isinstance(entry, dict) else None
+        if name not in MODEL_PATHS:
+            problem = 'path outside the approved OCR model scope'
+        elif not isinstance(entry, dict) or not isinstance(entry.get('sha256'), str) or not re.fullmatch(r'[0-9a-f]{64}', entry['sha256']):
+            problem = 'no valid sha256'
+        elif not isinstance(cap, int) or isinstance(cap, bool) or not 0 < cap <= MODEL_MAX_BYTES:
+            problem = f'max_bytes must be a whole number from 1 to {MODEL_MAX_BYTES}'
+        else:
+            approved[name] = dict(entry, manifest=MODEL_MANIFEST)
+            continue
+        findings.append(f'{MODEL_MANIFEST}: {name}: {problem}')
+    return approved
+
+
+def model_problem(data: bytes, entry: dict) -> str:
+    """Why the approved model file is not acceptable as it is, or ''. A traineddata file starts with the number of
+    its components (24 in Tesseract 5) and their 64-bit offsets."""
+    if len(data) < 4 + 24 * 8 or int.from_bytes(data[:4], 'little') != 24:
+        return 'content is not a Tesseract traineddata file'
     if len(data) > entry['max_bytes']:
         return f'larger than its cap of {entry["max_bytes"]} bytes'
     if hashlib.sha256(data).hexdigest() != entry['sha256']:
@@ -478,6 +528,7 @@ def main() -> int:
     vendor = vendor_hashes(root)
     findings: list[str] = []
     branding = load_branding(root, findings)
+    models = load_models(root, findings)
     files = repo_files(root)
     files = [name for name in files if (root / name).is_file()]   # tracked files deleted in the working tree are not published
     for name in files:
@@ -494,16 +545,23 @@ def main() -> int:
             if problem:
                 findings.append(f'{name}: approved branding asset: {problem}')
             approved = not problem
+        if name in models:
+            problem = model_problem(data, models[name])
+            if problem:
+                findings.append(f'{name}: approved OCR model: {problem}')
+            approved = not problem
         if is_binary(data) and not verified and not approved:
             findings.append(f'{name}: binary file outside verified vendor files')
-        if len(data) > MAX_BYTES and not verified:
+        if len(data) > MAX_BYTES and not verified and not (approved and name in models):
             findings.append(f'{name}: larger than {MAX_BYTES} bytes')
-        if approved and is_binary(data):     # first-party graphics: the private deny-list still applies
+        if approved and is_binary(data):     # first-party graphics and model: the private deny-list still applies
             scan_bytes(name, data, rules[len(GENERIC):], findings)
         elif not (verified and is_binary(data)):   # hash-pinned third-party binaries are not text-scanned
             scan_bytes(name, data, rules if not verified else rules[len(GENERIC):], findings)
     for name in sorted(set(branding) - set(files)):
         findings.append(f'{name}: listed in {branding[name]["manifest"]} but missing')
+    for name in sorted(set(models) - set(files)):
+        findings.append(f'{name}: listed in {MODEL_MANIFEST} but missing')
     if args.zip:
         # Archive membership comes from committed files only, and a package source that differs from HEAD cannot
         # vouch for an archive's identity (N18-3).
