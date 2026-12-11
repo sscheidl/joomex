@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: MIT
 // Compile with the pinned pure-rule portion of ocrengine.cpp and the Qt Core and Gui libraries.
 #include "ocrengine.h"
+#include <QElapsedTimer>
 #include <QImage>
 #include <QPainter>
+#include <QTransform>
 #include <iostream>
 
 using namespace pdfninja;
@@ -63,6 +65,55 @@ static void stroke(const char* label, bool left, bool right, bool second)
     std::cout << label << " => " << (arrow ? arrow->toUtf8().constData() : "(none)") << '\n';
 }
 
+static void unicodeAlignment(bool includeEmptySymbol)
+{
+    OcrCandidate word{ QStringLiteral("𝛥ΔTz"), QRect(0, 0, 46, 14), true, 80.0f };
+    word.symbols = {
+        { QStringLiteral("𝛥"), QRect(0, 0, 12, 14), 90.0f },
+        { QStringLiteral("Δ"), QRect(12, 0, 12, 14), 90.0f },
+        { QStringLiteral("T"), QRect(18, 0, 12, 14), 90.0f },
+        { QStringLiteral("z"), QRect(34, 0, 12, 14), 90.0f },
+    };
+    if (includeEmptySymbol)
+    {
+        word.symbols.push_back({ QString(), QRect(46, 0, 1, 1), 90.0f });
+    }
+    const bool accepted = normalizeScienceWord(word, {});
+    std::cout << "non-BMP with " << (includeEmptySymbol ? "an empty symbol" : "four scalar symbols")
+              << " => " << (accepted ? "accepted " : "rejected ") << word.text.toUtf8().constData() << '\n';
+}
+
+static void cropAndRotation()
+{
+    QImage gray(140, 50, QImage::Format_Grayscale8);
+    gray.fill(255);
+    {
+        QPainter ink(&gray);
+        ink.fillRect(0, 23, 112, 4, Qt::black);
+        ink.fillRect(108, 17, 4, 17, Qt::black);
+    }
+    const auto atEdge = arrowFromImage(gray, QRect(0, 17, 112, 18));
+    const auto onePixel = arrowFromImage(gray, QRect(0, 24, 1, 1));
+    const auto outside = arrowFromImage(gray, QRect(-5, -5, 1, 1));
+    const auto rotated = gray.transformed(QTransform().rotate(180));
+    const auto rotatedArrow = arrowFromImage(rotated, QRect(28, 15, 112, 18));
+    const auto vertical = gray.transformed(QTransform().rotate(90));
+    const auto verticalArrow = arrowFromImage(vertical, QRect(15, 0, 18, 112));
+    std::cout << "edge " << atEdge.value_or(QStringLiteral("none")).toUtf8().constData()
+              << ", one pixel " << onePixel.value_or(QStringLiteral("none")).toUtf8().constData()
+              << ", outside " << outside.value_or(QStringLiteral("none")).toUtf8().constData()
+              << ", 180 degrees " << rotatedArrow.value_or(QStringLiteral("none")).toUtf8().constData()
+              << ", 90 degrees " << verticalArrow.value_or(QStringLiteral("none")).toUtf8().constData() << '\n';
+
+    QImage large(4500, 2200, QImage::Format_Grayscale8);
+    large.fill(255);
+    QElapsedTimer timer;
+    timer.start();
+    const auto largeArrow = arrowFromImage(large, large.rect());
+    std::cout << "4500x2200 crop => " << largeArrow.value_or(QStringLiteral("none")).toUtf8().constData()
+              << " in " << timer.nsecsElapsed() / 1000000.0 << " ms\n";
+}
+
 int main()
 {
     greek(QStringLiteral("λmax"), QStringLiteral("lmax"));
@@ -85,4 +136,7 @@ int main()
     stroke("table T junction", false, true, false);
     stroke("table edges at both ends", true, true, false);
     stroke("two parallel strokes", false, false, true);
+    unicodeAlignment(false);
+    unicodeAlignment(true);
+    cropAndRotation();
 }

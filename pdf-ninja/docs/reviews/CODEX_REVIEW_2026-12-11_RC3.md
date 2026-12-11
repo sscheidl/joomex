@@ -30,6 +30,10 @@ Reviewed commit `52135742565a8f137b3d6bce5cb8e57af2f2d67a` on PR #77. Baseline `
 
 **MEASURED** — `pdf-ninja/src/core/ocrengine.cpp:184`, `:193`, `:205`. Feed two real glyphs modelled with 12×14 px boxes and six-pixel horizontal advance. In the rule harness, `ΔT` becomes `Δ` and `Fe³⁺` becomes `Fe³`. With disjoint boxes `ΔT` remains intact. `HNO₃` retains its ordinary-letter/subscript boundary with the same horizontal overlap. The harness demonstrates the loss at the selector boundary. The specific overlap was not attributed to an end-to-end OCR pair in the worksheet. Require stronger evidence of a single glyph or defer to both candidates when they show distinct glyph centres or ink components.
 
+### A3-L1 Symbol count can agree with UTF-16 length while the offsets disagree – Low
+
+**MEASURED** — `pdf-ninja/src/core/ocrengine.cpp:208`, `:216`, `:435`. Run the rule harness with `𝛥ΔTz`. Four one-scalar iterator records preserve the word because the five UTF-16 code units fail the size guard. Adding an empty iterator record makes the sizes equal. The overlap calculation chooses the `T` record for removal and deletes `Δ` from the word at the same numerical index. The resulting text is `𝛥Tz`. Filter empty records and track the UTF-16 span of each aligned symbol before editing, or keep the word untouched when the records cannot be aligned to the word. **NOT MEASURED** — Whether the bundled recognizers produce this mixed iterator shape on a page.
+
 ### A5-M1 A lone dash silently expands to all pages – Medium
 
 **MEASURED** — `pdf-ninja/src/app/mainwindow.cpp:692`, `:696`, `:713`, `:820`. In the CI dialog on a three-page file, empty text, `0`, `4` and `3-2` disable Continue. ` 1 - 2 ` and `1;3` enable it. `1–2`, a bare `–`, a bare `-` and `1,,2` also enable it. The parser normalizes the en dash, gives empty endpoints the bounds of the entire document and drops empty tokens. The user can start an unintended whole-document OCR job from the chosen-pages mode. Reject malformed or empty tokens and apply the requested en-dash policy consistently in validation and save.
@@ -74,6 +78,10 @@ Reviewed commit `52135742565a8f137b3d6bce5cb8e57af2f2d67a` on PR #77. Baseline `
 
 **MEASURED** — `score_results.py --split rc3test --level extracted rc2sci rc3sci` found 0.465% → 0% reading-order errors, 17.997% → 17.041% page CER in output order and one lost character in each release when comparing layer words with Poppler. This is the aggregate test of the extracted sequence. The individual geometry change and viewer highlighting were not isolated from the other RC3 changes.
 
+**MEASURED** — The follow-up ran the unchanged `run_benchmark.py --backend pdfninja --testtool <testtool> --jobs 6 --keep-pdf` on all 28 RC3 benchmark pages in each version and profile. The independent Standard result matched the CI GUI result byte for byte, including both split hashes above. All 28 sets of ordered word/box records matched between rc.2 and RC3. No page in either split acquired additional Poppler reading-order errors under the per-page scorer.
+
+**MEASURED** — The rule harness returned `→` for the cropped endpoint test touching the image edge and `←` after 180° rotation. A one-pixel box, a box outside the image, the 90° vertical version and a blank 4500×2200 crop returned no arrow. For a dense 47-line, 4,940-character page (`prose/page-006`), three alternating serial Science exports with `OMP_THREAD_LIMIT=1` recorded median `ocrMilliseconds` of 7,451 (rc.2) and 7,233 (RC3). The runs stayed in the same range. Cancelling the CI executable while it reported recognition on page 1 of a three-page Science job left the input hash unchanged and the output path empty.
+
 ### A6 – Publication and test results
 
 **MEASURED** — `python scripts/check_publication.py` scanned the full checkout, 645 tracked files and zero findings. `python pdf-ninja/tests/check_translations.py` found 204 translation keys, zero missing or unused entries and zero placeholder differences. `python -m unittest discover -s pdf-ninja/tools/science-ocr-playground/tests -v` passed 10 tests. Check logs for CI run 48886087519 showed successful QtTest and export-test steps. The CI status is separate from local reproduction.
@@ -88,7 +96,11 @@ Reviewed commit `52135742565a8f137b3d6bce5cb8e57af2f2d67a` on PR #77. Baseline `
 
 **MEASURED** — At target window footprints of 1366×768 and 1920×1080, the toolbar kept Open, Insert, Save As, Searchable PDF and OCR visible at Qt scale 1.0 and 1.5. The overflow button appeared at 1366×768 at both scales and at 1920×1080 at 1.5. At 1920×1080 at 1.0 the language control and zoom controls also fit in the bar. These are window-footprint checks with a per-process Qt scale factor.
 
-**MEASURED** — A page from the RC3 Science export contains two `H₂O` and five `pH` occurrences in Poppler UTF-8 output. Raw ASCII `H2O` had zero matches. Python `unicodedata.normalize("NFKC", text)` gave two `H2O` matches on the same extracted data. A second synthetic RC3 worksheet contains three extracted `NaOH` and one `pH`. Its printed `H₂O` was misread, so it was unsuitable for the normalization control.
+**MEASURED** — Drag page 2 to the top of the three-page two-column scan, then press Ctrl+Shift+E. The dialog selected current page 1 and the export added a layer only to the moved `HARBOR` page. The next OCR dialog defaulted to All pages. Pressing Delete while a mask was selected in the page view removed the mask and left the page count at two.
+
+**MEASURED** — The CI toolbar language switch changed the main menus from German to English and back in the same window. Clicking the main window language control while the OCR dialog was modal left the German dialog open. In a separate Qt 6.10.3 harness, the application’s three custom icons painted at least 263 pixels with alpha ≥128 at 32×32 px in both normal and disabled modes on a light and a dark palette. The disabled glyphs differed from their respective backgrounds by 111 and 99 levels of an 8-bit RGB channel.
+
+**MEASURED** — The two-viewer test used one PDF assembled without altering the pages from two CI Science exports. Poppler UTF-8 output contained two `H₂O`, six `pH`, three `NaOH` and zero ASCII `H2O`. Python `unicodedata.normalize("NFKC", text)` yielded two ASCII `H2O` matches. On the same PDF, the PDF.js 6.5.438 web viewer in local Edge displayed 2, 2, 6 and 3 matches respectively for `H2O`, `H₂O`, `pH` and `NaOH`. SumatraPDF 3.6.1 reported no match for `H2O`, highlighted `H₂O` on page 1, found `pH` on page 1 and `NaOH` on page 2. Selecting `H₂O` in PDF.js and dispatching its normal copy handler with an in-memory clipboard preserved U+2082 in a separate plain-text editor. This check did not modify the Windows clipboard.
 
 ## Reproduced measurements
 
@@ -111,12 +123,20 @@ Reviewed commit `52135742565a8f137b3d6bce5cb8e57af2f2d67a` on PR #77. Baseline `
 
 **MEASURED** — Both sets improved unit CER by about 0.5 percentage points and made fewer false Greek, root and arrow insertions. The gain transfers to these held-out pages, with a decline in correct Greek and script recognition in both sets. The position restrictions and the assumption that a taller endpoint is an arrowhead remain brittle on the independent cases in A2. The Windows dev run also differs from `ADVANCED_OCR_RC3.md:42` on absolute results, including three residual false roots where it lists zero and 90.6% exact RC3 table numbers where it lists 94.0%. The different runtime and regenerated inputs prevent attributing the differences to any one factor.
 
-**MEASURED** — The earlier generators produced 60 pages and 2,266 units (test seed 20261211), 60 pages and 2,261 units (test seed 20261213), 18 pages and 744 units (chem), 12 pages and 500 units (prose), and 18 pages and eight units (fp). The two earlier test sets have different page counts from the published 62 and 59.
+**MEASURED** — The follow-up reran all earlier sets with the two versions of the shared-Qt Windows testtool and the unchanged `run_benchmark.py --work <work> --split <set> --name <run> --backend pdfninja --testtool <testtool> --profile science --jobs 6`. `score_results.py --work <work> --split <set> --level layer <rc.2-run> <RC3-run>` accepted every full run manifest. Both releases shared the local dependency builds. The two test sets regenerated as 60 pages (2,266 units) and 60 pages (2,261 units), versus 62 and 59 in the earlier published runs. All comparisons below pair the same local inputs.
+
+| MEASURED set, pages | Prose CER % | Science CER % | Exact molecular formulas % | Exact ions % | False science symbols |
+|---|---:|---:|---:|---:|---:|
+| Test seed 20261211, 60 | 0.406 → 0.391 | 17.268 → 16.725 | 24.444 → 24.762 | 33.086 → 32.714 | 838 → 696 |
+| Test seed 20261213, 60 | 0.397 → 0.355 | 17.453 → 17.027 | 20.635 → 21.270 | 28.996 → 29.368 | 862 → 737 |
+| Chem, 18 | 0 → 0 | 14.580 → 13.727 | 34.091 → 34.091 | 26.582 → 27.848 | 179 → 146 |
+| Prose, 12 | 0.231 → 0.224 | NOT MEASURED | NOT MEASURED | NOT MEASURED | 22 → 20 |
+| FP, 18 | 10.345 → 10.345 | NOT MEASURED | NOT MEASURED | NOT MEASURED | 1 → 1 |
+
+**MEASURED** — The false-positive claim of one symbol in each version on `fp` reproduced. The first test seed lost 0.372 percentage points of exact ion matches, despite the overall reduction in false symbols. Its unauthorized-correction metric rose from 0/52 to 1/52. On `page-022` the reference ends in `H₃O` and both versions wrote `H₂O`. RC3 repaired the preceding real reaction arrow, so only RC3 matched the entire predefined plausible alternative. That metric change detects an incorrect result but does not show that the new rule changed the subscript or inferred what the equation should mean. The second seed stayed at 0/52.
 
 ## Not tested
 
 **NOT MEASURED** — Private publication deny-list unavailable.
 
-**NOT MEASURED** — Earlier `test`, `chem`, `prose` and `fp` OCR reruns were cut at the owner's request. Their generations completed. The RC3 false-positive count claimed for the older `fp` set remains unverified in this review.
-
-**NOT MEASURED** — A3 non-BMP and empty symbol iteration, crop edges and very large boxes, controlled OCR-only timing on a dense page and cancellation specifically between readings. A5 exhaustive shortcut and live language switching coverage, dark/light disabled icon verification, Delete in the page view and chosen page tracking after reordering. Phase B English Windows defaults, two independent viewer search/highlight results and paste to a separate editor. Viewer onboarding interrupted the automated searches, so the Unicode normalization evidence above is from extraction and an independent normalization control.
+**NOT MEASURED** — A3 whether the bundled Tesseract models produce the injected non-BMP/empty record combination and cancellation at the exact boundary between the two readings. A5 exhaustive shortcut, menu and theme coverage. Phase B English Windows system defaults and native clipboard transfer into an external Windows editor.
