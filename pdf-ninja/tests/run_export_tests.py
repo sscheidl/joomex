@@ -1102,6 +1102,100 @@ def t_ocr_replace_own_layer():
     return 'earlier layer kept by default; replaced once on request, in a normal and an anonymizing export'
 
 
+def every_object_stream(pdf: Path) -> dict[int, bytes]:
+    """Decoded data of EVERY stream object listed in the cross-reference data, reachable or not (qpdf reads objects
+    by number; a rewrite with qpdf would drop unreachable objects and hide them)."""
+    xref = run(['qpdf', '--show-xref', pdf]).stdout.decode('latin-1')
+    numbers = sorted({int(m) for m in re.findall(r'^(\d+)/\d+:', xref, re.M)})
+    out = {}
+    for number in numbers:
+        p = run(['qpdf', f'--show-object={number}', '--filtered-stream-data', pdf], check=False)
+        if p.returncode in (0, 3) and p.stdout:
+            out[number] = p.stdout
+    return out
+
+
+def utf16_hex(text: str) -> bytes:
+    """How the PDF4QT layer writes a word: UTF-16 code units in hex (upper case)."""
+    return ''.join(f'{ord(c):04X}' for c in text).encode()
+
+
+def t_ocr_shared_layer_cleanup():
+    """GPT-07: pages that share one PDF Ninja layer (a duplicated page) and are all recognized again must not leave the
+    old layer behind as an unreachable object; when only one sharer is stale, no sharer may keep a damaged layer."""
+    require('pdftotext', 'pdftoppm', 'qpdf')
+    source = scan_page_fixture('ocr-shared', FORMULA_LINES, [b''], dpi=300)
+    first, searchable = export('ocr-shared-first', [source.name], [{'source': 0, 'page': 0}], ocr=True)
+    assert first['ok'], first
+    old_words = [w['text'] for w in first['ocrWords']['0']]
+    duplicated, dup = export('ocr-shared-dup', [searchable], [{'source': 0, 'page': 0}] * 3)
+    assert duplicated['ok'], duplicated
+    assert all(tool('text', dup, i)['ownLayerCurrent'] for i in range(3)), 'duplicates should share a current layer'
+    # Marker: an old word that the science reading writes differently (old layer only).
+    science, _ = export('ocr-shared-probe', [source.name], [{'source': 0, 'page': 0}], ocr=True, ocrProfile='science')
+    new_words = {w['text'] for w in science['ocrWords']['0']}
+    markers = [utf16_hex(w) for w in old_words if w not in new_words]
+    assert markers, (old_words, new_words)
+    before = every_object_stream(dup)
+    assert sum(any(m in data for m in markers) for data in before.values()) == 1, 'the duplicates share one stream'
+
+    three = [{'source': 0, 'page': i} for i in range(3)]
+    mask_source = native_page('ocr-shared-mask', [b'BT /F1 28 Tf 40 250 Td (Beispieltext) Tj ET'])
+    runs = (('ocr-shared-normal', [dup], three),
+            ('ocr-shared-anon', [dup, mask_source], three + [{'source': 1, 'page': 0, 'masks': [[30, 230, 290, 280]]}]))
+    for name, sources, pages in runs:
+        result, out = export(name, sources, pages, ocr=True, ocrProfile='science', ocrReplaceOwn=True)
+        assert result['ok'] and result['ocrReplacedLayers'] == 3, result
+        streams = every_object_stream(out)
+        leftovers = [n for n, data in streams.items() if any(m in data for m in markers)]
+        assert not leftovers, (name, leftovers)
+        for i in range(3):
+            assert tool('text', out, i)['ownLayerCurrent'], (name, i)
+
+    # Retained and replaced together: page 3 is edited afterwards (a drawing added by an incremental update), so its
+    # layer is stale and recognized again; pages 1 and 2 keep the shared layer, which therefore has to stay complete.
+    # A pure incremental update of the written file (a qpdf rewrite would change every stream and make all layers stale).
+    original = dup.read_bytes()
+    page3 = re.search(rb'page 3: (\d+) (\d+) R', run(['qpdf', '--show-pages', dup]).stdout)
+    number, generation = int(page3.group(1)), int(page3.group(2))
+    body = re.findall(rb'\n%d %d obj\s*(.*?)\s*endobj' % (number, generation), original, re.S)[-1]
+    trailer = re.findall(rb'trailer\s*<<(.*?)>>\s*startxref\s*(\d+)', original, re.S)[-1]
+    size = int(re.search(rb'/Size\s+(\d+)', trailer[0]).group(1))
+    contents = re.search(rb'/Contents\s*\[(.*?)\]', body, re.S)
+    refs = re.findall(rb'\d+ \d+ R', contents.group(1))
+    draw = b'q 0 g 20 20 60 8 re f Q'
+    edited_body = body.replace(contents.group(0), b'/Contents [ ' + b' '.join(refs[:-1] + [b'%d 0 R' % size, refs[-1]]) + b' ]')
+    out = bytearray(original if original.endswith(b'\n') else original + b'\n')
+    offsets = {}
+    for num, gen, obj in ((number, generation, edited_body),
+                          (size, 0, b'<< /Length %d >>\nstream\n' % len(draw) + draw + b'\nendstream')):
+        offsets[num] = (len(out), gen)
+        out += b'%d %d obj\n' % (num, gen) + obj + b'\nendobj\n'
+    xref = len(out)
+    out += b'xref\n0 1\n0000000000 65535 f \n'
+    for num, (offset, gen) in sorted(offsets.items()):
+        out += b'%d 1\n%010d %05d n \n' % (num, offset, gen)
+    root = re.search(rb'/Root\s+(\d+ \d+ R)', trailer[0]).group(1)
+    out += b'trailer\n<< /Size %d /Root %s /Prev %d >>\nstartxref\n%d\n%%%%EOF\n' % (size + 1, root, int(trailer[1]), xref)
+    edited = FX / 'ocr-shared-edited.pdf'
+    edited.write_bytes(bytes(out))
+    states = [tool('text', edited, i) for i in range(3)]
+    assert [st['ownLayerCurrent'] for st in states] == [True, True, False] and states[2]['ownLayerStale'], states
+    mixed, mixed_out = export('ocr-shared-mixed', [edited.name], three, ocr=True)
+    # PDF4QT deletes the data stream of a layer it rewrites even when another page shares it: rewriting page 3 alone
+    # would leave pages 1 and 2 with a broken layer. PDF Ninja therefore recognizes all pages sharing the layer again.
+    assert mixed['ok'] and mixed['ocrPages'] == 3 and mixed['ocrStaleLayers'] == 1, mixed
+    assert mixed['ocrReplacedLayers'] == 2 and mixed['ocrCurrentLayers'] == 0, mixed
+    streams = every_object_stream(mixed_out)
+    # the standard reading writes the marker words again: exactly one layer per page, nothing left over
+    assert sum(any(m in data for m in markers) for data in streams.values()) == 3, 'one layer per page expected'
+    assert all(tool('text', mixed_out, i)['ownLayerCurrent'] for i in range(3)), 'layers not current after the export'
+    for i in (1, 2):
+        assert text(mixed_out, i) == text(dup, i), f'page {i} text changed'
+    return ('old shared layer gone after replacing all sharers (normal and anonymizing export); a stale sharer makes '
+            'all sharers be recognized again, each with its own complete layer')
+
+
 def qdf_update(qdf: bytes, objects: dict[int, bytes]) -> bytes:
     """Incremental update of an uncompressed file with a classic cross-reference table (qpdf --qdf)."""
     trailer = re.search(rb'trailer\s*<<(.*?)>>\s*startxref\s*(\d+)', qdf, re.S)
@@ -1238,6 +1332,7 @@ def main() -> int:
     record('O06', 'profile science: subscripts and superscripts as Unicode in the written layer', t_ocr_science_profile)
     record('O07', 'replacing an earlier PDF Ninja layer on request (normal and anonymizing export)',
            t_ocr_replace_own_layer)
+    record('O08', 'GPT-07: no orphaned old layer after replacing pages that share it', t_ocr_shared_layer_cleanup)
     record('R02', 'scan with invisible OCR text layer', t_r02)
     record('R03', 'native page: text, vectors, form XObject, annotations, field; document data (R07)', t_r03_r07)
     record('R03b', 'export without masks keeps document data', t_r03_normal)

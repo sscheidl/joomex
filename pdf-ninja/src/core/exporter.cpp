@@ -1536,7 +1536,7 @@ ExportResult buildExportDocument(const ExportJob& job, const ExportOptions& opti
         }
         if (options.searchable)
         {
-            ocrPreparation = prepareOcrForAnonymization(document, cancel, options.ocr.replaceOwnLayers);
+            ocrPreparation = prepareOcrLayers(document, cancel, options.ocr.replaceOwnLayers);
             if (cancel && cancel->load())
             {
                 result.cancelled = true;
@@ -1560,6 +1560,16 @@ ExportResult buildExportDocument(const ExportJob& job, const ExportOptions& opti
     }
     else
     {
+        if (options.searchable)
+        {
+            ocrPreparation = prepareOcrLayers(document, cancel, options.ocr.replaceOwnLayers);
+            if (cancel && cancel->load())
+            {
+                result.cancelled = true;
+                result.error = QObject::tr("Cancelled.");
+                return result;
+            }
+        }
         document = restoreOptionalContent(job, document, false);
     }
 

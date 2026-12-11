@@ -67,10 +67,13 @@ struct OcrPreparation
     QSet<int> blockedPages;   ///< stale layers whose content could not be separated safely
 };
 
-/// Remove stale OCR layers before anonymization discards the metadata used to verify ownership. With
-/// \p replaceOwnLayers, current PDF Ninja layers are removed as well, so the pages are recognized again.
-OcrPreparation prepareOcrForAnonymization(pdf::PDFDocument& document, const std::atomic_bool* cancel,
-                                          bool replaceOwnLayers = false);
+/// Remove the PDF Ninja layers that the export rewrites, before recognition: stale layers, with \p replaceOwnLayers also
+/// current ones, and every layer that shares an object with one of these (review GPT-07). Anonymizing exports need this
+/// before the metadata used to verify ownership is discarded; all searchable exports use it, so the layer writer never
+/// replaces a layer whose objects other pages still use. Old layer objects that no page references any more are
+/// removed. Layers that cannot be separated safely are only reported (blockedPages).
+OcrPreparation prepareOcrLayers(pdf::PDFDocument& document, const std::atomic_bool* cancel,
+                                bool replaceOwnLayers = false);
 
 /// Recognize the final page images and keep the original page graphics. Skipped: pages with a current PDF Ninja
 /// layer (unless \p settings asks to replace it), pages with 40 or more characters of their own text (unless listed in
