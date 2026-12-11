@@ -185,6 +185,10 @@ Seed 20261213: Standard also produced 1 of 52 "unauthorized corrections" (a drop
 into the textbook one); Science 0/52. Chem: exact formulas 25.6 → 38.4 % (+12.8 pp; the realistic set contains many
 formulas without subscripts that Standard already reads), equations 0 → 7.2 %, scientific CER −21 % relative.
 
+Numbers (very high priority for the owner): table number cells exact, 1.1.0 vs rc.2 Science – 96.9 → 94.5 % (seed
+20261211), 91.8 → 91.0 % (seed 20261213), 82.8 → 81.7 % (chem). The Science profile reads numbers slightly worse; a
+rule that keeps the standard reading for pure number words is a candidate for the next step (NOT MEASURED).
+
 ### Gates
 
 | Gate | rc.2 Science |
@@ -207,8 +211,8 @@ formulas without subscripts that Standard already reads), equations 0 → 7.2 %,
 | C3 combination and reading order | PASS | `combineReadings()` with 5 core tests; reading-order errors 0 on all sets |
 | C4 science-only false positives | PASS | fp pages 249 → 1; trade-off in character rates documented |
 | C5 re-evaluation | PASS (quality HOLD on the original desired targets) | tables above |
-| C6 regression/security/packaging | see `ADVANCED_OCR_TEST_REPORT.md` and the CI run in `ADVANCED_OCR_HANDOVER.md` | |
-| C7 Windows executable | see `ADVANCED_OCR_HANDOVER.md` | |
+| C6 regression/security/packaging | PASS | Linux: ctest 4/4, core 27/27, export 42/42, scoring 10/10; Windows CI run 48867768322 green (42/42 export tests, packaging checks); generic publication check 0 findings (private deny-list not available: NOT MEASURED) |
+| C7 Windows executable | PASS | `PDF-Ninja.exe` 1.2.0-rc.2, SHA-256 `7651b991…7944066`, 52,529,664 bytes (`ADVANCED_OCR_HANDOVER.md`) |
 
 ## Recommendations
 

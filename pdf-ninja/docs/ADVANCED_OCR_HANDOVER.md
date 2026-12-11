@@ -84,4 +84,17 @@ values above for the acceptance test, or the `SHA256SUMS.txt` of the run you dow
 |---|---|
 | Application version | 1.2.0-rc.2 (internal test build – not released) |
 | Branch / pull request | `claude/great-shannon-bi2ylm` / #77 (draft) |
-| Code commit | filled in after the CI run |
+| Code commit | `8b221ae` (CI builds the merge `8b39d63` = `5afcd25` + `8b221ae`); later commits change only documentation |
+| Build | GitHub Actions run 48867768322, `windows-2022`, MSVC, Release, triplet `x64-windows-static-release` |
+| Checks of that run | build, QtTest (core 27, gui, gui-hidpi), 42/42 export and anonymization tests (O01–O09), packaging checks without failure, smoke test with a standard and a science save (2 layers replaced) |
+| Executable | artifact `PDF-Ninja-1.2.0-rc.2-win-x64-internal` → `PDF-Ninja.exe` |
+| SHA-256 | `7651b991988fd97cf67144ebe0af9fcdc4c872e1e4647a187eb398b287944066` |
+| Size | 52,529,664 bytes |
+| Science model | unchanged: `ocr-models/sci.traineddata`, SHA-256 `9d58df108a3e838d38b4…` |
+| Corresponding source | artifact `PDF-Ninja-1.2.0-rc.2-corresponding-source`, SHA-256 `cfcd2d8d18a397180b7a135437fd9ee65af7975e53fb0ff47c4b51c190600409` |
+| rc.1 for comparison | run 48820539770, SHA-256 `71c4a0ce…c033b` (artifacts expire 14 days after their run) |
+| Windows tested | GitHub runner image `windows-2022` only |
+
+What to compare first in the acceptance test: Standard and Science on the same file; numbers in tables and
+calculations (Science reads table numbers slightly less often exactly: 94.5 % instead of 96.9 % on the synthetic test
+set); copied formulas; a search for `H2O` (finds Standard's text, not Science's `H₂O`).
