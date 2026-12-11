@@ -1196,6 +1196,61 @@ def t_ocr_shared_layer_cleanup():
             'all sharers be recognized again, each with its own complete layer')
 
 
+def forged_layer_page(name: str, text_stream: bytes, hash_of: bytes | None = None) -> Path:
+    """A scan-like page (an image) plus a foreign text stream, with PDF4QT layer metadata in /PieceInfo that claims the
+    stream as an own OCR layer: ContentHash = SHA-256 of `hash_of` (default: the stream itself), a font key."""
+    pdf = make_fixtures.PDF()
+    catalog, page_tree = pdf.reserve(), pdf.reserve()
+    font = make_fixtures.helvetica(pdf)
+    w = h = 200
+    grey = bytes(255 if (x // 10 + y // 10) % 7 else 0 for y in range(h) for x in range(w))
+    image = pdf.add(pdf.stream(f'/Type /XObject /Subtype /Image /Width {w} /Height {h} /ColorSpace /DeviceGray '
+                               f'/BitsPerComponent 8'.encode(), grey))
+    scan = pdf.add(pdf.stream(b'', b'q 400 0 0 400 0 0 cm /Im0 Do Q'))
+    layer = pdf.add(pdf.stream(b'', text_stream))
+    digest = hashlib.sha256(text_stream if hash_of is None else hash_of).hexdigest()
+    private = (f'<< /Version 1 /ContentHash ({digest}) /Contents {layer} 0 R /FontKey /F1 /PageFingerprint (00) >>')
+    page = pdf.add(f'<< /Type /Page /Parent {page_tree} 0 R /MediaBox [0 0 400 400] /Resources << /XObject << /Im0 '
+                   f'{image} 0 R >> /Font << /F1 {font} 0 R >> >> /Contents [{scan} 0 R {layer} 0 R] /PieceInfo << '
+                   f'/PDF4QT_OCR << /LastModified (D:20261211000000) /Private {private} >> >> >>'.encode())
+    make_fixtures.page_tree(pdf, [page], page_tree)
+    pdf.set(catalog, f'<< /Type /Catalog /Pages {page_tree} 0 R >>'.encode())
+    path = FX / f'{name}.pdf'
+    path.write_bytes(pdf.serialize(catalog))
+    return path
+
+
+def t_ocr_forged_layer():
+    """GPT-08: layer metadata is not authenticated (a SHA-256 only binds it to a stream). A crafted file that claims
+    VISIBLE text as a PDF Ninja layer must not make PDF Ninja remove that text: the page is left as it is and named in
+    a warning, with and without "recognize again". A truly invisible foreign text layer with matching metadata cannot be
+    told apart from an own layer and may be replaced; the visible page stays the same."""
+    require('pdftotext', 'pdftoppm')
+    visible = b'BT /F1 24 Tf 40 120 Td (STEMPEL GEPRUEFT) Tj ET'
+    cases = {
+        'no-tr': (visible, None, True),                                                       # mode 0: visible
+        'after-q': (b'q BT 3 Tr /F1 24 Tf 40 160 Td (x) Tj ET Q ' + visible, None, True),       # Q restores mode 0
+        'clip': (b'q BT 7 Tr /F1 24 Tf 40 120 Td (STEMPEL GEPRUEFT) Tj ET Q', None, True),      # not mode 3
+        'wrong-hash': (b'q BT 3 Tr /F1 24 Tf 40 120 Td (STEMPEL GEPRUEFT) Tj ET Q', b'other', True),
+        'invisible': (b'q BT 3 Tr /F1 24 Tf 40 120 Td (STEMPEL GEPRUEFT) Tj ET Q', None, False),
+    }
+    pages = [{'source': 0, 'page': 0}]
+    for name, (stream, hash_of, kept) in cases.items():
+        source = forged_layer_page(f'ocr-forged-{name}', stream, hash_of)
+        before = text(source)
+        for replace in (False, True):
+            result, out = export(f'ocr-forged-{name}-{replace}', [source.name], pages, ocr=True, ocrReplaceOwn=replace)
+            assert result['ok'], (name, replace, result)
+            assert render(source, 1, 50, f'forged-{name}') == render(out, 1, 50, f'forged-{name}-{replace}'), \
+                (name, replace, 'visible page changed')
+            if kept:
+                assert 'STEMPEL GEPRUEFT' in text(out) and text(out).count('STEMPEL') == before.count('STEMPEL'), \
+                    (name, replace, text(out))
+                if name != 'wrong-hash':
+                    assert any('could not be safely replaced' in w for w in result['warnings']), (name, replace, result)
+    return 'visible text claimed by forged metadata kept (no Tr, after Q, clip mode, wrong hash) and reported'
+
+
 def qdf_update(qdf: bytes, objects: dict[int, bytes]) -> bytes:
     """Incremental update of an uncompressed file with a classic cross-reference table (qpdf --qdf)."""
     trailer = re.search(rb'trailer\s*<<(.*?)>>\s*startxref\s*(\d+)', qdf, re.S)
@@ -1333,6 +1388,7 @@ def main() -> int:
     record('O07', 'replacing an earlier PDF Ninja layer on request (normal and anonymizing export)',
            t_ocr_replace_own_layer)
     record('O08', 'GPT-07: no orphaned old layer after replacing pages that share it', t_ocr_shared_layer_cleanup)
+    record('O09', 'GPT-08: forged layer metadata cannot make PDF Ninja remove visible text', t_ocr_forged_layer)
     record('R02', 'scan with invisible OCR text layer', t_r02)
     record('R03', 'native page: text, vectors, form XObject, annotations, field; document data (R07)', t_r03_r07)
     record('R03b', 'export without masks keeps document data', t_r03_normal)

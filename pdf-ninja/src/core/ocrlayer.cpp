@@ -8,6 +8,7 @@
 #include "pdfdocumentbuilder.h"
 #include "pdfobjectutils.h"
 #include "pdfocrtextlayerwriter.h"
+#include "pdfparser.h"
 #include "pdfpage.h"
 
 #include <algorithm>
@@ -78,14 +79,87 @@ static pdf::PDFOCRTextLayerWriter::PageRequest makePageRequest(int index, const 
     return { index, std::move(page), {} };
 }
 
+// Review GPT-08: PDF4QT recognizes its own layer by metadata (SHA-256 of the stream, a font key) and by the form of
+// the stream: only text operators, and every "Tr" sets mode 3. Text shown before any "Tr", or after a "Q" that
+// restores the visible mode, passes that test although it is VISIBLE - a crafted file can thereby make the layer writer
+// remove visible text. A hash binds the metadata to the stream; it proves nothing about who wrote it. Before PDF Ninja
+// removes or replaces a layer, the stream must therefore show every text in mode 3, following the mode through q/Q
+// from the visible default (mode 0).
+static bool showsOnlyInvisibleTextStrictly(const QByteArray& content)
+{
+    try
+    {
+        pdf::PDFLexicalAnalyzer analyzer(content.constBegin(), content.constEnd());
+        std::vector<int> saved;
+        int mode = 0;
+        pdf::PDFLexicalAnalyzer::Token previous;
+        bool hasText = false;
+        while (true)
+        {
+            const pdf::PDFLexicalAnalyzer::Token token = analyzer.fetch();
+            if (token.type == pdf::PDFLexicalAnalyzer::TokenType::EndOfFile)
+            {
+                break;
+            }
+            if (token.type == pdf::PDFLexicalAnalyzer::TokenType::Command)
+            {
+                const QByteArray command = token.data.toByteArray();
+                if (command == "q")
+                {
+                    saved.push_back(mode);
+                }
+                else if (command == "Q")
+                {
+                    if (saved.empty())
+                    {
+                        return false;
+                    }
+                    mode = saved.back();
+                    saved.pop_back();
+                }
+                else if (command == "Tr")
+                {
+                    mode = previous.type == pdf::PDFLexicalAnalyzer::TokenType::Integer ? previous.data.toInt() : -1;
+                }
+                else if (command == "Tj" || command == "TJ" || command == "'" || command == "\"")
+                {
+                    if (mode != 3)
+                    {
+                        return false;
+                    }
+                    hasText = true;
+                }
+            }
+            previous = token;
+        }
+        return hasText && saved.empty();
+    }
+    catch (const pdf::PDFException&)
+    {
+        return false;
+    }
+}
+
+// A PDF Ninja layer that may be removed or replaced: PDF4QT's own checks, and the stricter invisibility check above.
+static bool isRemovableOwnLayer(const pdf::PDFDocument& document, const pdf::PDFOCRTextLayerWriter::LayerInfo& layer)
+{
+    if (!layer.isContentOwn)
+    {
+        return false;
+    }
+    const pdf::PDFObject& object = document.getObjectByReference(layer.contentReference);
+    return object.isStream() && showsOnlyInvisibleTextStrictly(document.getDecodedStream(object.getStream()));
+}
+
 // The objects of a verified own layer: its text content stream, its data stream and its isolation streams.
 static void collectOwnLayerObjects(const pdf::PDFDocument& document, int index, std::set<pdf::PDFObjectReference>& objects)
 {
     const auto layer = pdf::PDFOCRTextLayerWriter::readLayerInfo(&document, index);
-    if (layer.isContentOwn)
+    if (!isRemovableOwnLayer(document, layer))
     {
-        objects.insert(layer.contentReference);
+        return;
     }
+    objects.insert(layer.contentReference);
     if (layer.isDataOwn)
     {
         objects.insert(layer.dataReference);
@@ -212,7 +286,7 @@ OcrPreparation prepareOcrLayers(pdf::PDFDocument& document, const std::atomic_bo
         {
             continue;
         }
-        if (layer.isContentOwn)
+        if (isRemovableOwnLayer(document, layer))
         {
             if (!builder)
             {
@@ -286,7 +360,7 @@ QString addOcrLayers(std::shared_ptr<pdf::PDFDocument>& document, const QList<in
         {
             ++run.staleLayerPages;
             // An editor can merge the old layer into page content. Warn instead of adding a second text layer there.
-            if (!pdf::PDFOCRTextLayerWriter::readLayerInfo(document.get(), index).isContentOwn)
+            if (!isRemovableOwnLayer(*document, pdf::PDFOCRTextLayerWriter::readLayerInfo(document.get(), index)))
             {
                 run.unreplaceablePages.insert(index);
                 continue;
