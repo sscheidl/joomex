@@ -1,5 +1,23 @@
 # Changelog
 
+## 1.2.0 – 2026-12-12
+
+Release of the test builds 1.2.0-rc.1 to rc.4 (details below):
+
+* New recognition profile **Science & Technology** for the searchable export: German and English text with chemical
+  formulas, ionic charges, subscripts and superscripts as Unicode, reaction and equilibrium arrows, Greek letters,
+  operators and units. A first-party model fine-tuned from tessdata_best German, combined with the standard models;
+  nothing is corrected by chemical knowledge. Offline, embedded in the EXE. Preselected in the dialog.
+* **Standard** is unchanged (the recognizer of 1.1.0).
+* The searchable export asks for the pages (all, the current page, page numbers), the profile and whether pages PDF
+  Ninja already made searchable are recognized again.
+* Security and integrity (also present in 1.1.0): forged layer metadata can no longer make PDF Ninja remove visible
+  text (GPT-08); pages sharing one PDF Ninja layer no longer leave orphaned or damaged layers (GPT-07, A1-H1).
+* Interface: tool bar with insert pages, searchable PDF, OCR, rotate left/right and EN/DE; German interface; cut, copy
+  and paste of pages and further keyboard shortcuts; new icons.
+* Reviewed independently (rc.1, rc.3 and the re-check of rc.4); Windows CI with 43 export tests. Acceptance on the
+  school computer is pending.
+
 ## 1.2.0-rc.4 – 2026-12-12 – internal test build (not released)
 
 Corrections after the independent review of rc.3 (`docs/ADVANCED_OCR_RC4.md`):
