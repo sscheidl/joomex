@@ -12,7 +12,6 @@
 #include "pdfpage.h"
 
 #include <algorithm>
-#include <map>
 #include <set>
 #include <cmath>
 
@@ -205,48 +204,22 @@ static void removeUnreachableLayerObjects(std::shared_ptr<pdf::PDFDocument>& doc
     document = std::make_shared<pdf::PDFDocument>(builder.build());
 }
 
-// Review GPT-07, follow-up: when PDF4QT replaces or removes a layer, it deletes the layer's data stream without asking
-// whether another page uses it, and it keeps a content stream that another page of the original document uses. A
-// duplicated page shares the layer of its original, so rewriting one of them would damage the layer metadata of the
-// other. Pages whose layers share an object are therefore rewritten together: starting from \p pages, the result adds
-// every page whose layer metadata names one of the same content or data objects (also through further pages).
-static std::set<int> withPagesSharingLayers(const pdf::PDFDocument& document, std::set<int> pages)
+// Review GPT-07 and RC3 A1-H1: duplicated pages share the layer objects of their original. When PDF4QT replaces or
+// removes the layer of one page, it deletes the layer's data stream (and some isolation streams) without asking whether
+// another page uses it. The objects of the rewritten layers are therefore put back with their original content before
+// the builder finishes; a rewritten page refers only to new objects, so the pages that still share the old ones keep
+// exactly the layer they had. removeUnreachableLayerObjects() then deletes what no page uses any more.
+static void restoreLayerObjects(pdf::PDFDocumentBuilder& builder, const pdf::PDFDocument& original,
+                                const std::set<pdf::PDFObjectReference>& layerObjects)
 {
-    std::map<pdf::PDFObjectReference, std::set<int>> users;
-    for (int index = 0; index < int(document.getCatalog()->getPageCount()); ++index)
+    for (const pdf::PDFObjectReference& reference : layerObjects)
     {
-        const auto layer = pdf::PDFOCRTextLayerWriter::readLayerInfo(&document, index);
-        if (!layer.isPresent)
-        {
-            continue;
-        }
-        for (const pdf::PDFObjectReference& reference : { layer.contentReference, layer.dataReference })
-        {
-            if (reference.isValid())
-            {
-                users[reference].insert(index);
-            }
-        }
+        builder.setObject(reference, original.getObjectByReference(reference));
     }
-    for (bool changed = true; changed;)
-    {
-        changed = false;
-        for (const auto& [reference, sharing] : users)
-        {
-            if (sharing.size() > 1 && std::any_of(sharing.begin(), sharing.end(), [&pages](int i) { return pages.count(i); }))
-            {
-                for (const int i : sharing)
-                {
-                    changed = pages.insert(i).second || changed;
-                }
-            }
-        }
-    }
-    return pages;
 }
 
-// Pages whose PDF Ninja layer will be rewritten (removed or replaced) when nothing is shared: stale layers, and with
-// \p replaceOwnLayers also current ones (only those of \p scope, when set).
+// Pages whose PDF Ninja layer will be rewritten (removed or replaced): stale layers, and with \p replaceOwnLayers also
+// current ones (only those of \p scope, when set). Pages that share a layer with one of these are not rewritten with it.
 static std::set<int> pagesToRewrite(const pdf::PDFDocument& document, bool replaceOwnLayers,
                                     const std::optional<QSet<int>>& scope)
 {
@@ -270,7 +243,7 @@ OcrPreparation prepareOcrLayers(pdf::PDFDocument& document, const std::atomic_bo
     OcrPreparation preparation;
     std::unique_ptr<pdf::PDFDocumentBuilder> builder;
     const auto* catalog = document.getCatalog();
-    const std::set<int> rewrite = withPagesSharingLayers(document, pagesToRewrite(document, replaceOwnLayers, pages));
+    const std::set<int> rewrite = pagesToRewrite(document, replaceOwnLayers, pages);
     std::set<pdf::PDFObjectReference> layerObjects;
     for (const int index : rewrite)
     {
@@ -304,6 +277,7 @@ OcrPreparation prepareOcrLayers(pdf::PDFDocument& document, const std::atomic_bo
     }
     if (builder && !(preparation.refreshPages.isEmpty() && preparation.replacedPages.isEmpty()))
     {
+        restoreLayerObjects(*builder, document, layerObjects);
         auto built = std::make_shared<pdf::PDFDocument>(builder->build());
         removeUnreachableLayerObjects(built, layerObjects);
         document = *built;
@@ -322,9 +296,7 @@ QString addOcrLayers(std::shared_ptr<pdf::PDFDocument>& document, const QList<in
     std::set<int> replacedPages; // current own layers recognized again on request
     PageDrawContext context(document);
     const pdf::PDFCatalog* catalog = document->getCatalog();
-    // Current layers that share objects with a layer rewritten in this run are recognized again too (GPT-07).
-    const std::set<int> rewrite =
-        withPagesSharingLayers(*document, pagesToRewrite(*document, settings.replaceOwnLayers, settings.pages));
+    const std::set<int> rewrite = pagesToRewrite(*document, settings.replaceOwnLayers, settings.pages);
     std::vector<pdf::PDFOCRTextLayerWriter::PageRequest> requests;
     std::unique_ptr<OcrEngine> ocr;
     for (int index = 0; index < int(catalog->getPageCount()); ++index)
@@ -339,8 +311,8 @@ QString addOcrLayers(std::shared_ptr<pdf::PDFDocument>& document, const QList<in
             continue;
         }
         const bool refreshing = preparation.refreshPages.contains(index) || preparation.replacedPages.contains(index);
-        // Pages outside the chosen pages keep what they have; a layer removed above (stale, or shared with a rewritten
-        // one) is recognized again in any case, so no page loses its text.
+        // Pages outside the chosen pages keep what they have, also when they share a layer with a chosen page; a stale
+        // layer removed above is recognized again in any case, so no page loses its text.
         const bool chosen = settings.pages && settings.pages->contains(index);
         if (settings.pages && !chosen && !refreshing && !rewrite.count(index))
         {
@@ -352,7 +324,7 @@ QString addOcrLayers(std::shared_ptr<pdf::PDFDocument>& document, const QList<in
         // dropped below. A PDF Ninja layer that no longer matches its page is recognized again and replaced by the
         // writer (review finding M5).
         PageDrawContext::ExistingText existing = context.analyzeExistingText(index);
-        if (existing.ownLayerCurrent && !settings.replaceOwnLayers && !rewrite.count(index))
+        if (existing.ownLayerCurrent && !rewrite.count(index))
         {
             ++run.currentLayerPages;
             continue;
@@ -502,6 +474,7 @@ QString addOcrLayers(std::shared_ptr<pdf::PDFDocument>& document, const QList<in
         {
             return QObject::tr("Some recognized pages could not be made searchable.");
         }
+        restoreLayerObjects(builder, *document, layerObjects);
         if (!pdf::PDFOCRTextLayerWriter::removeConformanceDeclaration(&builder, document.get()))
         {
             return QObject::tr("The PDF conformance declaration could not be updated for the searchable export.");

@@ -49,8 +49,8 @@ struct OcrSettings
     bool replaceOwnLayers = false;
     /// Pages (indices in the exported document) to recognize; unset: all pages. Pages chosen here are recognized also
     /// when they hold 40 or more characters of their own text (words over that text are still dropped). Pages outside
-    /// keep what they have, except that stale PDF Ninja layers are always refreshed and layers that share objects with
-    /// a rewritten layer are rewritten with it (review GPT-07).
+    /// keep what they have, also when they share a layer with a chosen page (a duplicated page, RC3 A1-H1); only stale
+    /// PDF Ninja layers are always refreshed.
     std::optional<QSet<int>> pages;
 };
 
@@ -74,9 +74,9 @@ struct OcrPreparation
 };
 
 /// Remove the PDF Ninja layers that the export rewrites, before recognition: stale layers, with \p replaceOwnLayers also
-/// current ones (of \p pages only, when set), and every layer that shares an object with one of these (review GPT-07). Anonymizing exports need this
-/// before the metadata used to verify ownership is discarded; all searchable exports use it, so the layer writer never
-/// replaces a layer whose objects other pages still use. Old layer objects that no page references any more are
+/// current ones (of \p pages only, when set). Anonymizing exports need this before the metadata used to verify ownership
+/// is discarded; all searchable exports use it. A page that shares its layer with a rewritten page and is not rewritten
+/// itself keeps that layer, with all its objects, unchanged. Old layer objects that no page references any more are
 /// removed. Layers that cannot be separated safely are only reported (blockedPages).
 OcrPreparation prepareOcrLayers(pdf::PDFDocument& document, const std::atomic_bool* cancel,
                                 bool replaceOwnLayers = false, const std::optional<QSet<int>>& pages = std::nullopt);
