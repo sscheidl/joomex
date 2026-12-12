@@ -400,10 +400,6 @@ private slots:
     void scienceWordChecks()
     {
         const auto sym = [](const char* t, int x, int w, float c = 90.0f) { return OcrSymbol{ QString::fromUtf8(t), QRect(x, 100, w, 30), c }; };
-        OcrCandidate std1{ QStringLiteral("pH"), QRect(100, 100, 40, 30), true, 80.0f, 0, { sym("p", 100, 18), sym("H", 120, 20) } };
-        OcrCandidate rho{ QStringLiteral("ρH"), QRect(100, 100, 40, 30), true, 80.0f, 0, { sym("ρ", 100, 18), sym("H", 120, 20) } };
-        QVERIFY(normalizeScienceWord(rho, { &std1 }));
-        QCOMPARE(rho.text, QStringLiteral("pH"));
         OcrCandidate delta{ QStringLiteral("Lδsung"), QRect(100, 100, 90, 30), true, 80.0f, 0, {} };
         QVERIFY(!normalizeScienceWord(delta, {}));
         for (const char* ok : { "σ-Bindung", "β-Carotin", "μmol", "ΔH", "Hδ⁺", "Clδ⁻", "λ", "ρ(H₂O)" })
@@ -436,6 +432,232 @@ private slots:
                  QStringLiteral("37,5"));
         QCOMPARE(joined(combineReadings({ word("10", 100, 40, 0, 70) }, { word("10⁻⁴", 100, 55, 0, 70) })),
                  QStringLiteral("10⁻⁴"));
+    }
+
+    /// A word whose characters stand \p advance pixels apart, each in a box of 12 × 14 pixels.
+    static OcrCandidate spelled(const QString& text, int advance = 12, float confidence = 80.0f)
+    {
+        OcrCandidate w{ text, QRect(0, 0, int(text.size() - 1) * advance + 12, 14), true, confidence, 0, {} };
+        for (qsizetype i = 0; i < text.size(); ++i)
+        {
+            w.symbols.push_back({ QString(text.at(i)), QRect(int(i) * advance, 0, 12, 14), 90.0f });
+        }
+        return w;
+    }
+
+    /// RC4 (review RC3 A2-H1): a printed Greek letter next to a Latin one stays. The Latin reading of the standard
+    /// model alone does not change it; that model has no Greek letters.
+    void printedGreekStaysNextToLatin()
+    {
+        const std::pair<const char*, const char*> cases[] = { { "pKα", "pKa" }, { "αKG", "aKG" }, { "εr", "er" },
+                                                              { "λmax", "lmax" }, { "nπ*", "np*" }, { "Hδ+", "Hd+" } };
+        for (const auto& [printed, fallback] : cases)
+        {
+            const QString text = QString::fromUtf8(printed);
+            const OcrCandidate standard = spelled(QString::fromUtf8(fallback));
+            OcrCandidate science = spelled(text);
+            QVERIFY2(normalizeScienceWord(science, { &standard }), printed);
+            QCOMPARE(science.text, text);
+            QCOMPARE(joined(combineReadings({ standard }, { spelled(text) })), text);
+        }
+        // The science model wrote both letters for the one glyph, the standard model the Latin one: "(aq)".
+        OcrCandidate standard{ QStringLiteral("(aq)"), QRect(0, 0, 48, 14), true, 80.0f, 0,
+                               { { QStringLiteral("("), QRect(0, 0, 6, 14), 99.0f }, { QStringLiteral("a"), QRect(8, 0, 12, 14), 99.0f },
+                                 { QStringLiteral("q"), QRect(22, 0, 12, 14), 99.0f }, { QStringLiteral(")"), QRect(36, 0, 6, 14), 99.0f } } };
+        OcrCandidate state = standard;
+        state.text = QStringLiteral("(αaq)");
+        state.symbols.insert(state.symbols.begin() + 1, { QStringLiteral("α"), QRect(8, 0, 12, 14), 90.0f });
+        QVERIFY(normalizeScienceWord(state, { &standard }));
+        QCOMPARE(state.text, QStringLiteral("(aq)"));
+    }
+
+    /// RC4 (review RC3 A2-H1): where the page shows the Latin letter (the glyph matches the same letter in prose of this
+    /// page), a misread Greek letter becomes that letter: pH read as ρH. Where it shows another glyph, ρ stays.
+    void pageImageDecidesBetweenGreekAndLatin()
+    {
+        QImage page(400, 200, QImage::Format_Grayscale8);
+        page.fill(255);
+        const auto drawP = [&page](int x, int y)
+        {
+            QPainter p(&page);
+            p.fillRect(x, y, 4, 30, Qt::black);
+            p.setPen(QPen(Qt::black, 4));
+            p.drawEllipse(QRect(x + 2, y + 2, 14, 16));
+        };
+        const auto drawRho = [&page](int x, int y)
+        {
+            QPainter p(&page);
+            p.setPen(QPen(Qt::black, 3));
+            p.drawEllipse(QRect(x + 4, y + 2, 12, 14));
+            p.drawLine(x + 4, y + 10, x + 1, y + 28);
+        };
+        // Prose with two p between lowercase letters ("oppo").
+        const auto sym = [](const char* t, int x, int y) { return OcrSymbol{ QString::fromUtf8(t), QRect(x, y, 19, 31), 99.0f }; };
+        drawP(40, 20);
+        drawP(60, 20);
+        const OcrCandidate prose{ QStringLiteral("oppo"), QRect(20, 20, 80, 31), true, 96.0f, 0,
+                                  { sym("o", 20, 20), sym("p", 40, 20), sym("p", 60, 20), sym("o", 80, 20) } };
+        drawP(40, 100);
+        drawRho(140, 100);
+        const auto quantity = [&sym](const char* first, int x, float confidence)
+        {
+            return OcrCandidate{ QString::fromUtf8(first) + QLatin1Char('H'), QRect(x, 100, 40, 31), false, confidence, x,
+                                 { sym(first, x, 100), sym("H", x + 20, 100) } };
+        };
+        const std::vector<OcrCandidate> standard{ prose, quantity("p", 40, 80), quantity("p", 140, 80) };
+        const std::vector<OcrCandidate> science{ prose, quantity("ρ", 40, 80), quantity("ρ", 140, 80) };
+        const PageEvidence evidence(page, standard, science);
+        QVERIFY(evidence.showsLetter(QRect(40, 100, 19, 31), QLatin1Char('p')));
+        QVERIFY(!evidence.showsLetter(QRect(140, 100, 19, 31), QLatin1Char('p')));
+        QCOMPARE(joined(combineReadings(standard, science, &evidence)), QStringLiteral("oppo pH ρH"));
+    }
+
+    /// RC4 (review RC3 A2-M1): the standard model reads a raised digit as any ordinary digit (10² as 103).
+    void exponentsOfPlainNumbers()
+    {
+        const std::pair<const char*, const char*> cases[] = { { "10²", "102" }, { "10²", "10" }, { "10²", "103" },
+                                                              { "cm³", "cm3" }, { "m²", "m2" }, { "x₁", "x1" } };
+        for (const auto& [printed, fallback] : cases)
+        {
+            QCOMPARE(joined(combineReadings({ spelled(QString::fromUtf8(fallback)) }, { spelled(QString::fromUtf8(printed)) })),
+                     QString::fromUtf8(printed));
+        }
+        // Not only the exponent differs, or the raised digit stands inside the number: the plain number stays.
+        QCOMPARE(joined(combineReadings({ spelled(QStringLiteral("103")) }, { spelled(QStringLiteral("70²")) })), QStringLiteral("103"));
+        QCOMPARE(joined(combineReadings({ spelled(QStringLiteral("0,75")) }, { spelled(QStringLiteral("0,²5")) })), QStringLiteral("0,75"));
+
+        // With the page image: the third character is raised (10²), or an ordinary digit on the baseline (103).
+        for (const bool raised : { true, false })
+        {
+            QImage page(60, 40, QImage::Format_Grayscale8);
+            page.fill(255);
+            QRect third = raised ? QRect(34, 6, 8, 12) : QRect(34, 10, 10, 20);
+            {
+                QPainter p(&page);
+                p.fillRect(QRect(10, 10, 10, 20), Qt::black);
+                p.fillRect(QRect(22, 10, 10, 20), Qt::black);
+                p.fillRect(third, Qt::black);
+            }
+            const auto number = [&third](const QString& text)
+            {
+                OcrCandidate w{ text, QRect(10, 6, 34, 24), true, 80.0f, 0, {} };
+                const QRect boxes[] = { QRect(10, 10, 10, 20), QRect(22, 10, 10, 20), third };
+                for (int i = 0; i < 3; ++i)
+                {
+                    w.symbols.push_back({ QString(text.at(i)), boxes[i], 90.0f });
+                }
+                return w;
+            };
+            const std::vector<OcrCandidate> standard{ number(QStringLiteral("103")) };
+            const std::vector<OcrCandidate> science{ number(QStringLiteral("10²")) };
+            const PageEvidence evidence(page, standard, science);
+            QCOMPARE(joined(combineReadings(standard, science, &evidence)), raised ? QStringLiteral("10²") : QStringLiteral("103"));
+        }
+    }
+
+    /// RC4 (review RC3 A2-M2, A3-L1): neighbouring characters with overlapping boxes are two characters; one glyph read
+    /// twice is one. Characters without text and characters outside the BMP do not shift the positions.
+    void overlappingCharacters()
+    {
+        for (const char* printed : { "ΔT", "HNO₃", "Fe³⁺" })
+        {
+            for (const int advance : { 12, 6 })
+            {
+                OcrCandidate w = spelled(QString::fromUtf8(printed), advance);
+                QVERIFY2(normalizeScienceWord(w, {}), printed);
+                QCOMPARE(w.text, QString::fromUtf8(printed));
+            }
+        }
+        // A sliver on the edge of a wide glyph is a part of it.
+        OcrCandidate sliver{ QStringLiteral("⇌f"), QRect(0, 0, 36, 26), true, 80.0f, 0,
+                             { { QStringLiteral("⇌"), QRect(0, 0, 36, 26), 90.0f }, { QStringLiteral("f"), QRect(33, 0, 3, 26), 90.0f } } };
+        QVERIFY(normalizeScienceWord(sliver, {}));
+        QCOMPARE(sliver.text, QStringLiteral("⇌"));
+
+        for (const bool withEmpty : { false, true })
+        {
+            const QString text = QString::fromUtf8("𝛥ΔTz");
+            OcrCandidate w{ text, QRect(0, 0, 46, 14), true, 80.0f, 0,
+                            { { QString::fromUtf8("𝛥"), QRect(0, 0, 12, 14), 90.0f }, { QStringLiteral("Δ"), QRect(12, 0, 12, 14), 90.0f },
+                              { QStringLiteral("T"), QRect(18, 0, 12, 14), 90.0f }, { QStringLiteral("z"), QRect(34, 0, 12, 14), 90.0f } } };
+            if (withEmpty)
+            {
+                w.symbols.insert(w.symbols.begin() + 1, { QString(), QRect(12, 0, 1, 1), 90.0f });
+                w.symbols.push_back({ QString(), QRect(46, 0, 1, 1), 90.0f });
+            }
+            QVERIFY(normalizeScienceWord(w, {}));
+            QCOMPARE(w.text, text);
+        }
+    }
+
+    /// RC4 (review RC3 A2-H2): where table rules meet, the crossing line is straight: no arrow.
+    void tableRulesAreNotArrows()
+    {
+        const auto rule = [](bool left, bool right, int thickness, int reach)
+        {
+            QImage gray(140, 60, QImage::Format_Grayscale8);
+            gray.fill(255);
+            QPainter ink(&gray);
+            const int length = 2 * reach + thickness;
+            ink.fillRect(10, 30, 112, thickness, Qt::black);
+            if (left)
+                ink.fillRect(10, 30 - reach, thickness, length, Qt::black);
+            if (right)
+                ink.fillRect(122 - thickness, 30 - reach, thickness, length, Qt::black);
+            return gray;
+        };
+        for (const int thickness : { 1, 2, 4 })
+        {
+            for (const int reach : { 2, 6, 14 })
+            {
+                const QRect box(10, 30 - reach, 112, 2 * reach + thickness);
+                QVERIFY(!arrowFromImage(rule(false, false, thickness, reach), box).has_value());
+                QVERIFY(!arrowFromImage(rule(false, true, thickness, reach), box).has_value());
+                QVERIFY(!arrowFromImage(rule(true, false, thickness, reach), box).has_value());
+                QVERIFY(!arrowFromImage(rule(true, true, thickness, reach), box).has_value());
+            }
+        }
+        // Boxes at and beyond the edge of the page image.
+        const QImage page = rule(false, true, 4, 6).copy(10, 0, 112, 60);
+        QVERIFY(!arrowFromImage(page, QRect(0, 24, 112, 16)).has_value());
+        QVERIFY(!arrowFromImage(page, QRect(0, 30, 1, 1)).has_value());
+        QVERIFY(!arrowFromImage(page, QRect(-5, -5, 1, 1)).has_value());
+        QVERIFY(!arrowFromImage(page, page.rect().adjusted(-9, -9, 9, 9)).has_value());
+    }
+
+    /// Printed arrows stay arrows: filled heads, two heads, and the few pixels of a small arrow.
+    void printedArrowHeads()
+    {
+        const auto arrow = [](bool left, bool right, int half, int length)
+        {
+            QImage gray(140, 60, QImage::Format_Grayscale8);
+            gray.fill(255);
+            QPainter ink(&gray);
+            ink.fillRect(12, 29, 110, 3, Qt::black);
+            for (int i = 0; i < length; ++i)   // filled triangles with the tips at 10 and 123
+            {
+                const int h = half * i / length;
+                if (left)
+                    ink.fillRect(10 + i, 30 - h, 1, 2 * h + 1, Qt::black);
+                if (right)
+                    ink.fillRect(123 - i, 30 - h, 1, 2 * h + 1, Qt::black);
+            }
+            return gray;
+        };
+        const QRect box(9, 20, 116, 21);
+        QCOMPARE(arrowFromImage(arrow(false, true, 9, 18), box).value_or(QString()), QStringLiteral("→"));
+        QCOMPARE(arrowFromImage(arrow(true, false, 9, 18), box).value_or(QString()), QStringLiteral("←"));
+        QCOMPARE(arrowFromImage(arrow(true, true, 9, 18), box).value_or(QString()), QStringLiteral("↔"));
+        // 13 × 5 pixels: a stroke of one pixel, a head of two pixels on each side.
+        QImage small(30, 20, QImage::Format_Grayscale8);
+        small.fill(255);
+        {
+            QPainter ink(&small);
+            ink.fillRect(8, 10, 13, 1, Qt::black);
+            ink.fillRect(19, 9, 1, 3, Qt::black);
+            ink.fillRect(18, 8, 1, 5, Qt::black);
+        }
+        QCOMPARE(arrowFromImage(small, QRect(8, 8, 13, 5)).value_or(QString()), QStringLiteral("→"));
     }
 
     /// RC3: a long stroke with a head in the page image is a reaction arrow; a dash and "=" are not.
