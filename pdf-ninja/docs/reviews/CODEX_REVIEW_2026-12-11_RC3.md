@@ -38,9 +38,9 @@ Reviewed commit `52135742565a8f137b3d6bce5cb8e57af2f2d67a` on PR #77. Baseline `
 
 **MEASURED** — `pdf-ninja/src/app/mainwindow.cpp:692`, `:696`, `:713`, `:820`. In the CI dialog on a three-page file, empty text, `0`, `4` and `3-2` disable Continue. ` 1 - 2 ` and `1;3` enable it. `1–2`, a bare `–`, a bare `-` and `1,,2` also enable it. The parser normalizes the en dash, gives empty endpoints the bounds of the entire document and drops empty tokens. The user can start an unintended whole-document OCR job from the chosen-pages mode. Reject malformed or empty tokens and apply the requested en-dash policy consistently in validation and save.
 
-### A5-L1 Two German Edit entries use W – Low
+### A5-L1 Duplicate keyboard mnemonics in several menus – Low
 
-**MEASURED** — `pdf-ninja/src/app/mainwindow.cpp:264`, `:402`, `:406`, `pdf-ninja/src/app/i18n/de.json:44`, `:193`. The two entries in Bearbeiten are `&Wiederholen` and `Alle Seiten auswä&hlen`. Change one underline to an unused letter in the same menu and assert uniqueness per menu in the translation test.
+**MEASURED, corrected 2026-12-12** — `pdf-ninja/src/app/mainwindow.cpp:259`, `:276`, `:314`, `:392`, `:398`, `:412`, `:1240` and `pdf-ninja/src/app/i18n/de.json:34`, `:175`. At the reviewed commit, English Edit reused L for `Rotate pages &left` and `De&lete pages …`. English File and the OCR popup both reused C for `&current` and `&choose` (see the full action strings at lines 398–399). The page-list context menu reused L and I in English and E in German. The initial report identified W in German Edit. On rechecking the translation at line 193, `auswä&hlen` assigns H. Assign an unused letter in each menu and test per-menu uniqueness in both languages.
 
 ### A5-M2 The German OCR dialog extends beyond the usable screen at 200% – Medium
 
