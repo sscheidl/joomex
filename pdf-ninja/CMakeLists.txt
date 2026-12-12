@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.24)
 
 project(PDFNinja VERSION 1.2.0 LANGUAGES CXX)
-set(PDF_NINJA_VERSION_STRING "1.2.0-rc.3")
+set(PDF_NINJA_VERSION_STRING "1.2.0-rc.4")
 
 # Pinned upstream engine (see docs/UPSTREAM.md). Tag and commit must change together.
 set(PDF_NINJA_PDF4QT_VERSION "1.7.1.0")

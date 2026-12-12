@@ -87,10 +87,11 @@ equals a "corrected" version.
 * `OcrSettings { profile, replaceOwnLayers }` in `ExportOptions::ocr`.
 * **Recognize again**: pages with a current PDF Ninja layer are skipped as before unless `replaceOwnLayers` is set.
   Every searchable export (since rc.2, not only anonymizing ones) first removes the layers it rewrites
-  (`prepareOcrLayers`): stale layers, with the option also current ones, and every layer sharing a content or data
-  object with one of them, because PDF4QT deletes the data stream of a rewritten layer even when another page uses it
-  (duplicated pages share their layer). Old layer objects that no page references any more are then removed, so no old
-  words stay behind in unreachable objects (GPT-07).
+  (`prepareOcrLayers`): stale layers, with the option also current ones. Duplicated pages share their layer, and PDF4QT
+  deletes the data stream of a rewritten layer even when another page uses it. Since rc.4 the objects of the old
+  layers are put back before the file is built (`restoreLayerObjects`), so a sharing page that is not rewritten keeps
+  its layer unchanged; before, sharing pages were rewritten together. Old layer objects that no page references any
+  more are then removed, so no old words stay behind in unreachable objects (GPT-07).
 * **What "own layer" means.** PDF4QT recognizes its layer by metadata in `/PieceInfo` (a SHA-256 of the stream, a font
   key, a data stream) and by the form of the stream. A hash binds the metadata to the stream; it does not prove who
   wrote it – there is no authentication. Since rc.2 PDF Ninja removes or replaces a layer only when its stream shows
@@ -104,9 +105,8 @@ equals a "corrected" version.
   that PDF Ninja already made searchable*. The choice is remembered for the session only (no settings file). The
   status bar names the profile and the pages that kept their earlier layer.
 * Page choice (rc.3, `OcrSettings::pages`): pages outside it are skipped by `addOcrLayers`; with *recognize again*
-  only their own current layers are replaced. Stale layers are refreshed on every page, and layers that share objects
-  with a replaced layer are rewritten with it (`withPagesSharingLayers`), so the GPT-07 guarantees hold for every
-  choice. Chosen pages are recognized also with 40 or more characters of their own text.
+  only their own current layers are replaced. Stale layers are refreshed on every page; a page that shares its layer
+  with a chosen page keeps it (rc.4, review RC3 A1-H1). Chosen pages are recognized also with 40 or more characters of their own text.
 * Test tool: job keys `ocrProfile`, `ocrReplaceOwn`, `ocrPages`; command `ocr-image`. Tests O06–O10 (export), core tests of
   `combineReadings` and of cancelling, GUI test `searchableSaveWithScienceProfileReplacesEarlierLayers`, and a science
   save in the packaging smoke test.

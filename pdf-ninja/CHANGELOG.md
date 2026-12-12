@@ -1,5 +1,21 @@
 # Changelog
 
+## 1.2.0-rc.4 – 2026-12-12 – internal test build (not released)
+
+Corrections after the independent review of rc.3 (`docs/ADVANCED_OCR_RC4.md`):
+
+* **Integrity:** recognizing a chosen page again no longer changes another page that shares its text layer (a duplicated
+  page). The page that was not chosen keeps its words and its layer objects unchanged (A1-H1, tests O08 and O10).
+* **Science & Technology** (model unchanged): printed `pKα`, `αKG`, `εr`, `λmax` keep their Greek letters; a Latin letter
+  replaces one only when the page image or the science model itself shows it (A2-H1). A table rule that meets another
+  rule stays a dash; an arrow needs a slanted head (A2-H2). `10²` stays also when the standard model reads 103 (A2-M1).
+  Characters printed close together (`ΔT`, `Fe³⁺`) are no longer merged (A2-M2). Characters without text no longer shift
+  positions (A3-L1).
+* **Standard** is unchanged (byte-identical text on the review files).
+* Page list: a dash alone and an empty entry (`1,,2`) are rejected; they no longer mean all pages (A5-M1).
+* The dialog for searchable saves fits on the screen at 200 %: the options scroll, the buttons stay in view (A5-M2).
+* No letter is underlined twice in a menu, in both languages (A5-L1).
+
 ## 1.2.0-rc.3 – 2026-12-11 – internal test build (not released)
 
 Recognition (*Science & Technology*; model unchanged, `docs/ADVANCED_OCR_RC3.md`):

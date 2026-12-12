@@ -5,6 +5,10 @@ science model (`ocr-models/sci.traineddata`) is unchanged; no training, no new r
 `src/core/ocrengine.cpp` (`normalizeScienceWord`, `combineReadings`, `arrowFromImage`) and covered by the core tests
 `scienceWordChecks` and `arrowsFromTheImage`.
 
+**Corrected in RC4:** the review of RC3 found printed cases that rules 1, 2, 4 and 5 below got wrong (`pKα`, `ΔT` set
+tightly, `10²` read as 103, table rules). `ADVANCED_OCR_RC4.md` describes the rules as they are now; this document stays
+as the record of RC3.
+
 ## Findings that shaped the rules
 
 Measured on the new synthetic set `rc3dev` (`tools/science-ocr-playground/generate_rc3.py`: legitimate Greek in

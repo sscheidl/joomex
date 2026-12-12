@@ -45,6 +45,8 @@ with the corrected tools on the same pages.
 * **Test O08.** Three sharing pages replaced in a normal and in an anonymizing export: no object of the file contains
   the old words; one sharer stale: all three recognized again, each with its own current layer.
 * **Remaining limit.** Sharing pages are recognized together (a little more OCR time when one duplicate changed).
+  *Superseded in rc.4:* this also changed pages the user had not chosen (review RC3 A1-H1); sharing pages are now
+  separated instead (`ADVANCED_OCR_RC4.md`).
 
 ## GPT-08 – forged ownership metadata (security question)
 
