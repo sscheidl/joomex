@@ -7,18 +7,27 @@
 #include "pdfengine.h"
 #include "thumbnails.h"
 
+#include <QAbstractButton>
 #include <QAbstractItemModel>
+#include <QDialog>
+#include <QDialogButtonBox>
 #include <QDir>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QLineEdit>
+#include <QMenu>
 #include <QMenuBar>
 #include <QMimeData>
+#include <QPushButton>
+#include <QScreen>
+#include <QScrollArea>
 #include <QScrollBar>
 #include <QSplitter>
 #include <QToolBar>
 #include <QToolButton>
 #include <QTemporaryDir>
+#include <QTimer>
 #include <QUrl>
 #include <QtTest>
 
@@ -359,9 +368,153 @@ private slots:
         QCOMPARE(parsePageList(QStringLiteral("4-"), 6), (QSet<int>{ 3, 4, 5 }));
         QCOMPARE(parsePageList(QStringLiteral(" -2; 6 "), 6), (QSet<int>{ 0, 1, 5 }));
         QCOMPARE(parsePageList(QStringLiteral("2–3"), 6), (QSet<int>{ 1, 2 }));
-        for (const char* wrong : { "", "0", "7", "3-2", "a", "1,,x", "1-9" })
+        QCOMPARE(parsePageList(QStringLiteral(" 1 – 2 "), 6), (QSet<int>{ 0, 1 }));
+        for (const char* wrong : { "", "0", "7", "3-2", "a", "1,,x", "1-9", "-", "–", " – ", "--", "––", "1,–", "–;2", "1,,2", "1;;2",
+                                   ",1", "1,", ",", "1-2-3", "—" })
         {
-            QVERIFY2(parsePageList(QString::fromLatin1(wrong), 6).isEmpty(), wrong);
+            QVERIFY2(parsePageList(QString::fromUtf8(wrong), 6).isEmpty(), wrong);
+        }
+    }
+
+    /// RC4 (review RC3 A5-M1, A5-M2): the dialog for a searchable save fits on the screen (also at 200 %, gui-hidpi),
+    /// its buttons are in view without scrolling, every option can be scrolled to, and a dash alone does not enable
+    /// Continue.
+    void ocrDialogFitsOnTheScreen()
+    {
+        auto w = open("ocr-ui.pdf");
+        QVERIFY(w);
+        for (const UiLanguage language : { UiLanguage::German, UiLanguage::English })
+        {
+            QVERIFY(setUiLanguage(language));
+            QTest::qWait(50);
+            std::unique_ptr<QDialog> dialog(w->createOcrDialog(MainWindow::OcrScope::ChosenPages));
+            dialog->show();
+            QVERIFY(QTest::qWaitForWindowExposed(dialog.get()));
+            const QSize usable = dialog->screen()->availableGeometry().size();
+            QVERIFY2(dialog->frameGeometry().width() <= usable.width() && dialog->frameGeometry().height() <= usable.height(),
+                     qPrintable(QStringLiteral("%1x%2 on %3x%4").arg(dialog->frameGeometry().width()).arg(dialog->frameGeometry().height())
+                                    .arg(usable.width()).arg(usable.height())));
+            auto* buttons = dialog->findChild<QDialogButtonBox*>();
+            QVERIFY(buttons);
+            for (QAbstractButton* button : buttons->buttons())
+            {
+                const QRect inDialog(button->mapTo(dialog.get(), QPoint()), button->size());
+                QVERIFY2(button->isVisible() && dialog->rect().contains(inDialog), qPrintable(button->text()));
+                QVERIFY(button->visibleRegion().boundingRect() == button->rect());
+            }
+            if (const QString folder = qEnvironmentVariable("PDF_NINJA_SCREENSHOTS"); !folder.isEmpty())
+            {
+                QDir().mkpath(folder);
+                const char* name = language == UiLanguage::German ? "04-ocr-dialog-de.png" : "04-ocr-dialog-en.png";
+                dialog->grab().save(QDir(folder).filePath(QLatin1String(name)));
+            }
+            auto* scroll = dialog->findChild<QScrollArea*>();
+            QVERIFY(scroll && scroll->widget());
+            const QSize room = scroll->maximumViewportSize();
+            QCOMPARE(scroll->verticalScrollBar()->isVisible(), scroll->widget()->heightForWidth(room.width()) > room.height());
+            QVERIFY2(scroll->widget()->width() <= scroll->viewport()->width() || scroll->horizontalScrollBar()->isVisible(),
+                     "options cut off at the right");
+            QList<QWidget*> options;
+            for (QAbstractButton* option : scroll->widget()->findChildren<QAbstractButton*>())
+            {
+                options << option;
+            }
+            auto* pageList = dialog->findChild<QLineEdit*>(QStringLiteral("ocrPageList"));
+            QVERIFY(pageList && options.size() == 6);
+            options << pageList;
+            for (QWidget* option : options)
+            {
+                scroll->ensureWidgetVisible(option, 0, 0);
+                scroll->horizontalScrollBar()->setValue(0);
+                const QRect place(option->mapTo(scroll->viewport(), QPoint()), option->size());
+                QVERIFY(place.top() >= 0 && place.bottom() < scroll->viewport()->height());
+                QVERIFY(place.left() >= 0 && place.left() < scroll->viewport()->width());
+            }
+            QPushButton* ok = buttons->button(QDialogButtonBox::Ok);
+            QVERIFY(ok->isEnabled());
+            for (const char* wrong : { "-", "–", "1,,2", "" })
+            {
+                pageList->setText(QString::fromUtf8(wrong));
+                QVERIFY2(!ok->isEnabled(), wrong);
+            }
+            pageList->setText(QStringLiteral("1–2"));
+            QVERIFY(ok->isEnabled());
+            if (language == UiLanguage::English)
+            {
+                ok->click();
+                QCOMPARE(w->ocrSettings().pages.value_or(QSet<int>()), (QSet<int>{ 0, 1 }));
+            }
+        }
+    }
+
+    /// RC4 (review RC3 A5-L1): no letter is underlined twice in one menu or in the dialog for a searchable save.
+    void mnemonicsAreUnique()
+    {
+        auto w = open("ocr-ui.pdf");
+        QVERIFY(w);
+        const auto repeated = [](const QStringList& texts)
+        {
+            QStringList problems;
+            QHash<QChar, QString> known;
+            for (QString text : texts)
+            {
+                text.replace(QStringLiteral("&&"), QStringLiteral(" "));
+                const qsizetype at = text.indexOf(QLatin1Char('&'));
+                if (at < 0 || at + 1 >= text.size())
+                {
+                    continue;
+                }
+                const QChar letter = text.at(at + 1).toUpper();
+                if (known.contains(letter))
+                {
+                    problems << QStringLiteral("%1: \"%2\", \"%3\"").arg(letter).arg(known.value(letter), text);
+                }
+                known.insert(letter, text);
+            }
+            return problems;
+        };
+        const auto textsOf = [](const QList<QAction*>& actions)
+        {
+            QStringList texts;
+            for (const QAction* a : actions)
+            {
+                texts << a->text();
+            }
+            return texts;
+        };
+        for (const UiLanguage language : { UiLanguage::German, UiLanguage::English })
+        {
+            QVERIFY(setUiLanguage(language));
+            QTest::qWait(50);
+            QStringList problems = repeated(textsOf(w->menuBar()->actions()));
+            const QList<QMenu*> menus = w->findChildren<QMenu*>();
+            QVERIFY(menus.size() >= 7);
+            for (const QMenu* menu : menus)
+            {
+                problems << repeated(textsOf(menu->actions()));
+            }
+            // The context menu of the page list exists only while it is open.
+            QStringList context;
+            QTimer::singleShot(0, w.get(), [&context, &textsOf]
+            {
+                if (auto* menu = qobject_cast<QMenu*>(QApplication::activePopupWidget()))
+                {
+                    context = textsOf(menu->actions());
+                    menu->close();
+                }
+            });
+            w->showThumbnailMenu(w->mapToGlobal(QPoint(20, 20)));
+            QVERIFY(context.size() >= 8);
+            problems << repeated(context);
+
+            std::unique_ptr<QDialog> dialog(w->createOcrDialog(MainWindow::OcrScope::AllPages));
+            QStringList inDialog;
+            for (const QAbstractButton* button : dialog->findChildren<QAbstractButton*>())
+            {
+                inDialog << button->text();
+            }
+            problems << repeated(inDialog);
+            QVERIFY2(problems.isEmpty(), qPrintable(problems.join(QStringLiteral("; "))));
         }
     }
 

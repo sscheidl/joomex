@@ -25,8 +25,9 @@ namespace pdfninja
 class PageView;
 class ThumbnailView;
 
-/// Page numbers typed by the user ("1-3, 5, 8-"; 1-based, "-" or "–" for ranges, open ends allowed) as zero-based
-/// indices. Empty set for an empty or invalid entry or a page outside 1..\p pageCount.
+/// Page numbers typed by the user ("1-3, 5, 8-"; 1-based, "-" or "–" for ranges, one open end allowed) as zero-based
+/// indices. Empty set for an empty or invalid entry (also a dash alone, or nothing between two commas) or a page
+/// outside 1..\p pageCount.
 QSet<int> parsePageList(const QString& text, int pageCount);
 
 class MainWindow : public QMainWindow
@@ -46,6 +47,17 @@ public:
     /// The About dialog (name, version, license note, button for the license texts); the caller owns it.
     QDialog* createAboutDialog();
 
+    /// Pages chosen for the text recognition of a searchable save: all, the page shown, or typed page numbers.
+    enum class OcrScope
+    {
+        AllPages,
+        CurrentPage,
+        ChosenPages,
+    };
+    /// The dialog for a searchable save with \p scope preselected, not higher than the screen; accepting it changes
+    /// ocrSettings(). The caller owns it.
+    QDialog* createOcrDialog(OcrScope scope);
+
     /// For the smoke test and the interface tests, which cannot answer dialogs: a fixed target instead of the file
     /// dialog, and the answer to the question about scan pages that OCR left out. Empty or unset: ask the user.
     struct TestHooks
@@ -58,15 +70,10 @@ public:
     void setTestHooks(const TestHooks& hooks) { m_testHooks = hooks; }
     /// The same as the menu commands Save as (\p askForName) and Save as searchable PDF (\p searchable).
     bool saveDocument(bool askForName, bool searchable) { return save(askForName, searchable); }
-    /// Pages chosen for the text recognition of a searchable save: all, the page shown, or typed page numbers.
-    enum class OcrScope
-    {
-        AllPages,
-        CurrentPage,
-        ChosenPages,
-    };
     /// The recognition profile preselected for the next searchable save (Science & Technology unless changed).
     const OcrSettings& ocrSettings() const { return m_ocrSettings; }
+    /// Context menu of the page list at \p globalPos.
+    void showThumbnailMenu(const QPoint& globalPos);
     /// Copy, cut and paste of pages within the window (Ctrl+C, Ctrl+X, Ctrl+V).
     void copyPages();
     void cutPages();
@@ -104,7 +111,6 @@ private:
     void rotateSelection(int quarters);
     void duplicateSelection();
     void deleteSelection();
-    void showThumbnailMenu(const QPoint& globalPos);
     void showAbout();
     void setToolActive(bool active);
     QString suggestedName() const;

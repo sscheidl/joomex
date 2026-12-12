@@ -34,6 +34,8 @@
 #include <QProgressDialog>
 #include <QPushButton>
 #include <QRadioButton>
+#include <QScreen>
+#include <QScrollArea>
 #include <QSplitter>
 #include <QStatusBar>
 #include <QTextBrowser>
@@ -396,7 +398,7 @@ void MainWindow::retranslate()
                    tr("Save as searchable PDF: recognize the text of scanned pages (OCR)"));
     setActionTexts(m_ocrAll, tr("Recognize text: &all pages …"));
     setActionTexts(m_ocrCurrent, tr("Recognize text: &current page …"));
-    setActionTexts(m_ocrChosen, tr("Recognize text: &choose pages …"));
+    setActionTexts(m_ocrChosen, tr("Recognize text: c&hoose pages …"));
     setActionTexts(m_quit, tr("E&xit"));
     setActionTexts(m_undo, tr("&Undo"));
     setActionTexts(m_redo, tr("&Redo"));
@@ -409,8 +411,8 @@ void MainWindow::retranslate()
     m_anonymize->setToolTip(tr("Redact: draw white rectangles. Esc ends the tool."));
     m_anonymize->setStatusTip(tr("Drag with the left mouse button over the areas to remove."));
     setActionTexts(m_removeMask, tr("Remove selected redaction"));
-    setActionTexts(m_rotateLeft, tr("Rotate pages &left"));
-    setActionTexts(m_rotateRight, tr("Rotate pages r&ight"));
+    setActionTexts(m_rotateLeft, tr("Rotate pages le&ft"));
+    setActionTexts(m_rotateRight, tr("Rotate pages rig&ht"));
     setActionTexts(m_duplicate, tr("&Duplicate pages"));
     setActionTexts(m_delete, tr("De&lete pages …"), QString(), tr("Delete pages (Del in the page list)"));
     setActionTexts(m_zoomIn, tr("Zoom &in"));
@@ -694,12 +696,12 @@ QSet<int> parsePageList(const QString& text, int pageCount)
     QSet<int> pages;
     QString normalized = text;
     normalized.replace(QChar(0x2013), QLatin1Char('-')).replace(QLatin1Char(';'), QLatin1Char(','));
-    for (const QString& rawPart : normalized.split(QLatin1Char(','), Qt::SkipEmptyParts))
+    for (const QString& rawPart : normalized.split(QLatin1Char(',')))
     {
         const QString part = rawPart.trimmed();
-        if (part.isEmpty())
+        if (part.isEmpty() || part == QLatin1String("-"))
         {
-            continue;
+            return {};   // nothing between two commas; a dash alone must not mean all pages (review RC3 A5-M1)
         }
         const qsizetype dash = part.indexOf(QLatin1Char('-'));
         bool okFirst = true, okLast = true;
@@ -733,6 +735,38 @@ void MainWindow::startOcr(OcrScope scope)
     save(true, true);
 }
 
+/// Scroll area for a panel of wrapped texts. QScrollArea measures such a panel at the width it had before the resize and
+/// keeps a scroll bar that is not needed any more; a second look after a change of its size or its texts removes it.
+class OptionsArea : public QScrollArea
+{
+public:
+    using QScrollArea::QScrollArea;
+
+protected:
+    void resizeEvent(QResizeEvent* event) override
+    {
+        QScrollArea::resizeEvent(event);
+        showBarWhenNeeded();
+    }
+
+    bool event(QEvent* event) override
+    {
+        const bool handled = QScrollArea::event(event);
+        if (event->type() == QEvent::LayoutRequest)
+        {
+            showBarWhenNeeded();
+        }
+        return handled;
+    }
+
+private:
+    void showBarWhenNeeded()
+    {
+        const bool fits = widget() && widget()->heightForWidth(maximumViewportSize().width()) <= maximumViewportSize().height();
+        setVerticalScrollBarPolicy(fits ? Qt::ScrollBarAlwaysOff : Qt::ScrollBarAsNeeded);
+    }
+};
+
 bool MainWindow::askOcrSettings(OcrScope scope)
 {
     if (!m_testHooks.saveTarget.isEmpty())
@@ -740,12 +774,27 @@ bool MainWindow::askOcrSettings(OcrScope scope)
         m_ocrSettings = m_testHooks.ocrSettings.value_or(OcrSettings());
         return true;
     }
-    QDialog dialog(this);
-    dialog.setWindowTitle(tr("Save as searchable PDF"));
-    auto* layout = new QVBoxLayout(&dialog);
+    const std::unique_ptr<QDialog> dialog(createOcrDialog(scope));
+    return dialog->exec() == QDialog::Accepted;
+}
+
+QDialog* MainWindow::createOcrDialog(OcrScope scope)
+{
+    auto* dialog = new QDialog(this);
+    dialog->setWindowTitle(tr("Save as searchable PDF"));
+    // The options scroll when the screen is too low for them (200 % scaling); the buttons below always stay in view
+    // (review RC3 A5-M2).
+    auto* dialogLayout = new QVBoxLayout(dialog);
+    auto* scroll = new OptionsArea(dialog);
+    scroll->setFrameShape(QFrame::NoFrame);
+    scroll->setWidgetResizable(true);
+    scroll->setFocusPolicy(Qt::NoFocus);
+    auto* panel = new QWidget(scroll);
+    auto* layout = new QVBoxLayout(panel);
+    layout->setContentsMargins(0, 0, 0, 0);
     const auto addText = [&](const QString& text, int indent)
     {
-        auto* label = new QLabel(text, &dialog);
+        auto* label = new QLabel(text, panel);
         label->setWordWrap(true);
         label->setContentsMargins(indent, 0, 0, 0);
         layout->addWidget(label);
@@ -753,7 +802,7 @@ bool MainWindow::askOcrSettings(OcrScope scope)
     };
     const auto addHeading = [&](const QString& text)
     {
-        auto* label = new QLabel(QStringLiteral("<b>%1</b>").arg(text.toHtmlEscaped()), &dialog);
+        auto* label = new QLabel(QStringLiteral("<b>%1</b>").arg(text.toHtmlEscaped()), panel);
         layout->addWidget(label);
     };
     addText(tr("PDF Ninja adds an invisible text layer to the scanned pages. Recognition runs on this computer; "
@@ -763,15 +812,20 @@ bool MainWindow::askOcrSettings(OcrScope scope)
     addHeading(tr("Pages"));
     const int pageCount = m_document.pageCount();
     const int current = std::max(0, m_document.indexOf(m_view->page()));
-    auto* allPages = new QRadioButton(tr("&All pages"), &dialog);
-    auto* currentPage = new QRadioButton(tr("C&urrent page (%1)").arg(current + 1), &dialog);
-    auto* chosenPages = new QRadioButton(tr("&Pages:"), &dialog);
-    auto* pageList = new QLineEdit(&dialog);
+    auto* allPages = new QRadioButton(tr("&All pages"), panel);
+    auto* currentPage = new QRadioButton(tr("C&urrent page (%1)").arg(current + 1), panel);
+    auto* chosenPages = new QRadioButton(tr("&Pages:"), panel);
+    auto* pageList = new QLineEdit(panel);
+    pageList->setObjectName(QStringLiteral("ocrPageList"));
     pageList->setPlaceholderText(tr("e.g. 1-3, 5"));
     pageList->setAccessibleName(tr("Page numbers"));
-    auto* pageError = new QLabel(&dialog);
+    auto* pageError = new QLabel(panel);
+    pageError->setWordWrap(true);
     pageError->setStyleSheet(QStringLiteral("color: %1;").arg(accentColor().name()));
-    auto* scopeGroup = new QButtonGroup(&dialog);
+    QSizePolicy keepsItsPlace = pageError->sizePolicy();
+    keepsItsPlace.setRetainSizeWhenHidden(true);   // the options below do not jump while a page list is typed
+    pageError->setSizePolicy(keepsItsPlace);
+    auto* scopeGroup = new QButtonGroup(dialog);
     for (QRadioButton* b : { allPages, currentPage, chosenPages })
     {
         scopeGroup->addButton(b);
@@ -794,8 +848,8 @@ bool MainWindow::askOcrSettings(OcrScope scope)
     layout->addSpacing(10);
 
     addHeading(tr("Recognition"));
-    auto* science = new QRadioButton(tr("Science && &Technology (recommended for chemistry)"), &dialog);
-    auto* standard = new QRadioButton(tr("&Standard"), &dialog);
+    auto* science = new QRadioButton(tr("Science && &Technology (recommended for chemistry)"), panel);
+    auto* standard = new QRadioButton(tr("&Standard"), panel);
     layout->addWidget(science);
     addText(tr("German and English text with chemical formulas, ionic charges, reaction and equilibrium arrows, Greek "
                "letters, operators and units, for example H₂SO₄, SO₄²⁻, Fe³⁺, →, ⇌, Δ, ≤, 10⁻² mol/L. Takes longer. "
@@ -804,19 +858,22 @@ bool MainWindow::askOcrSettings(OcrScope scope)
     layout->addSpacing(6);
     layout->addWidget(standard);
     addText(tr("Printed German and English text. Fastest. The recognizer of PDF Ninja 1.1."), indent);
-    auto* group = new QButtonGroup(&dialog);
+    auto* group = new QButtonGroup(dialog);
     group->addButton(standard);
     group->addButton(science);
     (m_ocrSettings.profile == OcrProfile::Science ? science : standard)->setChecked(true);
     layout->addSpacing(10);
-    auto* replace = new QCheckBox(tr("&Recognize again pages that PDF Ninja already made searchable"), &dialog);
+    auto* replace = new QCheckBox(tr("&Recognize again pages that PDF Ninja already made searchable"), panel);
     replace->setChecked(m_ocrSettings.replaceOwnLayers);
     layout->addWidget(replace);
     addText(tr("Replaces the text layer PDF Ninja added earlier, for example to apply another profile to a file saved "
                "as searchable before. Without this, such pages keep their text layer."), indent);
     layout->addSpacing(6);
     addText(tr("Check the recognized text before passing the file on."), 0);
-    auto* buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dialog);
+    layout->addStretch(1);
+    scroll->setWidget(panel);
+    dialogLayout->addWidget(scroll, 1);
+    auto* buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, dialog);
     QPushButton* ok = buttons->button(QDialogButtonBox::Ok);
     ok->setText(tr("Continue …"));
     const auto validate = [=]
@@ -826,37 +883,56 @@ bool MainWindow::askOcrSettings(OcrScope scope)
         pageError->setVisible(invalid);
         ok->setEnabled(!invalid);
     };
-    connect(pageList, &QLineEdit::textChanged, &dialog, validate);
-    connect(pageList, &QLineEdit::textEdited, &dialog, [chosenPages] { chosenPages->setChecked(true); });
-    connect(scopeGroup, &QButtonGroup::buttonToggled, &dialog, validate);
+    connect(pageList, &QLineEdit::textChanged, dialog, validate);
+    connect(pageList, &QLineEdit::textEdited, dialog, [chosenPages] { chosenPages->setChecked(true); });
+    connect(scopeGroup, &QButtonGroup::buttonToggled, dialog, validate);
     validate();
-    connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
-    connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
-    layout->addWidget(buttons);
-    dialog.setMinimumWidth(540);
+    connect(buttons, &QDialogButtonBox::accepted, dialog, &QDialog::accept);
+    connect(buttons, &QDialogButtonBox::rejected, dialog, &QDialog::reject);
+    connect(dialog, &QDialog::accepted, this, [=, this]
+    {
+        m_ocrSettings.profile = science->isChecked() ? OcrProfile::Science : OcrProfile::Standard;
+        m_ocrSettings.replaceOwnLayers = replace->isChecked();
+        if (allPages->isChecked())
+        {
+            m_ocrSettings.pages.reset();
+        }
+        else if (currentPage->isChecked())
+        {
+            m_ocrSettings.pages = QSet<int>{ current };
+        }
+        else
+        {
+            m_ocrSettings.pages = parsePageList(pageList->text(), pageCount);
+        }
+    });
+    dialogLayout->addWidget(buttons);
+
+    // As high as the options need, but with its title bar inside the usable part of the screen.
+    const QScreen* display = screen();
+    const QSize usable = (display ? display->availableGeometry().size() : QSize(960, 516)) -
+                         QSize(16, std::max(frameGeometry().height() - geometry().height(),
+                                            style()->pixelMetric(QStyle::PM_TitleBarHeight)) + 16);
+    for (QWidget* widget : dialog->findChildren<QWidget*>())
+    {
+        widget->ensurePolished();   // the final fonts, before anything is measured
+    }
+    layout->invalidate();
+    layout->activate();
+    const QMargins margins = dialogLayout->contentsMargins();
+    const int aroundPanel = margins.left() + margins.right() + style()->pixelMetric(QStyle::PM_ScrollBarExtent);
+    const int needed = std::max(540, layout->minimumSize().width() + aroundPanel);
+    const int width = std::min(needed, usable.width());
+    scroll->setHorizontalScrollBarPolicy(needed > width ? Qt::ScrollBarAsNeeded : Qt::ScrollBarAlwaysOff);
+    const int panelHeight = std::max(layout->heightForWidth(width - aroundPanel), layout->minimumSize().height());
+    const int wanted = panelHeight + dialogLayout->spacing() + buttons->sizeHint().height() + margins.top() + margins.bottom();
+    dialog->setMinimumWidth(width);
+    dialog->resize(width, std::min(wanted, usable.height()));
     if (scope == OcrScope::ChosenPages)
     {
         pageList->setFocus();
     }
-    if (dialog.exec() != QDialog::Accepted)
-    {
-        return false;
-    }
-    m_ocrSettings.profile = science->isChecked() ? OcrProfile::Science : OcrProfile::Standard;
-    m_ocrSettings.replaceOwnLayers = replace->isChecked();
-    if (allPages->isChecked())
-    {
-        m_ocrSettings.pages.reset();
-    }
-    else if (currentPage->isChecked())
-    {
-        m_ocrSettings.pages = QSet<int>{ current };
-    }
-    else
-    {
-        m_ocrSettings.pages = parsePageList(pageList->text(), pageCount);
-    }
-    return true;
+    return dialog;
 }
 
 bool MainWindow::save(bool askForName, bool searchable, const QList<int>& ocrForcePages)
