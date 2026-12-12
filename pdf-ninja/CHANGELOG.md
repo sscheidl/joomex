@@ -15,6 +15,7 @@ Corrections after the independent review of rc.3 (`docs/ADVANCED_OCR_RC4.md`):
 * Page list: a dash alone and an empty entry (`1,,2`) are rejected; they no longer mean all pages (A5-M1).
 * The dialog for searchable saves fits on the screen at 200 %: the options scroll, the buttons stay in view (A5-M2).
 * No letter is underlined twice in a menu, in both languages (A5-L1).
+* Version 1.2.0-rc.4 in the Windows workflow (owner's approval of 2026-12-12).
 
 ## 1.2.0-rc.3 – 2026-12-11 – internal test build (not released)
 
