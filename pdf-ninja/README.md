@@ -5,10 +5,11 @@ searchable text.
 
 ## Download for Windows x64
 
-[Download PDF Ninja 1.1.0 (EXE)](https://github.com/sscheidl/joomex/releases/download/pdf-ninja-v1.1.0/PDF-Ninja.exe)
- · [GitHub release with source, licenses, and SHA-256 checksums](https://github.com/sscheidl/joomex/releases/tag/pdf-ninja-v1.1.0)
+[Download PDF Ninja 1.2.0 (EXE)](https://github.com/sscheidl/joomex/releases/download/pdf-ninja-v1.2.0/PDF-Ninja.exe)
+ · [GitHub release with source, licenses, and SHA-256 checksums](https://github.com/sscheidl/joomex/releases/tag/pdf-ninja-v1.2.0)
 
-**Version 1.1.0** adds offline OCR for printed German and English. Check every result yourself before passing it on.
+**Version 1.2.0** adds the OCR profile *Science & Technology* for chemistry and science documents (formulas, charges,
+arrows, Greek letters), OCR of chosen pages and a German interface. Check every result yourself before passing it on.
 PDF Ninja makes no claim of GDPR compliance or certified anonymization.
 
 **License:** PDF Ninja is MIT. The executable contains Qt, linked statically under the LGPL-3.0; whoever passes the
@@ -52,7 +53,7 @@ of each version carries the EXE, that archive, the licence texts and `SHA256SUMS
   same image on another page – PDF Ninja warns) stays. PDF Ninja does not claim that a document is anonymous.
 * Replaced pages are lossless images and can increase file size. The searchable export adds OCR to those images.
 * Encrypted PDFs cannot be saved; digital signatures become invalid (warning before saving).
-* OCR targets printed German and English. The profile *Science & Technology* (1.2.0-rc.1, test build) adds chemical
+* OCR targets printed German and English. The profile *Science & Technology* adds chemical
   formulas, charges, arrows, Greek letters and operators; it reads many but not all of them correctly (see
   `docs/ADVANCED_OCR_BENCHMARK.md`). Structural formulas, two-dimensional mathematics (fractions, roots), handwriting
   and labels inside graphics are not recognized reliably. Check every result.
