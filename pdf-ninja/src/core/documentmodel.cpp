@@ -222,6 +222,50 @@ std::vector<PageUid> DocumentModel::duplicatePages(const std::set<PageUid>& uids
     return created;
 }
 
+std::vector<PageEntry> DocumentModel::copyPages(const std::set<PageUid>& uids) const
+{
+    std::vector<PageEntry> pages;
+    for (const PageEntry& p : m_pages)
+    {
+        if (uids.count(p.uid))
+        {
+            pages.push_back(p);
+        }
+    }
+    return pages;
+}
+
+std::vector<PageUid> DocumentModel::insertPages(const std::vector<PageEntry>& pages, int insertBefore, const QString& text)
+{
+    std::vector<PageUid> created;
+    std::vector<PageEntry> inserted;
+    for (const PageEntry& p : pages)
+    {
+        const SourceDocument* src = source(p.source);
+        if (!src || p.sourcePage < 0 || p.sourcePage >= int(src->pages.size()))
+        {
+            continue;
+        }
+        PageEntry copy = p;
+        copy.uid = newPageUid();
+        for (Mask& m : copy.masks)
+        {
+            m.id = newMaskUid();
+        }
+        created.push_back(copy.uid);
+        inserted.push_back(std::move(copy));
+    }
+    if (inserted.empty())
+    {
+        return created;
+    }
+    std::vector<PageEntry> before = m_pages;
+    insertBefore = std::clamp(insertBefore, 0, pageCount());
+    m_pages.insert(m_pages.begin() + insertBefore, inserted.begin(), inserted.end());
+    commit(text, std::move(before));
+    return created;
+}
+
 std::vector<PageUid> DocumentModel::insertSourcePages(SourceId sourceId, int insertBefore)
 {
     std::vector<PageUid> created;

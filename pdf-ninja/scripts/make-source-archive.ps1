@@ -1,6 +1,6 @@
 # PDF Ninja - corresponding-source archive for a Windows build (LGPL-3.0 section 4 d 0, GPL-3.0 section 6).
 #
-#   pwsh scripts/make-source-archive.ps1 -OutDir out -Pdf4QtDir <checkout> -VcpkgRoot <vcpkg> [-Version 1.1.0]
+#   pwsh scripts/make-source-archive.ps1 -OutDir out -Pdf4QtDir <checkout> -VcpkgRoot <vcpkg> [-Version 1.2.0-rc.4]
 #
 # Produces <OutDir>/PDF-Ninja-<Version>-corresponding-source.zip with
 #   pdf-ninja/            the source of PDF Ninja at HEAD (plus the CI workflow),
@@ -14,7 +14,7 @@ param(
     [Parameter(Mandatory = $true)][string]$OutDir,
     [Parameter(Mandatory = $true)][string]$Pdf4QtDir,
     [Parameter(Mandatory = $true)][string]$VcpkgRoot,
-    [string]$Version = '1.1.0'
+    [string]$Version = '1.2.0-rc.4'
 )
 $ErrorActionPreference = 'Stop'
 $source = Split-Path -Parent $PSScriptRoot             # pdf-ninja/
@@ -139,6 +139,10 @@ $($portLines -join "`n")
 $modelLines
      Verification: CMake checks the SHA-256 above (pdf-ninja/cmake/OcrModels.cmake) on every configure and stops on
      a mismatch. Offline: put the three files into a folder and configure with -DPDF_NINJA_OCR_MODELS_DIR=<folder>.
+     The licence text of tessdata_best (base of the science model) is fetched the same way and SHA-256 checked:
+     https://raw.githubusercontent.com/tesseract-ocr/tessdata_best/e12c65a915945e4c28e237a9b52bc4a8f39a0cec/LICENSE
+     (put it into that folder as tessdata-best-LICENSE when configuring offline). The science model itself,
+     pdf-ninja/ocr-models/sci.traineddata, is part of this archive (pinned in cmake/OcrModels.cmake).
 
 Rebuilding with a modified Qt
 

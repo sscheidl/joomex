@@ -1536,7 +1536,7 @@ ExportResult buildExportDocument(const ExportJob& job, const ExportOptions& opti
         }
         if (options.searchable)
         {
-            ocrPreparation = prepareOcrForAnonymization(document, cancel);
+            ocrPreparation = prepareOcrLayers(document, cancel, options.ocr.replaceOwnLayers, options.ocr.pages);
             if (cancel && cancel->load())
             {
                 result.cancelled = true;
@@ -1560,6 +1560,16 @@ ExportResult buildExportDocument(const ExportJob& job, const ExportOptions& opti
     }
     else
     {
+        if (options.searchable)
+        {
+            ocrPreparation = prepareOcrLayers(document, cancel, options.ocr.replaceOwnLayers, options.ocr.pages);
+            if (cancel && cancel->load())
+            {
+                result.cancelled = true;
+                result.error = QObject::tr("Cancelled.");
+                return result;
+            }
+        }
         document = restoreOptionalContent(job, document, false);
     }
 
@@ -1584,11 +1594,12 @@ ExportResult buildExportDocument(const ExportJob& job, const ExportOptions& opti
             }
         };
         OcrRun run;
-        result.error = addOcrLayers(exported, options.ocrForcePages, ocrPreparation, run, pageStarted, cancel);
+        result.error = addOcrLayers(exported, options.ocrForcePages, options.ocr, ocrPreparation, run, pageStarted, cancel);
         result.statistics.ocrPages = run.recognizedPages;
         result.statistics.ocrWords = std::move(run.words);
         result.statistics.ocrSkipped = run.skippedPages;
         result.statistics.ocrCurrentLayers = run.currentLayerPages;
+        result.statistics.ocrReplacedLayers = run.replacedLayerPages;
         result.statistics.ocrStaleLayers = run.staleLayerPages;
         result.statistics.ocrMilliseconds = ocrTimer.elapsed();
         if (!result.error.isEmpty())

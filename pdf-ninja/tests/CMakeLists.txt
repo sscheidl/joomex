@@ -42,3 +42,7 @@ if(TARGET pdf_ninja_ui AND Python3_Interpreter_FOUND)
     set_tests_properties(gui PROPERTIES TIMEOUT 300 FIXTURES_REQUIRED pdfs ENVIRONMENT "${_test_env};PDF_NINJA_FIXTURES=${_fixtures}")
     set_tests_properties(gui-hidpi PROPERTIES TIMEOUT 300 FIXTURES_REQUIRED pdfs ENVIRONMENT "${_test_env};QT_SCALE_FACTOR=2;PDF_NINJA_FIXTURES=${_fixtures}")
 endif()
+# Every interface text has a German translation (src/app/i18n/de.json) and every translation belongs to a text.
+if(Python3_Interpreter_FOUND)
+    add_test(NAME translations COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/check_translations.py")
+endif()

@@ -2,6 +2,8 @@
 // SPDX-License-Identifier: MIT
 #pragma once
 
+#include "ocrengine.h"
+
 #include <QHash>
 #include <QPointF>
 #include <QList>
@@ -12,6 +14,7 @@
 #include <atomic>
 #include <functional>
 #include <memory>
+#include <optional>
 
 namespace pdf
 {
@@ -37,6 +40,20 @@ struct OcrSkippedPage
     int invisibleCharacters = 0;
 };
 
+/// How a searchable export recognizes text.
+struct OcrSettings
+{
+    OcrProfile profile = OcrProfile::Standard;
+    /// Recognize pages again whose text layer PDF Ninja added earlier and that still match it, and replace that layer
+    /// (for example to apply another profile). Only layers verified as PDF Ninja's own are replaced.
+    bool replaceOwnLayers = false;
+    /// Pages (indices in the exported document) to recognize; unset: all pages. Pages chosen here are recognized also
+    /// when they hold 40 or more characters of their own text (words over that text are still dropped). Pages outside
+    /// keep what they have, also when they share a layer with a chosen page (a duplicated page, RC3 A1-H1); only stale
+    /// PDF Ninja layers are always refreshed.
+    std::optional<QSet<int>> pages;
+};
+
 /// What the OCR step did.
 struct OcrRun
 {
@@ -45,23 +62,31 @@ struct OcrRun
     QList<OcrSkippedPage> skippedPages;               ///< image pages skipped because of their own text
     QSet<int> unreplaceablePages;                     ///< pages with stale OCR that could not be safely removed
     int currentLayerPages = 0;                        ///< pages whose PDF Ninja layer still matched: left unchanged
+    int replacedLayerPages = 0;                       ///< current PDF Ninja layers recognized again on request
     int staleLayerPages = 0;                          ///< pages whose PDF Ninja layer no longer matched
 };
 
 struct OcrPreparation
 {
     QSet<int> refreshPages;   ///< stale layers whose verified content was removed
+    QSet<int> replacedPages;  ///< current layers removed because OcrSettings::replaceOwnLayers asked for it
     QSet<int> blockedPages;   ///< stale layers whose content could not be separated safely
 };
 
-/// Remove stale OCR layers before anonymization discards the metadata used to verify ownership.
-OcrPreparation prepareOcrForAnonymization(pdf::PDFDocument& document, const std::atomic_bool* cancel);
+/// Remove the PDF Ninja layers that the export rewrites, before recognition: stale layers, with \p replaceOwnLayers also
+/// current ones (of \p pages only, when set). Anonymizing exports need this before the metadata used to verify ownership
+/// is discarded; all searchable exports use it. A page that shares its layer with a rewritten page and is not rewritten
+/// itself keeps that layer, with all its objects, unchanged. Old layer objects that no page references any more are
+/// removed. Layers that cannot be separated safely are only reported (blockedPages).
+OcrPreparation prepareOcrLayers(pdf::PDFDocument& document, const std::atomic_bool* cancel,
+                                bool replaceOwnLayers = false, const std::optional<QSet<int>>& pages = std::nullopt);
 
 /// Recognize the final page images and keep the original page graphics. Skipped: pages with a current PDF Ninja
-/// layer, pages with 40 or more characters of their own text (unless listed in \p forcePages and holding images),
-/// and pages without images that show a little text. Words over existing text are dropped.
+/// layer (unless \p settings asks to replace it), pages with 40 or more characters of their own text (unless listed in
+/// \p forcePages and holding images), and pages without images that show a little text. Words over existing text are
+/// dropped.
 QString addOcrLayers(std::shared_ptr<pdf::PDFDocument>& document, const QList<int>& forcePages,
-                     const OcrPreparation& preparation, OcrRun& run,
+                     const OcrSettings& settings, const OcrPreparation& preparation, OcrRun& run,
                      const std::function<void(int)>& pageStarted, const std::atomic_bool* cancel);
 
 /// Verify the content and resources of pages with a new OCR layer after writing and reopening.

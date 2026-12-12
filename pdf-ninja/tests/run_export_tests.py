@@ -888,9 +888,9 @@ def native_page(name: str, lines: list[bytes]) -> Path:
     return native
 
 
-def scan_page_fixture(name: str, lines: list[bytes], extras: list[bytes]) -> Path:
+def scan_page_fixture(name: str, lines: list[bytes], extras: list[bytes], dpi: int = 150) -> Path:
     """A grey scan of the given text lines, one page per extra content (drawn over the scan)."""
-    w, h, grey = scan_of(native_page(name, lines))
+    w, h, grey = scan_of(native_page(name, lines), dpi)
     pdf = make_fixtures.PDF()
     catalog, page_tree = pdf.reserve(), pdf.reserve()
     font = make_fixtures.helvetica(pdf)
@@ -1028,6 +1028,288 @@ def t_ocr_stale_layer():
             'retained page pixels are unchanged')
 
 
+FORMULA_LINES = [
+    # Typographic subscripts and superscripts as a word processor prints them (16 pt, scripts 10 pt with a text rise),
+    # scanned at 300 dpi. Much larger print with raised charges can make Tesseract's page layout drop the whole line
+    # (both profiles; docs/ADVANCED_OCR_TEST_REPORT.md).
+    b'BT /F1 16 Tf 40 300 Td (H) Tj /F1 10 Tf -3.5 Ts (2) Tj /F1 16 Tf 0 Ts (SO) Tj /F1 10 Tf -3.5 Ts (4) Tj ET',
+    b'BT /F1 16 Tf 40 260 Td (Fe) Tj /F1 10 Tf 6.5 Ts (3+) Tj /F1 16 Tf 0 Ts ( und SO) Tj /F1 10 Tf -3.5 Ts (4) Tj '
+    b'6.5 Ts (2-) Tj ET',
+    b'BT /F1 16 Tf 40 220 Td (Calcium und Wasser) Tj ET',
+]
+
+
+def t_ocr_science_profile():
+    """Advanced OCR: the profile "science" writes subscripts and superscripts as Unicode characters into the text
+    layer, they survive writing and extraction, the visible page stays unchanged and the check after writing passes."""
+    require('pdftotext', 'pdftoppm')
+    source = scan_page_fixture('ocr-science', FORMULA_LINES, [b''], dpi=300)
+    pages = [{'source': 0, 'page': 0}]
+    standard, standard_out = export('ocr-science-standard', [source.name], pages, ocr=True)
+    assert standard['ok'] and standard['ocrPages'] == 1, standard
+    result, output = export('ocr-science', [source.name], pages, ocr=True, ocrProfile='science')
+    assert result['ok'] and result['ocrPages'] == 1, result
+    layer = ' '.join(word['text'] for word in result['ocrWords']['0'])
+    found = text(output)
+    # The Unicode path: subscripts and superscripts reach the layer and come out of the written file unchanged. How
+    # many formulas are read exactly is measured by the benchmark (docs/ADVANCED_OCR_BENCHMARK.md), not here.
+    science = [c for c in layer if c in '₀₁₂₃₄₅₆₇₈₉⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻']
+    assert len(set(science)) >= 3 and '₂' in science, layer  # which ones exactly depends on the build (Leptonica)
+    assert ''.join(c for c in found if c in '₀₁₂₃₄₅₆₇₈₉⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻') == ''.join(science), (layer, found)
+    for expected in ('H₂', 'Calcium', 'Wasser'):
+        assert expected in layer and expected in found, (expected, layer, found)
+    assert not any(c in ' '.join(w['text'] for w in standard['ocrWords']['0']) for c in '₂₄³⁺²⁻'), standard
+    assert render(source, 1, 72, 'science-before') == render(output, 1, 72, 'science-after'), 'pixels changed'
+    unknown, _ = export('ocr-science-unknown', [source.name], pages, ocr=True, ocrProfile='nonsense')
+    assert unknown['_exit'] != 0 and not unknown.get('ok'), unknown
+    return f"science profile: {layer!r}; standard profile: {' '.join(w['text'] for w in standard['ocrWords']['0'])!r}"
+
+
+def t_ocr_replace_own_layer():
+    """Advanced OCR: a page made searchable by PDF Ninja before keeps its layer unless the export asks to recognize it
+    again; then the verified own layer is replaced (not added a second time), also in an anonymizing export, and the
+    visible page stays unchanged."""
+    require('pdftotext', 'pdftoppm')
+    source = scan_page_fixture('ocr-replace', [b'BT /F1 28 Tf 40 300 Td (Obstgarten im Herbst) Tj ET'], [b''])
+    pages = [{'source': 0, 'page': 0}]
+    first, first_out = export('ocr-replace-first', [source.name], pages, ocr=True)
+    assert first['ok'] and first['ocrPages'] == 1 and text(first_out).count('Obstgarten') == 1, first
+
+    kept, kept_out = export('ocr-replace-kept', [first_out], pages, ocr=True, ocrProfile='science')
+    assert kept['ok'] and kept['ocrPages'] == 0 and kept['ocrCurrentLayers'] == 1, kept
+    assert kept['ocrReplacedLayers'] == 0 and text(kept_out) == text(first_out), kept
+
+    again, again_out = export('ocr-replace-again', [first_out], pages, ocr=True, ocrProfile='science',
+                              ocrReplaceOwn=True)
+    assert again['ok'] and again['ocrPages'] == 1 and again['ocrReplacedLayers'] == 1, again
+    assert again['ocrCurrentLayers'] == 0 and text(again_out).count('Obstgarten') == 1, (again, text(again_out))
+    assert tool('text', again_out, 0)['ownLayerCurrent'], 'the new layer is not a current PDF Ninja layer'
+    assert render(first_out, 1, 72, 'replace-before') == render(again_out, 1, 72, 'replace-after'), 'pixels changed'
+    words = verify_words('ocr-replace-verify', [first_out], pages, again_out, again['ocrWords'])
+    assert words['ok'], words
+
+    # Anonymizing export: another page is redacted, the earlier layer of the kept page is replaced, nothing doubles.
+    mask_source = native_page('ocr-replace-mask', [b'BT /F1 28 Tf 40 250 Td (Beispieltext) Tj ET'])
+    mixed_pages = [{'source': 0, 'page': 0, 'masks': [[30, 230, 290, 280]]}, {'source': 1, 'page': 0}]
+    mixed, mixed_out = export('ocr-replace-mixed', [mask_source, first_out], mixed_pages, ocr=True,
+                              ocrProfile='science', ocrReplaceOwn=True)
+    assert mixed['ok'] and mixed['rasterized'] == 1 and mixed['ocrReplacedLayers'] == 1, mixed
+    assert sorted(mixed['ocrWords']) == ['1'] and not mixed['warnings'], mixed  # page 1 is blank after redaction
+    page2 = text(mixed_out, 2)
+    assert page2.count('Obstgarten') == 1 and 'Beispieltext' not in text(mixed_out, 1), (page2, text(mixed_out, 1))
+    assert render(first_out, 1, 72, 'replace-mixed-before') == render(mixed_out, 2, 72, 'replace-mixed-after'), \
+        'pixels changed'
+    return 'earlier layer kept by default; replaced once on request, in a normal and an anonymizing export'
+
+
+def t_ocr_page_scope():
+    """RC3: text recognition of chosen pages only. Pages outside the choice keep what they have, also when they share
+    the replaced PDF Ninja layer (a duplicated page, review finding A1-H1): same text, same layer objects, intact."""
+    require('pdftotext', 'pdftoppm', 'qpdf')
+    source = scan_page_fixture('ocr-scope', [b'BT /F1 28 Tf 40 300 Td (Obstgarten im Herbst) Tj ET'], [b''])
+    two = [{'source': 0, 'page': 0}, {'source': 0, 'page': 0}]
+    only2, only2_out = export('ocr-scope-second', [source.name], two, ocr=True, ocrPages=[1])
+    assert only2['ok'] and only2['ocrPages'] == 1 and sorted(only2['ocrWords']) == ['1'], only2
+    assert 'Obstgarten' not in text(only2_out, 1) and text(only2_out, 2).count('Obstgarten') == 1, only2
+    assert not tool('text', only2_out, 0)['ownLayerCurrent'] and tool('text', only2_out, 1)['ownLayerCurrent']
+
+    # Three pages share one layer (duplicates). Replacing the layer of one of them leaves the other two alone. The
+    # science reading writes the formulas differently, so a page that was rewritten by mistake shows in its text.
+    formulas = scan_page_fixture('ocr-scope-formulas', FORMULA_LINES, [b''], dpi=300)
+    first, searchable = export('ocr-scope-first', [formulas.name], [{'source': 0, 'page': 0}], ocr=True)
+    dup_result, dup = export('ocr-scope-dup', [searchable], [{'source': 0, 'page': 0}] * 3)
+    assert first['ok'] and dup_result['ok'], (first, dup_result)
+    old_text = text(dup, 1)
+    old_layers = layer_streams(dup)
+    assert len(old_layers) == 2 and text(dup, 2) == text(dup, 3) == old_text, 'the duplicates share content and data'
+    mask_source = native_page('ocr-scope-mask', [b'BT /F1 28 Tf 40 250 Td (Beispieltext) Tj ET'])
+    three = [{'source': 0, 'page': i} for i in range(3)]
+    redacted = [{'source': 1, 'page': 0, 'masks': [[30, 230, 290, 280]]}]
+    for chosen in (0, 1):
+        for name, sources, pages in ((f'ocr-scope-shared-{chosen}', [dup], three),
+                                     (f'ocr-scope-shared-anon-{chosen}', [dup, mask_source], three + redacted)):
+            result, out = export(name, sources, pages, ocr=True, ocrProfile='science', ocrReplaceOwn=True,
+                                 ocrPages=[chosen])
+            assert result['ok'] and result['ocrReplacedLayers'] == 1 and sorted(result['ocrWords']) == [str(chosen)], \
+                (name, result)
+            layers = layer_streams(out)
+            anonymizing = len(pages) > 3   # removes the layer metadata of kept pages, as before
+            kept_layers = [d for d in old_layers if not (anonymizing and d.startswith(b'{'))]
+            assert all(layers.count(d) == 1 for d in kept_layers), (name, 'the shared layer was changed or copied')
+            assert len(layers) == len(kept_layers) + 2, (name, len(layers), 'one new layer, nothing left over')
+            for i in range(3):
+                assert render(dup, i + 1, 50, 'scope-before') == render(out, i + 1, 50, 'scope-after'), (name, i)
+                if i == chosen:
+                    assert text(out, i + 1) != old_text and '₂' in text(out, i + 1), (name, i, text(out, i + 1))
+                else:
+                    assert text(out, i + 1) == old_text, (name, i, text(out, i + 1), old_text)
+                if i == chosen or not anonymizing:   # metadata, content, font and data stream verified by their hashes
+                    assert tool('text', out, i)['ownLayerCurrent'], (name, i)
+    # Without sharing, a replacement outside the choice does not happen.
+    both = [{'source': 0, 'page': 0}, {'source': 0, 'page': 1}]
+    kept, kept_out = export('ocr-scope-kept', [only2_out], both, ocr=True, ocrReplaceOwn=True, ocrPages=[0])
+    assert kept['ok'] and kept['ocrReplacedLayers'] == 0 and kept['ocrPages'] == 1, kept
+    assert tool('text', kept_out, 1)['ownLayerCurrent'] and tool('text', kept_out, 0)['ownLayerCurrent'], kept
+    return ('only the chosen pages are recognized; a page that shares the replaced layer keeps its text and its intact '
+            'layer, in a normal and an anonymizing export')
+
+
+def every_object_stream(pdf: Path) -> dict[int, bytes]:
+    """Decoded data of EVERY stream object listed in the cross-reference data, reachable or not (qpdf reads objects
+    by number; a rewrite with qpdf would drop unreachable objects and hide them)."""
+    xref = run(['qpdf', '--show-xref', pdf]).stdout.decode('latin-1')
+    objects = sorted({(int(n), int(g)) for n, g in re.findall(r'^(\d+)/(\d+):', xref, re.M)})
+    out = {}
+    for number, generation in objects:   # reused object numbers have a generation above 0 (anonymizing exports)
+        p = run(['qpdf', f'--show-object={number},{generation}', '--filtered-stream-data', pdf], check=False)
+        if p.returncode in (0, 3) and p.stdout:
+            out[number] = p.stdout
+    return out
+
+
+def layer_streams(pdf: Path) -> list[bytes]:
+    """Content and data streams of all PDF Ninja text layers in the file, reachable or not."""
+    return [d for d in every_object_stream(pdf).values()
+            if (b'/PDF4QT_OCR' in d and b'3 Tr' in d) or b'"format":"pdf4qt-ocr-layer"' in d]
+
+
+def utf16_hex(text: str) -> bytes:
+    """How the PDF4QT layer writes a word: UTF-16 code units in hex (upper case)."""
+    return ''.join(f'{ord(c):04X}' for c in text).encode()
+
+
+def t_ocr_shared_layer_cleanup():
+    """GPT-07: pages that share one PDF Ninja layer (a duplicated page) and are all recognized again must not leave the
+    old layer behind as an unreachable object; when only one sharer is stale, the others keep the shared layer intact."""
+    require('pdftotext', 'pdftoppm', 'qpdf')
+    source = scan_page_fixture('ocr-shared', FORMULA_LINES, [b''], dpi=300)
+    first, searchable = export('ocr-shared-first', [source.name], [{'source': 0, 'page': 0}], ocr=True)
+    assert first['ok'], first
+    old_words = [w['text'] for w in first['ocrWords']['0']]
+    duplicated, dup = export('ocr-shared-dup', [searchable], [{'source': 0, 'page': 0}] * 3)
+    assert duplicated['ok'], duplicated
+    assert all(tool('text', dup, i)['ownLayerCurrent'] for i in range(3)), 'duplicates should share a current layer'
+    # Marker: an old word that the science reading writes differently (old layer only).
+    science, _ = export('ocr-shared-probe', [source.name], [{'source': 0, 'page': 0}], ocr=True, ocrProfile='science')
+    new_words = {w['text'] for w in science['ocrWords']['0']}
+    markers = [utf16_hex(w) for w in old_words if w not in new_words]
+    assert markers, (old_words, new_words)
+    before = every_object_stream(dup)
+    assert sum(any(m in data for m in markers) for data in before.values()) == 1, 'the duplicates share one stream'
+
+    three = [{'source': 0, 'page': i} for i in range(3)]
+    mask_source = native_page('ocr-shared-mask', [b'BT /F1 28 Tf 40 250 Td (Beispieltext) Tj ET'])
+    runs = (('ocr-shared-normal', [dup], three),
+            ('ocr-shared-anon', [dup, mask_source], three + [{'source': 1, 'page': 0, 'masks': [[30, 230, 290, 280]]}]))
+    for name, sources, pages in runs:
+        result, out = export(name, sources, pages, ocr=True, ocrProfile='science', ocrReplaceOwn=True)
+        assert result['ok'] and result['ocrReplacedLayers'] == 3, result
+        streams = every_object_stream(out)
+        leftovers = [n for n, data in streams.items() if any(m in data for m in markers)]
+        assert not leftovers, (name, leftovers)
+        for i in range(3):
+            assert tool('text', out, i)['ownLayerCurrent'], (name, i)
+
+    # Retained and replaced together: page 3 is edited afterwards (a drawing added by an incremental update), so its
+    # layer is stale and recognized again; pages 1 and 2 keep the shared layer, which therefore has to stay complete.
+    # A pure incremental update of the written file (a qpdf rewrite would change every stream and make all layers stale).
+    original = dup.read_bytes()
+    page3 = re.search(rb'page 3: (\d+) (\d+) R', run(['qpdf', '--show-pages', dup]).stdout)
+    number, generation = int(page3.group(1)), int(page3.group(2))
+    body = re.findall(rb'\n%d %d obj\s*(.*?)\s*endobj' % (number, generation), original, re.S)[-1]
+    trailer = re.findall(rb'trailer\s*<<(.*?)>>\s*startxref\s*(\d+)', original, re.S)[-1]
+    size = int(re.search(rb'/Size\s+(\d+)', trailer[0]).group(1))
+    contents = re.search(rb'/Contents\s*\[(.*?)\]', body, re.S)
+    refs = re.findall(rb'\d+ \d+ R', contents.group(1))
+    draw = b'q 0 g 20 20 60 8 re f Q'
+    edited_body = body.replace(contents.group(0), b'/Contents [ ' + b' '.join(refs[:-1] + [b'%d 0 R' % size, refs[-1]]) + b' ]')
+    out = bytearray(original if original.endswith(b'\n') else original + b'\n')
+    offsets = {}
+    for num, gen, obj in ((number, generation, edited_body),
+                          (size, 0, b'<< /Length %d >>\nstream\n' % len(draw) + draw + b'\nendstream')):
+        offsets[num] = (len(out), gen)
+        out += b'%d %d obj\n' % (num, gen) + obj + b'\nendobj\n'
+    xref = len(out)
+    out += b'xref\n0 1\n0000000000 65535 f \n'
+    for num, (offset, gen) in sorted(offsets.items()):
+        out += b'%d 1\n%010d %05d n \n' % (num, offset, gen)
+    root = re.search(rb'/Root\s+(\d+ \d+ R)', trailer[0]).group(1)
+    out += b'trailer\n<< /Size %d /Root %s /Prev %d >>\nstartxref\n%d\n%%%%EOF\n' % (size + 1, root, int(trailer[1]), xref)
+    edited = FX / 'ocr-shared-edited.pdf'
+    edited.write_bytes(bytes(out))
+    states = [tool('text', edited, i) for i in range(3)]
+    assert [st['ownLayerCurrent'] for st in states] == [True, True, False] and states[2]['ownLayerStale'], states
+    mixed, mixed_out = export('ocr-shared-mixed', [edited.name], three, ocr=True)
+    # PDF4QT deletes the data stream of a layer it rewrites even when another page shares it; PDF Ninja puts it back, so
+    # only page 3 is recognized again and pages 1 and 2 keep their complete layer.
+    assert mixed['ok'] and mixed['ocrPages'] == 1 and mixed['ocrStaleLayers'] == 1, mixed
+    assert mixed['ocrReplacedLayers'] == 0 and mixed['ocrCurrentLayers'] == 2, mixed
+    streams = every_object_stream(mixed_out)
+    # the standard reading writes the marker words again: the shared layer and the new one of page 3, nothing left over
+    assert sum(any(m in data for m in markers) for data in streams.values()) == 2, 'the shared and one new layer expected'
+    assert len(layer_streams(mixed_out)) == 4, 'two layers with their data expected'
+    assert all(tool('text', mixed_out, i)['ownLayerCurrent'] for i in range(3)), 'layers not current after the export'
+    for i in (1, 2):
+        assert text(mixed_out, i) == text(dup, i), f'page {i} text changed'
+    return ('old shared layer gone after replacing all sharers (normal and anonymizing export); a stale sharer is '
+            'recognized again alone, the others keep the shared layer complete')
+
+
+def forged_layer_page(name: str, text_stream: bytes, hash_of: bytes | None = None) -> Path:
+    """A scan-like page (an image) plus a foreign text stream, with PDF4QT layer metadata in /PieceInfo that claims the
+    stream as an own OCR layer: ContentHash = SHA-256 of `hash_of` (default: the stream itself), a font key."""
+    pdf = make_fixtures.PDF()
+    catalog, page_tree = pdf.reserve(), pdf.reserve()
+    font = make_fixtures.helvetica(pdf)
+    w = h = 200
+    grey = bytes(255 if (x // 10 + y // 10) % 7 else 0 for y in range(h) for x in range(w))
+    image = pdf.add(pdf.stream(f'/Type /XObject /Subtype /Image /Width {w} /Height {h} /ColorSpace /DeviceGray '
+                               f'/BitsPerComponent 8'.encode(), grey))
+    scan = pdf.add(pdf.stream(b'', b'q 400 0 0 400 0 0 cm /Im0 Do Q'))
+    layer = pdf.add(pdf.stream(b'', text_stream))
+    digest = hashlib.sha256(text_stream if hash_of is None else hash_of).hexdigest()
+    private = (f'<< /Version 1 /ContentHash ({digest}) /Contents {layer} 0 R /FontKey /F1 /PageFingerprint (00) >>')
+    page = pdf.add(f'<< /Type /Page /Parent {page_tree} 0 R /MediaBox [0 0 400 400] /Resources << /XObject << /Im0 '
+                   f'{image} 0 R >> /Font << /F1 {font} 0 R >> >> /Contents [{scan} 0 R {layer} 0 R] /PieceInfo << '
+                   f'/PDF4QT_OCR << /LastModified (D:20261211000000) /Private {private} >> >> >>'.encode())
+    make_fixtures.page_tree(pdf, [page], page_tree)
+    pdf.set(catalog, f'<< /Type /Catalog /Pages {page_tree} 0 R >>'.encode())
+    path = FX / f'{name}.pdf'
+    path.write_bytes(pdf.serialize(catalog))
+    return path
+
+
+def t_ocr_forged_layer():
+    """GPT-08: layer metadata is not authenticated (a SHA-256 only binds it to a stream). A crafted file that claims
+    VISIBLE text as a PDF Ninja layer must not make PDF Ninja remove that text: the page is left as it is and named in
+    a warning, with and without "recognize again". A truly invisible foreign text layer with matching metadata cannot be
+    told apart from an own layer and may be replaced; the visible page stays the same."""
+    require('pdftotext', 'pdftoppm')
+    visible = b'BT /F1 24 Tf 40 120 Td (STEMPEL GEPRUEFT) Tj ET'
+    cases = {
+        'no-tr': (visible, None, True),                                                       # mode 0: visible
+        'after-q': (b'q BT 3 Tr /F1 24 Tf 40 160 Td (x) Tj ET Q ' + visible, None, True),       # Q restores mode 0
+        'clip': (b'q BT 7 Tr /F1 24 Tf 40 120 Td (STEMPEL GEPRUEFT) Tj ET Q', None, True),      # not mode 3
+        'wrong-hash': (b'q BT 3 Tr /F1 24 Tf 40 120 Td (STEMPEL GEPRUEFT) Tj ET Q', b'other', True),
+        'invisible': (b'q BT 3 Tr /F1 24 Tf 40 120 Td (STEMPEL GEPRUEFT) Tj ET Q', None, False),
+    }
+    pages = [{'source': 0, 'page': 0}]
+    for name, (stream, hash_of, kept) in cases.items():
+        source = forged_layer_page(f'ocr-forged-{name}', stream, hash_of)
+        before = text(source)
+        for replace in (False, True):
+            result, out = export(f'ocr-forged-{name}-{replace}', [source.name], pages, ocr=True, ocrReplaceOwn=replace)
+            assert result['ok'], (name, replace, result)
+            assert render(source, 1, 50, f'forged-{name}') == render(out, 1, 50, f'forged-{name}-{replace}'), \
+                (name, replace, 'visible page changed')
+            if kept:
+                assert 'STEMPEL GEPRUEFT' in text(out) and text(out).count('STEMPEL') == before.count('STEMPEL'), \
+                    (name, replace, text(out))
+                if name != 'wrong-hash':
+                    assert any('could not be safely replaced' in w for w in result['warnings']), (name, replace, result)
+    return 'visible text claimed by forged metadata kept (no Tr, after Q, clip mode, wrong hash) and reported'
+
+
 def qdf_update(qdf: bytes, objects: dict[int, bytes]) -> bytes:
     """Incremental update of an uncompressed file with a classic cross-reference table (qpdf --qdf)."""
     trailer = re.search(rb'trailer\s*<<(.*?)>>\s*startxref\s*(\d+)', qdf, re.S)
@@ -1135,6 +1417,10 @@ def t_ocr_redaction_check():
 
 def main() -> int:
     global TOOL, WORK, FX, MANIFEST, ONLY
+    # Details may contain any Unicode character (subscripts, arrows); a Windows console code page must not end the run.
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, 'reconfigure'):
+            stream.reconfigure(encoding='utf-8', errors='backslashreplace')
     parser = argparse.ArgumentParser()
     parser.add_argument('tool')
     parser.add_argument('--work')
@@ -1157,6 +1443,12 @@ def main() -> int:
     record('O03', 'check after writing: written layer equals the recognized words', t_ocr_redaction_check)
     record('O04', 'scan pages skipped because of their own text: report and forced OCR', t_ocr_skipped_report)
     record('O05', 'stale PDF Ninja layer on an edited scan page', t_ocr_stale_layer)
+    record('O06', 'profile science: subscripts and superscripts as Unicode in the written layer', t_ocr_science_profile)
+    record('O07', 'replacing an earlier PDF Ninja layer on request (normal and anonymizing export)',
+           t_ocr_replace_own_layer)
+    record('O08', 'GPT-07: no orphaned old layer after replacing pages that share it', t_ocr_shared_layer_cleanup)
+    record('O09', 'GPT-08: forged layer metadata cannot make PDF Ninja remove visible text', t_ocr_forged_layer)
+    record('O10', 'RC3: recognition of chosen pages only; a page sharing a replaced layer keeps it (A1-H1)', t_ocr_page_scope)
     record('R02', 'scan with invisible OCR text layer', t_r02)
     record('R03', 'native page: text, vectors, form XObject, annotations, field; document data (R07)', t_r03_r07)
     record('R03b', 'export without masks keeps document data', t_r03_normal)
@@ -1183,7 +1475,7 @@ def main() -> int:
     environment = {'platform': platform.platform(), 'python': platform.python_version(),
                    'tools': {t: bool(shutil.which(t)) for t in ('pdftotext', 'pdfimages', 'pdftoppm', 'pdfinfo', 'qpdf')}}
     if args.report:
-        Path(args.report).write_text(json.dumps({'environment': environment, 'results': RESULTS}, indent=1, ensure_ascii=False))
+        Path(args.report).write_text(json.dumps({'environment': environment, 'results': RESULTS}, indent=1, ensure_ascii=False), encoding='utf-8')
     failed = [r for r in RESULTS if r['status'] == 'FAIL']
     print(f"\n{len(RESULTS) - len(failed)} of {len(RESULTS)} not failed ({sum(r['status'] == 'NOT RUN' for r in RESULTS)} not run)")
     return 1 if failed else 0

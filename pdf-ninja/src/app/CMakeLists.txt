@@ -7,8 +7,11 @@ configure_file("${PDF_NINJA_PDF4QT_SOURCE_DIR}/LICENSE" "${PDF_NINJA_RESOURCE_RO
 configure_file("${PDF_NINJA_PDF4QT_SOURCE_DIR}/Pdf4QtLibCore/cmaps/LICENSE.txt" "${PDF_NINJA_RESOURCE_ROOT}/licenses/Adobe-CMap-resources-LICENSE.txt" COPYONLY)
 configure_file("${PDF_NINJA_PDF4QT_SOURCE_DIR}/Pdf4QtLibCore/liberation-fonts-ttf/LICENSE" "${PDF_NINJA_RESOURCE_ROOT}/licenses/Liberation-fonts-LICENSE.txt" COPYONLY)
 set(_pdf_ninja_resources THIRD_PARTY_NOTICES.md licenses/PDF-Ninja-LICENSE.txt licenses/PDF4QT-LICENSE.txt
-    licenses/Adobe-CMap-resources-LICENSE.txt licenses/Liberation-fonts-LICENSE.txt licenses/tessdata-fast-LICENSE.txt)
+    licenses/Adobe-CMap-resources-LICENSE.txt licenses/Liberation-fonts-LICENSE.txt licenses/tessdata-fast-LICENSE.txt
+    licenses/tessdata-best-LICENSE.txt licenses/science-ocr-model-NOTICE.txt)
 configure_file("${PDF_NINJA_OCR_MODELS_DIR}/LICENSE" "${PDF_NINJA_RESOURCE_ROOT}/licenses/tessdata-fast-LICENSE.txt" COPYONLY)
+configure_file("${PDF_NINJA_OCR_MODELS_DIR}/tessdata-best-LICENSE" "${PDF_NINJA_RESOURCE_ROOT}/licenses/tessdata-best-LICENSE.txt" COPYONLY)
+configure_file("${PROJECT_SOURCE_DIR}/licenses/science-ocr-model-NOTICE.txt" "${PDF_NINJA_RESOURCE_ROOT}/licenses/science-ocr-model-NOTICE.txt" COPYONLY)
 # Qt under the LGPL-3.0: license texts, Qt's internal third-party notices and where to get the source (licenses/).
 foreach(_file IN ITEMS LGPL-3.0.txt GPL-3.0.txt Qt-third-party-attributions.md SOURCE.txt)
     configure_file("${PROJECT_SOURCE_DIR}/licenses/${_file}" "${PDF_NINJA_RESOURCE_ROOT}/licenses/${_file}" COPYONLY)
@@ -42,7 +45,14 @@ add_library(pdf_ninja_ui STATIC
     pageview.h pageview.cpp
     thumbnails.h thumbnails.cpp
     renderservice.h renderservice.cpp
+    language.h language.cpp
+    icons.h icons.cpp
 )
+# German interface texts (JSON table, see language.cpp and tests/check_translations.py).
+qt_add_resources(pdf_ninja_ui pdf_ninja_i18n
+    PREFIX "/pdf-ninja/i18n"
+    BASE "${CMAKE_CURRENT_SOURCE_DIR}/i18n"
+    FILES "${CMAKE_CURRENT_SOURCE_DIR}/i18n/de.json")
 target_include_directories(pdf_ninja_ui PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
 target_link_libraries(pdf_ninja_ui PUBLIC pdf_ninja_core Qt6::Widgets Qt6::Concurrent)
 if(MSVC)

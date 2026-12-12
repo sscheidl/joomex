@@ -17,7 +17,9 @@ You may modify Qt and rebuild ("relink") PDF Ninja with your modified Qt. Everyt
   Leptonica) are not in it; the build fetches them through vcpkg at the pinned baseline named in vcpkg.json, and
   vcpkg checks each download against the SHA-512 in its port file. The German and English OCR models are not in
   the archive either; the build downloads them from tesseract-ocr/tessdata_fast at the revision named in
-  cmake/OcrModels.cmake and checks their SHA-256 (Apache-2.0, tessdata-fast-LICENSE.txt). The file SOURCE.txt
+  cmake/OcrModels.cmake and checks their SHA-256 (Apache-2.0, tessdata-fast-LICENSE.txt). The science OCR model
+  (ocr-models/sci.traineddata, a modified tessdata_best model, Apache-2.0, science-ocr-model-NOTICE.txt) is part of
+  the PDF Ninja source and of the archive. The file SOURCE.txt
   inside the archive lists each of these inputs with its version, address and checksum, and describes the rebuild
   with a modified Qt step by step (also in BUILD_WINDOWS.md, section D).
 * The source code of PDF Ninja is also public: https://github.com/sscheidl/joomex (folder pdf-ninja).

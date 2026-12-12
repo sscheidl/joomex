@@ -1,20 +1,33 @@
 // PDF Ninja - interface tests (QtTest, offscreen). Mouse and keyboard events are sent to the real widgets.
 // These are not interactive tests on Windows; see docs/TEST_REPORT.md.
 // SPDX-License-Identifier: MIT
+#include "language.h"
 #include "mainwindow.h"
 #include "pageview.h"
 #include "pdfengine.h"
 #include "thumbnails.h"
 
+#include <QAbstractButton>
 #include <QAbstractItemModel>
+#include <QDialog>
+#include <QDialogButtonBox>
 #include <QDir>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QLineEdit>
+#include <QMenu>
+#include <QMenuBar>
 #include <QMimeData>
+#include <QPushButton>
+#include <QScreen>
+#include <QScrollArea>
 #include <QScrollBar>
 #include <QSplitter>
+#include <QToolBar>
+#include <QToolButton>
 #include <QTemporaryDir>
+#include <QTimer>
 #include <QUrl>
 #include <QtTest>
 
@@ -301,6 +314,298 @@ private slots:
         QCOMPARE(page2.contains(QStringLiteral("CHLOROPHYLL")), recognize);
         QCOMPARE(page2.count(QStringLiteral("Arbeitsblatt")), 1);
         QCOMPARE(w->document()->pageCount(), 2);
+    }
+
+    /// Advanced OCR: through the main window, a file made searchable before is saved again with the profile "Science &
+    /// Technology" and "recognize again": both earlier PDF Ninja layers are replaced and no text is doubled. Without
+    /// "recognize again", the earlier layers are kept.
+    void searchableSaveWithScienceProfileReplacesEarlierLayers()
+    {
+        auto w = open("ocr-ui.pdf");
+        QVERIFY(w);
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        w->setTestHooks({ dir.filePath(QStringLiteral("standard.pdf")), true });
+        QVERIFY(w->saveDocument(true, true));
+        QCOMPARE(w->lastExportResults().size(), 2);
+
+        w->setTestHooks({ dir.filePath(QStringLiteral("kept.pdf")), false, OcrSettings{ OcrProfile::Science, false } });
+        QVERIFY(w->saveDocument(true, true));
+        QCOMPARE(w->lastExportResults().constLast().statistics.ocrCurrentLayers, 2);
+        QVERIFY(w->lastExportResults().constLast().statistics.ocrPages.isEmpty());
+
+        const QString target = dir.filePath(QStringLiteral("science.pdf"));
+        w->setTestHooks({ target, false, OcrSettings{ OcrProfile::Science, true } });
+        QVERIFY(w->saveDocument(true, true));
+        const ExportResult& result = w->lastExportResults().constLast();
+        QVERIFY2(result.ok, qPrintable(result.error));
+        QCOMPARE(result.statistics.ocrReplacedLayers, 2);
+        QCOMPARE(result.statistics.ocrPages, (QList<int>{ 0, 1 }));
+        QCOMPARE(result.statistics.ocrCurrentLayers, 0);
+
+        LoadResult written = loadPdfFile(target, [](QString*) { return false; });
+        QCOMPARE(int(written.status), int(LoadResult::Status::Ok));
+        PageDrawContext context(written.source.document);
+        const QString page1 = context.extractText(0);
+        const QString page2 = context.extractText(1);
+        // The fixture is a coarse bitmap font, so the text itself is not compared here (reading quality: benchmark).
+        // What matters: the earlier words are gone (no doubled text) and the digital header is still there once.
+        QVERIFY2(page1.count(QStringLiteral("BIOLOGIE")) == 1, qPrintable(page1));
+        QVERIFY2(page2.count(QStringLiteral("Arbeitsblatt")) == 1, qPrintable(page2));
+        QVERIFY2(page1.count(QStringLiteral("RIBOSOMEN")) <= 1 && page2.count(QStringLiteral("CHLOROPHYLL")) <= 1,
+                 qPrintable(page1 + page2));
+        QVERIFY(context.analyzeExistingText(0).ownLayerCurrent && context.analyzeExistingText(1).ownLayerCurrent);
+    }
+
+    /// RC3: the recognition profile preselected for searchable saves is Science & Technology (chemistry tests), and
+    /// typed page numbers are read as expected.
+    void ocrDefaultsAndPageNumbers()
+    {
+        MainWindow w;
+        QCOMPARE(int(w.ocrSettings().profile), int(OcrProfile::Science));
+        QVERIFY(!w.ocrSettings().pages.has_value());
+        QCOMPARE(parsePageList(QStringLiteral("1-3, 5"), 6), (QSet<int>{ 0, 1, 2, 4 }));
+        QCOMPARE(parsePageList(QStringLiteral("4-"), 6), (QSet<int>{ 3, 4, 5 }));
+        QCOMPARE(parsePageList(QStringLiteral(" -2; 6 "), 6), (QSet<int>{ 0, 1, 5 }));
+        QCOMPARE(parsePageList(QStringLiteral("2–3"), 6), (QSet<int>{ 1, 2 }));
+        QCOMPARE(parsePageList(QStringLiteral(" 1 – 2 "), 6), (QSet<int>{ 0, 1 }));
+        for (const char* wrong : { "", "0", "7", "3-2", "a", "1,,x", "1-9", "-", "–", " – ", "--", "––", "1,–", "–;2", "1,,2", "1;;2",
+                                   ",1", "1,", ",", "1-2-3", "—" })
+        {
+            QVERIFY2(parsePageList(QString::fromUtf8(wrong), 6).isEmpty(), wrong);
+        }
+    }
+
+    /// RC4 (review RC3 A5-M1, A5-M2): the dialog for a searchable save fits on the screen (also at 200 %, gui-hidpi),
+    /// its buttons are in view without scrolling, every option can be scrolled to, and a dash alone does not enable
+    /// Continue.
+    void ocrDialogFitsOnTheScreen()
+    {
+        auto w = open("ocr-ui.pdf");
+        QVERIFY(w);
+        for (const UiLanguage language : { UiLanguage::German, UiLanguage::English })
+        {
+            QVERIFY(setUiLanguage(language));
+            QTest::qWait(50);
+            std::unique_ptr<QDialog> dialog(w->createOcrDialog(MainWindow::OcrScope::ChosenPages));
+            dialog->show();
+            QVERIFY(QTest::qWaitForWindowExposed(dialog.get()));
+            const QSize usable = dialog->screen()->availableGeometry().size();
+            QVERIFY2(dialog->frameGeometry().width() <= usable.width() && dialog->frameGeometry().height() <= usable.height(),
+                     qPrintable(QStringLiteral("%1x%2 on %3x%4").arg(dialog->frameGeometry().width()).arg(dialog->frameGeometry().height())
+                                    .arg(usable.width()).arg(usable.height())));
+            auto* buttons = dialog->findChild<QDialogButtonBox*>();
+            QVERIFY(buttons);
+            for (QAbstractButton* button : buttons->buttons())
+            {
+                const QRect inDialog(button->mapTo(dialog.get(), QPoint()), button->size());
+                QVERIFY2(button->isVisible() && dialog->rect().contains(inDialog), qPrintable(button->text()));
+                QVERIFY(button->visibleRegion().boundingRect() == button->rect());
+            }
+            if (const QString folder = qEnvironmentVariable("PDF_NINJA_SCREENSHOTS"); !folder.isEmpty())
+            {
+                QDir().mkpath(folder);
+                const char* name = language == UiLanguage::German ? "04-ocr-dialog-de.png" : "04-ocr-dialog-en.png";
+                dialog->grab().save(QDir(folder).filePath(QLatin1String(name)));
+            }
+            auto* scroll = dialog->findChild<QScrollArea*>();
+            QVERIFY(scroll && scroll->widget());
+            const QSize room = scroll->maximumViewportSize();
+            QCOMPARE(scroll->verticalScrollBar()->isVisible(), scroll->widget()->heightForWidth(room.width()) > room.height());
+            QVERIFY2(scroll->widget()->width() <= scroll->viewport()->width() || scroll->horizontalScrollBar()->isVisible(),
+                     "options cut off at the right");
+            QList<QWidget*> options;
+            for (QAbstractButton* option : scroll->widget()->findChildren<QAbstractButton*>())
+            {
+                options << option;
+            }
+            auto* pageList = dialog->findChild<QLineEdit*>(QStringLiteral("ocrPageList"));
+            QVERIFY(pageList && options.size() == 6);
+            options << pageList;
+            for (QWidget* option : options)
+            {
+                scroll->ensureWidgetVisible(option, 0, 0);
+                scroll->horizontalScrollBar()->setValue(0);
+                const QRect place(option->mapTo(scroll->viewport(), QPoint()), option->size());
+                QVERIFY(place.top() >= 0 && place.bottom() < scroll->viewport()->height());
+                QVERIFY(place.left() >= 0 && place.left() < scroll->viewport()->width());
+            }
+            QPushButton* ok = buttons->button(QDialogButtonBox::Ok);
+            QVERIFY(ok->isEnabled());
+            for (const char* wrong : { "-", "–", "1,,2", "" })
+            {
+                pageList->setText(QString::fromUtf8(wrong));
+                QVERIFY2(!ok->isEnabled(), wrong);
+            }
+            pageList->setText(QStringLiteral("1–2"));
+            QVERIFY(ok->isEnabled());
+            if (language == UiLanguage::English)
+            {
+                ok->click();
+                QCOMPARE(w->ocrSettings().pages.value_or(QSet<int>()), (QSet<int>{ 0, 1 }));
+            }
+        }
+    }
+
+    /// RC4 (review RC3 A5-L1): no letter is underlined twice in one menu or in the dialog for a searchable save.
+    void mnemonicsAreUnique()
+    {
+        auto w = open("ocr-ui.pdf");
+        QVERIFY(w);
+        const auto repeated = [](const QStringList& texts)
+        {
+            QStringList problems;
+            QHash<QChar, QString> known;
+            for (QString text : texts)
+            {
+                text.replace(QStringLiteral("&&"), QStringLiteral(" "));
+                const qsizetype at = text.indexOf(QLatin1Char('&'));
+                if (at < 0 || at + 1 >= text.size())
+                {
+                    continue;
+                }
+                const QChar letter = text.at(at + 1).toUpper();
+                if (known.contains(letter))
+                {
+                    problems << QStringLiteral("%1: \"%2\", \"%3\"").arg(letter).arg(known.value(letter), text);
+                }
+                known.insert(letter, text);
+            }
+            return problems;
+        };
+        const auto textsOf = [](const QList<QAction*>& actions)
+        {
+            QStringList texts;
+            for (const QAction* a : actions)
+            {
+                texts << a->text();
+            }
+            return texts;
+        };
+        for (const UiLanguage language : { UiLanguage::German, UiLanguage::English })
+        {
+            QVERIFY(setUiLanguage(language));
+            QTest::qWait(50);
+            QStringList problems = repeated(textsOf(w->menuBar()->actions()));
+            const QList<QMenu*> menus = w->findChildren<QMenu*>();
+            QVERIFY(menus.size() >= 7);
+            for (const QMenu* menu : menus)
+            {
+                problems << repeated(textsOf(menu->actions()));
+            }
+            // The context menu of the page list exists only while it is open.
+            QStringList context;
+            QTimer::singleShot(0, w.get(), [&context, &textsOf]
+            {
+                if (auto* menu = qobject_cast<QMenu*>(QApplication::activePopupWidget()))
+                {
+                    context = textsOf(menu->actions());
+                    menu->close();
+                }
+            });
+            w->showThumbnailMenu(w->mapToGlobal(QPoint(20, 20)));
+            QVERIFY(context.size() >= 8);
+            problems << repeated(context);
+
+            std::unique_ptr<QDialog> dialog(w->createOcrDialog(MainWindow::OcrScope::AllPages));
+            QStringList inDialog;
+            for (const QAbstractButton* button : dialog->findChildren<QAbstractButton*>())
+            {
+                inDialog << button->text();
+            }
+            problems << repeated(inDialog);
+            QVERIFY2(problems.isEmpty(), qPrintable(problems.join(QStringLiteral("; "))));
+        }
+    }
+
+    /// RC3: only the chosen page is recognized; the other page keeps no text layer.
+    void searchableSaveOfTheCurrentPageOnly()
+    {
+        auto w = open("ocr-ui.pdf");
+        QVERIFY(w);
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString target = dir.filePath(QStringLiteral("page2.pdf"));
+        w->setTestHooks({ target, false, OcrSettings{ OcrProfile::Standard, false, QSet<int>{ 1 } } });
+        QVERIFY(w->saveDocument(true, true));
+        const ExportResult& result = w->lastExportResults().constLast();
+        QVERIFY2(result.ok, qPrintable(result.error));
+        QCOMPARE(result.statistics.ocrPages, (QList<int>{ 1 }));
+        LoadResult written = loadPdfFile(target, [](QString*) { return false; });
+        QCOMPARE(int(written.status), int(LoadResult::Status::Ok));
+        PageDrawContext context(written.source.document);
+        QVERIFY(!context.analyzeExistingText(0).ownLayerCurrent && !context.analyzeExistingText(0).ownLayerStale);
+        QVERIFY(context.analyzeExistingText(1).ownLayerCurrent);
+    }
+
+    /// RC3: Ctrl+C / Ctrl+X / Ctrl+V copy, cut and paste pages (with their redactions) after the current page; each
+    /// is one undo step. Pasting after another file was opened inserts nothing.
+    void copyCutAndPastePages()
+    {
+        auto w = open("scan.pdf");
+        QVERIFY(w);
+        DocumentModel* doc = w->document();
+        ThumbnailView* list = thumbnails(*w);
+        const std::vector<PageEntry> original = doc->pages();
+        QVERIFY(doc->addMask(original[0].uid, QRectF(50, 50, 100, 40)) != 0);
+        list->selectUids({ original[0].uid }, original[0].uid);
+        QTest::keyClick(w.get(), Qt::Key_C, Qt::ControlModifier);
+        list->selectUids({ original[2].uid }, original[2].uid);
+        QTest::qWait(20);
+        QTest::keyClick(w.get(), Qt::Key_V, Qt::ControlModifier);
+        QCOMPARE(doc->pageCount(), 4);
+        const PageEntry& pasted = doc->pages()[3];
+        QCOMPARE(pasted.sourcePage, original[0].sourcePage);
+        QCOMPARE(int(pasted.masks.size()), 1);
+        QVERIFY(pasted.uid != original[0].uid && pasted.masks[0].id != doc->pages()[0].masks[0].id);
+
+        list->selectUids({ original[1].uid }, original[1].uid);
+        QTest::keyClick(w.get(), Qt::Key_X, Qt::ControlModifier);
+        QCOMPARE(doc->pageCount(), 3);
+        list->selectUids({ doc->pages()[0].uid }, doc->pages()[0].uid);
+        QTest::qWait(20);
+        QTest::keyClick(w.get(), Qt::Key_V, Qt::ControlModifier);
+        QCOMPARE(doc->pageCount(), 4);
+        QCOMPARE(doc->pages()[1].sourcePage, original[1].sourcePage);
+        QVERIFY(doc->undo());
+        QCOMPARE(doc->pageCount(), 3);
+
+        doc->markSaved(); // no question about unsaved changes
+        QVERIFY(w->openFile(fixture("ocr-ui.pdf")));
+        const int pages = doc->pageCount();
+        w->pastePages();
+        QCOMPARE(doc->pageCount(), pages);
+    }
+
+    /// RC3: the tool bar offers the searchable save, the OCR choices and both rotations; the interface switches to
+    /// German and back while the window is open.
+    void toolBarAndLanguage()
+    {
+        auto w = open("scan.pdf");
+        QVERIFY(w);
+        auto* bar = w->findChild<QToolBar*>(QStringLiteral("toolbar"));
+        QVERIFY(bar);
+        QStringList texts;
+        for (QAction* a : bar->actions())
+        {
+            texts << a->iconText();
+        }
+        QVERIFY2(texts.contains(QStringLiteral("Searchable PDF")) && texts.contains(QStringLiteral("Insert pages")),
+                 qPrintable(texts.join(QLatin1Char('|'))));
+        auto* ocr = w->findChild<QToolButton*>(QStringLiteral("ocrButton"));
+        QVERIFY(ocr && ocr->menu() && ocr->menu()->actions().size() == 3);
+        QVERIFY(!ocr->icon().pixmap(QSize(24, 24)).isNull());
+
+        const QString file = w->menuBar()->actions().value(0)->text();
+        QCOMPARE(file, QStringLiteral("&File"));
+        QVERIFY(setUiLanguage(UiLanguage::German));
+        QTest::qWait(50); // the language change reaches the widgets as posted events
+        QCOMPARE(w->menuBar()->actions().value(0)->text(), QStringLiteral("&Datei"));
+        QCOMPARE(ocr->menu()->actions().value(1)->text(), QStringLiteral("Texterkennung: a&ktuelle Seite …"));
+        QCOMPARE(w->findChild<QToolButton*>(QStringLiteral("languageButton"))->text(), QStringLiteral("DE"));
+        QVERIFY(setUiLanguage(UiLanguage::English));
+        QTest::qWait(50);
+        QCOMPARE(w->menuBar()->actions().value(0)->text(), QStringLiteral("&File"));
     }
 
     void screenshots()

@@ -15,7 +15,8 @@ target_link_libraries(pdf_ninja_core PUBLIC pdf4qt_core Qt6::Core Qt6::Gui ZLIB:
 qt_add_resources(pdf_ninja_core pdf_ninja_ocr_models
     PREFIX "/pdf-ninja/ocr"
     BASE "${PDF_NINJA_OCR_MODELS_DIR}"
-    FILES "${PDF_NINJA_OCR_MODELS_DIR}/deu.traineddata" "${PDF_NINJA_OCR_MODELS_DIR}/eng.traineddata")
+    FILES "${PDF_NINJA_OCR_MODELS_DIR}/deu.traineddata" "${PDF_NINJA_OCR_MODELS_DIR}/eng.traineddata"
+          "${PDF_NINJA_OCR_MODELS_DIR}/sci.traineddata")
 target_compile_definitions(pdf_ninja_core PUBLIC
     PDF_NINJA_VERSION="${PDF_NINJA_VERSION_STRING}"
     PDF_NINJA_PDF4QT_VERSION="${PDF_NINJA_PDF4QT_VERSION}"

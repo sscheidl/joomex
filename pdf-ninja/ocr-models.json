@@ -1,0 +1,12 @@
+{
+  "description": "First-party OCR model of PDF Ninja (profile Science & Technology). Owner's decision of 2026-12-11: committed here, checked by scripts/check_publication.py (path, SHA-256, size cap, traineddata signature). Origin and changes: licenses/science-ocr-model-NOTICE.txt; training: tools/science-ocr-playground; results: docs/ADVANCED_OCR_BENCHMARK.md.",
+  "files": {
+    "pdf-ninja/ocr-models/sci.traineddata": {
+      "sha256": "9d58df108a3e838d38b43ae020affc4f032e18f1736fa796438cc3ccadc412ca",
+      "max_bytes": 8388608,
+      "bytes": 5410826,
+      "license": "Apache-2.0 (modified tessdata_best deu, commit e12c65a915945e4c28e237a9b52bc4a8f39a0cec)",
+      "training": "run B of 2026-12-11, 26100 iterations (dev-split evaluation b25k)"
+    }
+  }
+}

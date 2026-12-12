@@ -98,6 +98,11 @@ public:
     bool deletePages(const std::set<PageUid>& uids);
     /// Inserts a copy of each page directly after it. Copies get new uids and own copies of the masks.
     std::vector<PageUid> duplicatePages(const std::set<PageUid>& uids);
+    /// The pages of \p uids in document order, with rotation and masks (for copy and paste of pages).
+    std::vector<PageEntry> copyPages(const std::set<PageUid>& uids) const;
+    /// Inserts copies of \p pages before \p insertBefore, with new uids and own copies of the masks. Pages whose source
+    /// is no longer part of the document are left out. One undo step (\p text). Returns the new uids.
+    std::vector<PageUid> insertPages(const std::vector<PageEntry>& pages, int insertBefore, const QString& text);
     /// Inserts all pages of a source before \p insertBefore. Returns the new uids.
     std::vector<PageUid> insertSourcePages(SourceId sourceId, int insertBefore);
     /// Adds a mask. The rectangle is clipped to the visible area; empty results are ignored (returns 0).

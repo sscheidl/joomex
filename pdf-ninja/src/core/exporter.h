@@ -59,6 +59,8 @@ struct ExportOptions
     /// With \p searchable: pages (indices in the job) to recognize although they have 40 or more characters of text
     /// of their own. Only pages with images; words over the existing text are still dropped (review finding M2).
     QList<int> ocrForcePages;
+    /// With \p searchable: recognition profile and whether earlier PDF Ninja layers are recognized again.
+    OcrSettings ocr;
     bool acceptSharedResources = false;
     bool allowOverwrite = false;   ///< the user confirmed replacing an existing target file
     /// Files that are never replaced, whatever else is set: every original opened or inserted in this session, also
@@ -88,6 +90,7 @@ struct ExportStatistics
     QHash<int, std::vector<OcrWordRecord>> ocrWords;
     QList<OcrSkippedPage> ocrSkipped; ///< pages with images not recognized because of their own text (finding M2)
     int ocrCurrentLayers = 0;         ///< pages whose earlier PDF Ninja layer still matched and was kept
+    int ocrReplacedLayers = 0;        ///< pages whose earlier, still matching PDF Ninja layer was replaced on request
     int ocrStaleLayers = 0;           ///< pages whose earlier PDF Ninja layer no longer matched (finding M5)
     qint64 ocrMilliseconds = 0;
 };

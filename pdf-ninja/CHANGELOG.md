@@ -1,5 +1,98 @@
 # Changelog
 
+## 1.2.0-rc.4 – 2026-12-12 – internal test build (not released)
+
+Corrections after the independent review of rc.3 (`docs/ADVANCED_OCR_RC4.md`):
+
+* **Integrity:** recognizing a chosen page again no longer changes another page that shares its text layer (a duplicated
+  page). The page that was not chosen keeps its words and its layer objects unchanged (A1-H1, tests O08 and O10).
+* **Science & Technology** (model unchanged): printed `pKα`, `αKG`, `εr`, `λmax` keep their Greek letters; a Latin letter
+  replaces one only when the page image or the science model itself shows it (A2-H1). A table rule that meets another
+  rule stays a dash; an arrow needs a slanted head (A2-H2). `10²` stays also when the standard model reads 103 (A2-M1).
+  Characters printed close together (`ΔT`, `Fe³⁺`) are no longer merged (A2-M2). Characters without text no longer shift
+  positions (A3-L1).
+* **Standard** is unchanged (byte-identical text on the review files).
+* Page list: a dash alone and an empty entry (`1,,2`) are rejected; they no longer mean all pages (A5-M1).
+* The dialog for searchable saves fits on the screen at 200 %: the options scroll, the buttons stay in view (A5-M2).
+* No letter is underlined twice in a menu, in both languages (A5-L1).
+* Version 1.2.0-rc.4 in the Windows workflow (owner's approval of 2026-12-12).
+
+## 1.2.0-rc.3 – 2026-12-11 – internal test build (not released)
+
+Recognition (*Science & Technology*; model unchanged, `docs/ADVANCED_OCR_RC3.md`):
+
+* Greek letters only where printed science puts them: `ρH` → pH, `NαOH` → NaOH, `Lδösung` → Lösung, while σ-Bindung,
+  β-Carotin, μmol, ΔH, Hδ⁺ stay. One glyph read twice (`σg`, `→+`, `₂₀`) is written once.
+* A check mark is no longer written as `√`; a root keeps its sign when the radicand follows.
+* Plain numbers stay as the standard reading has them (table borders no longer turn 37,5 into `3 / δ`).
+* Reaction arrows read as `—`, `>` or junk are recognized from the page image (long stroke with a head).
+* Small science characters (≈, ±) keep the height of their line, so viewers keep them in the line.
+* Dev set: exact units 56.3 → 58.6 %, false Greek letters 56 → 23, false roots 13 → 0, arrows 56.6 → 66.0 %,
+  table numbers 89.7 → 94.0 %. Held-out sets not re-run for this build.
+* Version 1.2.0-rc.3 in the Windows workflow (owner's request of 2026-12-11 to build RC3).
+
+Interface (owner's requests of 2026-12-11):
+
+* Tool bar: **Insert pages**, **Searchable PDF** and an **OCR** button (all pages, the current page, chosen page
+  numbers), rotate left/right next to undo/redo, and **EN/DE** at the right end.
+* The searchable save asks for the pages to recognize: all, the current page, or page numbers (`1-3, 5`). Pages that
+  are not chosen are saved as they are; a stale PDF Ninja layer is still refreshed and layers that share objects with
+  a replaced layer are rewritten with it (GPT-07). Chosen pages are recognized also when they have text of their own
+  (words over that text are still left out). Test O10.
+* **Science & Technology** is preselected for searchable saves (chemistry tests); Standard stays available and
+  unchanged.
+* New icons for rotating (drawn by the program, sharp at every scale and in dark mode) and for OCR.
+* Keyboard shortcuts: Ctrl+X / Ctrl+C / Ctrl+V cut, copy and paste pages (with their redaction rectangles), Ctrl+A
+  select all pages, Ctrl+I insert pages, Ctrl+E searchable PDF, Ctrl+Shift+E OCR of the current page, Ctrl+Q exit,
+  F1 about, Ctrl+Shift+Z redo, besides the existing ones.
+* German interface: all texts translated (`src/app/i18n/de.json`, a JSON table embedded in the EXE; no binary
+  translation files). It follows the language of Windows, switches at once (*View → Language*, **EN/DE**) and can be
+  chosen with `--lang=de|en`; nothing is stored. A test checks that every text is translated.
+
+## 1.2.0-rc.2 – 2026-12-11 – internal test build (not released)
+
+Corrections after GPT's independent review of rc.1 (`docs/ADVANCED_OCR_CORRECTIVE_ACTIONS.md`):
+
+* **Security (also in 1.1.0):** a crafted file whose `/PieceInfo` claimed VISIBLE text as a PDF Ninja text layer
+  (text before any `Tr`, or after a `Q` that restores the visible mode, with a matching SHA-256) made a searchable
+  export remove that text. PDF Ninja now replaces or removes a layer only when its stream shows every text in rendering
+  mode 3; otherwise the page is left as it is and named in a warning (GPT-08, test O09).
+* **Integrity:** pages that share one PDF Ninja layer (a duplicated page) no longer leave the old layer behind as an
+  unreachable object with the old words when all of them are recognized again, and recognizing one of them no longer
+  damages the layer data of the others (PDF4QT deletes the shared data stream; also in 1.1.0). All searchable exports
+  now remove the layers they rewrite before recognition, together with every layer sharing objects with them, and
+  delete old layer objects no page uses any more (GPT-07, test O08).
+* **Science profile:** science words with a confidence below 1 are no longer taken (they came from drawings, specks and
+  diagram lines: 249 false science symbols on the false-positive pages of the dev data became 1); a group whose
+  standard words span two lines keeps them; words only the science model read are placed by line membership instead
+  of after the nearest word (GPT-04, GPT-06). The combination is `combineReadings()` with unit tests.
+* **Benchmark tools:** evaluation fails closed on missing, failed, stale or foreign results (GPT-03); whole-page
+  metrics count text outside any reference region (GPT-02); extraction is compared as a sequence for pdftotext,
+  PDF.js and PDF Ninja (GPT-05); training/test overlap is measured and reported (GPT-01); generators no longer let
+  reserved ions into training, render `H₂O` groups correctly and skip lines that would be clipped; new data sets
+  (realistic chemistry worksheets, prose only, false-positive pages, a second seed).
+* Version 1.2.0-rc.2 in the Windows workflow (owner's approval of 2026-12-11).
+
+## 1.2.0-rc.1 – 2026-12-11 – internal test build (not released)
+
+* New recognition profile **Science & Technology** for the searchable export: German and English text with
+  chemical formulas, ionic charges, subscripts and superscripts as Unicode (H₂SO₄, SO₄²⁻, Fe³⁺, 10⁻²), reaction and
+  equilibrium arrows (→, ⇌), Greek letters and operators (Δ, ≤, ±, ·). It uses a first-party Tesseract model
+  (`ocr-models/sci.traineddata`, fine-tuned from tessdata_best German, Apache-2.0) together with the standard models:
+  per group of overlapping words, the science reading is taken where it contains characters the standard models
+  cannot write and the standard model is not confident about that place; prose stays as Standard reads it. Nothing
+  is corrected or completed by chemical knowledge. Offline, embedded in the EXE; no Python, no GPU, no new runtime.
+* **Standard** is unchanged (deu+eng tessdata_fast, the recognizer of 1.1.0).
+* *Save as searchable PDF* asks for the profile and offers **Recognize again pages that PDF Ninja already made
+  searchable**: verified earlier PDF Ninja text layers are replaced (also in exports with redactions), never
+  doubled; foreign or flattened layers are handled as before. Without the option, such pages keep their layer and the
+  status bar says so.
+* Tests: export tests O06 (science profile, Unicode through layer and extraction) and O07 (replacing layers, normal
+  and anonymizing export), GUI test for the profile and replacement, a science save in the packaging smoke test.
+* Development tools in `tools/science-ocr-playground` (synthetic benchmark, scoring, training); results in
+  `docs/ADVANCED_OCR_BENCHMARK.md`. Publication check: one approved first-party model file (owner's decision of
+  2026-12-11). Version 1.2.0-rc.1 in the Windows workflow (owner's approval of 2026-12-11).
+
 ## 1.1.0 – 2026-12-05
 
 * Added optional searchable PDF export with bundled German and English Tesseract models. OCR uses the final page

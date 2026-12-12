@@ -30,6 +30,7 @@ complete build scripts, these conditions can be met without giving up MIT. No li
 | Adobe CMap resources | BSD-3-Clause | none | notice |
 | Tesseract 5.5.4 | Apache-2.0 | none (compatible with LGPL-3.0) | license text |
 | Tesseract `tessdata_fast` models deu, eng (embedded data) | Apache-2.0 | none | license text (`tessdata-fast-LICENSE.txt`) |
+| Science model `sci.traineddata` (1.2.0-rc.1; modified `tessdata_best` deu, embedded data) | Apache-2.0 | none | license text (`tessdata-best-LICENSE.txt`) and the notice of the changes (`science-ocr-model-NOTICE.txt`, Apache-2.0 section 4 b) |
 | Leptonica 1.87.0 | BSD-2-Clause | none | notice |
 | giflib, liblzma (XZ Utils) | MIT, 0BSD | none | notice (0BSD needs none) |
 | libwebp (with libsharpyuv, libwebpmux) | BSD-3-Clause plus Google's patent grant | none | notice; the patent grant ends for whoever sues over a patent in libwebp |
