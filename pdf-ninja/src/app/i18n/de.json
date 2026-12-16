@@ -10,7 +10,6 @@
  "\"%1\" already exists. Replace it?": "„%1“ ist bereits vorhanden. Ersetzen?",
  "\"%1\" contains digital signatures. Saving invalidates them; the new file is not signed.": "„%1“ enthält digitale Signaturen. Beim Speichern werden sie ungültig; die neue Datei ist nicht signiert.",
  "\"%1\" could not be opened.\n\n%2": "„%1“ konnte nicht geöffnet werden.\n\n%2",
- "\"%1\" is an opened original file and is never overwritten. Please choose another name.": "„%1“ ist eine geöffnete Originaldatei und wird nie überschrieben. Bitte wählen Sie einen anderen Namen.",
  "\"%1\" is encrypted. Encrypted PDF files can be viewed but not saved in this version.": "„%1“ ist verschlüsselt. Verschlüsselte PDF-Dateien können in dieser Version angezeigt, aber nicht gespeichert werden.",
  "\"%1\" is encrypted. You can view and edit its pages, but encrypted files cannot be saved in this version.": "„%1“ ist verschlüsselt. Sie können die Seiten ansehen und bearbeiten, verschlüsselte Dateien können in dieser Version aber nicht gespeichert werden.",
  "\"%1\" is protected. Password:": "„%1“ ist geschützt. Kennwort:",
@@ -235,5 +234,9 @@
  "Zoom &in": "Ver&größern",
  "Zoom &out": "Ver&kleinern",
  "e.g. 1-3, 5": "z. B. 1-3, 5",
- "… and %1 more pages": "… und %1 weitere Seiten"
+ "… and %1 more pages": "… und %1 weitere Seiten",
+ "C&lose": "Sch&ließen",
+ "Close the document without saving": "Dokument schließen, ohne zu speichern",
+ "Document closed without saving.": "Dokument ohne Speichern geschlossen.",
+ "\"%1\" was opened or inserted in this session and is not overwritten. Only the file of the current document can be replaced. Please choose another name.": "„%1“ wurde in dieser Sitzung geöffnet oder eingefügt und wird nicht überschrieben. Nur die Datei des aktuellen Dokuments kann ersetzt werden. Bitte wählen Sie einen anderen Namen."
 }

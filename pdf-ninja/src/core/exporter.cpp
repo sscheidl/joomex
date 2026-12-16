@@ -1004,17 +1004,35 @@ static pdf::PDFDocument anonymizeAssembledDocument(const pdf::PDFDocument& assem
     return optimizer.takeOptimizedDocument();
 }
 
-/// All streams (raw data hashes) and strings of a document.
+/// Entries of the document information that the engine writes itself on every save (the sanitizer removed those of
+/// the sources). /Producer is the engine's name and version, which every PDF Ninja OCR layer also stores in its layer
+/// data: counted as a leftover, it made every redaction of a page made searchable before fail (owner's report of
+/// 2026-12-16). Every other entry of /Info is still checked.
+static bool isWrittenByEngine(const QByteArray& infoKey)
+{
+    return infoKey == "Producer" || infoKey == "ModDate";
+}
+
+/// All streams (raw data hashes) and strings of a document, except the values isWrittenByEngine() names.
 static void collectDocumentContent(const pdf::PDFDocument& document, std::set<QByteArray>& streamHashes,
                                    std::set<QByteArray>& strings, int* orphanPages,
                                    const std::set<pdf::PDFObjectReference>& finalPages)
 {
     const pdf::PDFObjectStorage& storage = document.getStorage();
+    const pdf::PDFObject trailerObject = storage.getTrailerDictionary();
+    const pdf::PDFDictionary* trailer = trailerObject.isDictionary() ? trailerObject.getDictionary() : nullptr;
+    const pdf::PDFObject infoEntry = trailer ? trailer->get("Info") : pdf::PDFObject();
+    const pdf::PDFObject info = storage.getObject(infoEntry);
     std::vector<pdf::PDFObject> stack;
     for (size_t i = 0; i < storage.getObjects().size(); ++i)
     {
         const pdf::PDFObject& object = storage.getObjects()[i].object;
         const pdf::PDFObjectReference reference(pdf::PDFInteger(i), storage.getObjects()[i].generation);
+        if (infoEntry.isReference() && infoEntry.getReference().objectNumber == reference.objectNumber &&
+            infoEntry.getReference().generation == reference.generation)
+        {
+            continue; // walked below, without the entries the engine writes
+        }
         if (object.isStream())
         {
             const QByteArray decoded = decodeStream(document, object.getStream());
@@ -1036,7 +1054,31 @@ static void collectDocumentContent(const pdf::PDFDocument& document, std::set<QB
         }
         stack.push_back(object);
     }
-    stack.push_back(storage.getTrailerDictionary());
+    if (trailer)
+    {
+        for (size_t i = 0; i < trailer->getCount(); ++i)
+        {
+            if (trailer->getKey(i).getString() != "Info")
+            {
+                stack.push_back(trailer->getValue(i));
+            }
+        }
+    }
+    if (info.isDictionary())
+    {
+        const pdf::PDFDictionary* entries = info.getDictionary();
+        for (size_t i = 0; i < entries->getCount(); ++i)
+        {
+            if (!isWrittenByEngine(entries->getKey(i).getString()))
+            {
+                stack.push_back(entries->getValue(i));
+            }
+        }
+    }
+    else
+    {
+        stack.push_back(info);
+    }
     while (!stack.empty())
     {
         const pdf::PDFObject object = stack.back();
