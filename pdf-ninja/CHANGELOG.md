@@ -1,5 +1,34 @@
 # Changelog
 
+## 1.3.0-rc.2 – 2026-12-16 – internal test build (not released)
+
+* **Fix:** a file made searchable by PDF Ninja could not be redacted afterwards: saving stopped with "Internal check
+  failed: the result still contains data of the redacted original pages (0 streams, 1 strings, 0 old page objects)".
+  The leak check counted the engine name (`/Producer`) that the writer puts into every saved file as a leftover of
+  the redacted page, whose OCR layer data hold the same text (owner's report of 2026-12-16). The two entries the
+  engine writes itself (`/Producer`, `/ModDate`) are no longer compared; everything else stays checked. Visible
+  content and the OCR text of a redacted page were not affected: they are replaced by the new image (0 streams).
+* Interface test: a file saved as searchable is redacted and saved again.
+* Version 1.3.0-rc.2 in the Windows workflow (owner's approval of 2026-12-16).
+
+## 1.3.0-rc.1 – 2026-12-16 – internal test build (not released)
+
+Changes requested by the owner on 2026-12-16:
+
+* **Save writes over the opened file.** *Save* (Ctrl+S) replaces the file of the current document under its own name,
+  without a file dialog; *Save as* suggests the document's own name (no `_edited`, `_redacted` or `_searchable`
+  suffix any more). The new file is still written next to the target, re-opened and checked, and moved into place in
+  one step, so an error leaves the old file unchanged. Other files opened or inserted in the session stay protected
+  ("Original is kept"). Before, an opened original was never overwritten.
+* **File → Close** (Ctrl+W): closes the document without saving and without a question; the window stays open.
+* **Delete pages:** *Yes* is the default button of the question (Enter deletes; Ctrl+Z restores).
+* **Tool bar** in a new order: open, save as, insert pages, rotate left, rotate right, redact, OCR, zoom −/+, EN/DE.
+  *Searchable PDF* and undo/redo are no longer in the tool bar; they stay in the File and Edit menus with their
+  shortcuts (Ctrl+E, Ctrl+Z, Ctrl+Y).
+* Interface tests for the tool bar order, saving over the opened file (twice, with a redaction), the protected
+  inserted file, Close and the default button of the delete question.
+* Version 1.3.0-rc.1 in the Windows workflow (owner's approval of 2026-12-16).
+
 ## 1.2.0 – 2026-12-12
 
 Release of the test builds 1.2.0-rc.1 to rc.4 (details below):

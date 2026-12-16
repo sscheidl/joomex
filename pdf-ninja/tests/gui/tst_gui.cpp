@@ -18,6 +18,7 @@
 #include <QLineEdit>
 #include <QMenu>
 #include <QMenuBar>
+#include <QMessageBox>
 #include <QMimeData>
 #include <QPushButton>
 #include <QScreen>
@@ -30,6 +31,8 @@
 #include <QTimer>
 #include <QUrl>
 #include <QtTest>
+
+#include <memory>
 
 using namespace pdfninja;
 
@@ -74,6 +77,34 @@ private:
             QApplication::sendEvent(widget, &move);
         }
         QTest::mouseRelease(widget, Qt::LeftButton, Qt::NoModifier, to);
+    }
+
+    /// Answers the next modal dialog with \p key, as a user would (Return: the default button; Escape: cancel).
+    static void pressInNextDialog(Qt::Key key)
+    {
+        auto* timer = new QTimer;
+        timer->setInterval(20);
+        auto tries = std::make_shared<int>(0);
+        QObject::connect(timer, &QTimer::timeout, [timer, key, tries]
+        {
+            QWidget* dialog = QApplication::activeModalWidget();
+            if (dialog || ++*tries > 250)
+            {
+                timer->stop();
+                timer->deleteLater();
+            }
+            if (dialog)
+            {
+                QTest::keyClick(dialog, key);
+            }
+        });
+        timer->start();
+    }
+
+    static QByteArray contents(const QString& path)
+    {
+        QFile file(path);
+        return file.open(QIODevice::ReadOnly) ? file.readAll() : QByteArray();
     }
 
 private slots:
@@ -577,21 +608,39 @@ private slots:
         QCOMPARE(doc->pageCount(), pages);
     }
 
-    /// RC3: the tool bar offers the searchable save, the OCR choices and both rotations; the interface switches to
-    /// German and back while the window is open.
+    /// 1.3.0: the tool bar in the order of the owner's request of 2026-12-16 (no searchable save, no undo/redo there);
+    /// the interface switches to German and back while the window is open.
     void toolBarAndLanguage()
     {
         auto w = open("scan.pdf");
         QVERIFY(w);
         auto* bar = w->findChild<QToolBar*>(QStringLiteral("toolbar"));
         QVERIFY(bar);
-        QStringList texts;
+        QStringList order;
         for (QAction* a : bar->actions())
         {
-            texts << a->iconText();
+            const QWidget* widget = bar->widgetForAction(a);
+            if (a->isSeparator())
+            {
+                continue;
+            }
+            if (widget && widget->objectName() == QLatin1String("ocrButton"))
+            {
+                order << QStringLiteral("OCR");
+            }
+            else if (widget && widget->objectName() == QLatin1String("languageButton"))
+            {
+                order << QStringLiteral("Language");
+            }
+            else if (!a->iconText().isEmpty())
+            {
+                order << a->iconText();
+            }
         }
-        QVERIFY2(texts.contains(QStringLiteral("Searchable PDF")) && texts.contains(QStringLiteral("Insert pages")),
-                 qPrintable(texts.join(QLatin1Char('|'))));
+        QCOMPARE(order, (QStringList{ QStringLiteral("Open"), QStringLiteral("Save as"), QStringLiteral("Insert pages"),
+                                      QStringLiteral("Rotate pages left"), QStringLiteral("Rotate pages right"),
+                                      QStringLiteral("Redact"), QStringLiteral("OCR"), QStringLiteral("Zoom out"),
+                                      QStringLiteral("Zoom in"), QStringLiteral("Language") }));
         auto* ocr = w->findChild<QToolButton*>(QStringLiteral("ocrButton"));
         QVERIFY(ocr && ocr->menu() && ocr->menu()->actions().size() == 3);
         QVERIFY(!ocr->icon().pixmap(QSize(24, 24)).isNull());
@@ -606,6 +655,100 @@ private slots:
         QVERIFY(setUiLanguage(UiLanguage::English));
         QTest::qWait(50);
         QCOMPARE(w->menuBar()->actions().value(0)->text(), QStringLiteral("&File"));
+    }
+
+    /// 1.3.0: Save writes over the opened file (no new name), also a second time; a file inserted in this session
+    /// stays protected; Close removes the document without saving and without a question.
+    void saveOverwritesTheOpenedFileAndCloseDiscards()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString path = dir.filePath(QStringLiteral("Arbeitsblatt ä.pdf"));
+        const QString other = dir.filePath(QStringLiteral("eingefügt.pdf"));
+        QVERIFY(QFile::copy(fixture("scan.pdf"), path));
+        QVERIFY(QFile::copy(fixture("ocr-ui.pdf"), other));
+        auto w = std::make_unique<MainWindow>();
+        w->resize(1100, 800);
+        w->show();
+        QVERIFY(QTest::qWaitForWindowExposed(w.get()));
+        QVERIFY(w->openFile(path));
+        DocumentModel* doc = w->document();
+        const int pages = doc->pageCount();
+        QVERIFY(pages >= 3);
+
+        QVERIFY(doc->deletePages({ doc->pages().back().uid }));
+        QVERIFY(w->saveDocument(false, false));
+        QVERIFY2(w->lastExportResults().constLast().ok, qPrintable(w->lastExportResults().constLast().error));
+        QCOMPARE(QDir(dir.path()).entryList({ QStringLiteral("*.pdf") }, QDir::Files).size(), 2);
+        LoadResult written = loadPdfFile(path, [](QString*) { return false; });
+        QCOMPARE(int(written.status), int(LoadResult::Status::Ok));
+        QCOMPARE(int(written.source.pages.size()), pages - 1);
+        QVERIFY(w->windowTitle().contains(QStringLiteral("Arbeitsblatt ä.pdf")));
+        QVERIFY(!doc->isModified());
+
+        QVERIFY(doc->addMask(doc->pages().front().uid, QRectF(50, 50, 100, 40)) != 0);
+        QVERIFY(w->saveDocument(false, false));
+        QCOMPARE(w->lastExportResults().constLast().statistics.rasterizedPages, 1);
+        written = loadPdfFile(path, [](QString*) { return false; });
+        QCOMPARE(int(written.source.pages.size()), pages - 1);
+
+        // Pages of another file: that file is not replaced, also when chosen in Save as.
+        LoadResult insert = loadPdfFile(other, [](QString*) { return false; });
+        QCOMPARE(int(insert.status), int(LoadResult::Status::Ok));
+        doc->insertSourcePages(doc->addSource(std::move(insert.source)), doc->pageCount());
+        const QByteArray before = contents(other);
+        w->setTestHooks({ other });
+        pressInNextDialog(Qt::Key_Escape);
+        QVERIFY(!w->saveDocument(true, false));
+        QCOMPARE(contents(other), before);
+
+        // Close: no question, nothing written, the window stays open and empty.
+        const QByteArray saved = contents(path);
+        QVERIFY(doc->isModified());
+        w->closeDocument();
+        QCOMPARE(doc->pageCount(), 0);
+        QVERIFY(w->isVisible());
+        QCOMPARE(contents(path), saved);
+        QCOMPARE(w->windowTitle(), QStringLiteral("PDF Ninja[*]"));
+        QVERIFY(!w->isWindowModified());
+    }
+
+    /// 1.3.0-rc.1: a file made searchable by PDF Ninja can be redacted afterwards. Before, the leak check counted the
+    /// engine's /Producer of the written file as a leftover of the redacted page, whose OCR layer data hold the same
+    /// text, and nothing could be saved (owner's report of 2026-12-16).
+    void redactAFileMadeSearchableBefore()
+    {
+        auto w = open("ocr-ui.pdf");
+        QVERIFY(w);
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        w->setTestHooks({ dir.filePath(QStringLiteral("searchable.pdf")), false });
+        QVERIFY(w->saveDocument(true, true));
+        QVERIFY2(w->lastExportResults().constLast().ok, qPrintable(w->lastExportResults().constLast().error));
+        QVERIFY(!w->lastExportResults().constLast().statistics.ocrPages.isEmpty());
+
+        DocumentModel* doc = w->document();
+        QVERIFY(doc->addMask(doc->pages().front().uid, QRectF(50, 50, 100, 40)) != 0);
+        const QString target = dir.filePath(QStringLiteral("redacted.pdf"));
+        w->setTestHooks({ target });
+        QVERIFY(w->saveDocument(true, false));
+        const ExportResult& result = w->lastExportResults().constLast();
+        QVERIFY2(result.ok, qPrintable(result.error));
+        QCOMPARE(result.statistics.rasterizedPages, 1);
+        QVERIFY(QFileInfo::exists(target));
+    }
+
+    /// 1.3.0: in the question before pages are deleted, Yes is the default button (Return deletes).
+    void deletePagesDefaultsToYes()
+    {
+        auto w = open("scan.pdf");
+        QVERIFY(w);
+        DocumentModel* doc = w->document();
+        const int pages = doc->pageCount();
+        thumbnails(*w)->selectUids({ doc->pages()[1].uid }, doc->pages()[1].uid);
+        pressInNextDialog(Qt::Key_Return);
+        Q_EMIT thumbnails(*w)->deleteRequested();
+        QCOMPARE(doc->pageCount(), pages - 1);
     }
 
     void screenshots()

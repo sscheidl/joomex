@@ -1,4 +1,4 @@
-# Architecture of PDF Ninja 1.2.0
+# Architecture of PDF Ninja 1.3.0
 
 ## Decision
 
@@ -142,8 +142,10 @@ pdf4qt_core (static)          PDFDocumentReader · PDFRenderer/PDFPrecompiledPag
    (`MoveFileExW` with `MOVEFILE_WRITE_THROUGH`, with `MOVEFILE_REPLACE_EXISTING` only after the user confirmed
    overwriting). The temporary file is removed on every error; there is no fallback to direct overwriting.
    Protected files: every file opened or inserted in the session (the main window keeps this list independent of
-   the document and its undo history, review finding A1-C3) and every source of the job, except the one file PDF
-   Ninja wrote itself in this session (`replaceableOutput`, Ctrl+S after a save); a protected file always wins.
+   the document and its undo history, review finding A1-C3) and every source of the job, except the file of the
+   current document (`replaceableOutput`): since 1.3.0 Save writes over it and Save as may choose it (owner's
+   decision of 2026-12-16). The main window leaves that file out of `protectedPaths`; any other protected file
+   always wins.
    The check runs before the export and again as the last step before the move (A1-H1). Only the target the user
    confirmed may be replaced: its identity (volume serial and file index on Windows, device and inode on POSIX) is
    recorded at the confirmation and compared again right before the move; a target created, changed or replaced

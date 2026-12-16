@@ -195,6 +195,8 @@ void MainWindow::createActions()
     m_ocrAll = make(ocrIcon(), {}, [this] { startOcr(OcrScope::AllPages); });
     m_ocrCurrent = make(QIcon(), { QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_E) }, [this] { startOcr(OcrScope::CurrentPage); });
     m_ocrChosen = make(QIcon(), {}, [this] { startOcr(OcrScope::ChosenPages); });
+    // Close: the document goes without saving and without a question (owner's decision of 2026-12-16).
+    m_closeDocument = make(QIcon::fromTheme(TI::WindowClose), { QKeySequence(Qt::CTRL | Qt::Key_W) }, [this] { closeDocument(); });
     m_quit = make(QIcon::fromTheme(TI::ApplicationExit), { QKeySequence(Qt::CTRL | Qt::Key_Q) }, [this] { close(); });
     m_undo = make(QIcon::fromTheme(TI::EditUndo), { QKeySequence::Undo }, [this] { m_document.undo(); });
     m_redo = make(QIcon::fromTheme(TI::EditRedo), { QKeySequence(Qt::CTRL | Qt::Key_Y), QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_Z) },
@@ -261,6 +263,7 @@ void MainWindow::createMenusAndToolBar()
     m_fileMenu->addAction(m_ocrCurrent);
     m_fileMenu->addAction(m_ocrChosen);
     m_fileMenu->addSeparator();
+    m_fileMenu->addAction(m_closeDocument);
     m_fileMenu->addAction(m_quit);
 
     m_editMenu = menuBar()->addMenu(QString());
@@ -304,27 +307,13 @@ void MainWindow::createMenusAndToolBar()
         if (auto* button = qobject_cast<QToolButton*>(bar->widgetForAction(action)))
             button->setToolButtonStyle(Qt::ToolButtonIconOnly);
     };
+    // Order of the owner's request of 2026-12-16: open, save as, insert pages, rotate left/right, redact, OCR, zoom,
+    // language. The searchable save stays in the File menu (Ctrl+E); undo and redo in the Edit menu (Ctrl+Z, Ctrl+Y).
     bar->addWidget(createBrand(bar));
     bar->addSeparator();
     bar->addAction(m_open);
-    bar->addAction(m_insert);
     bar->addAction(m_saveAs);
-    bar->addSeparator();
-    bar->addAction(m_saveSearchable);
-    m_ocrMenu = new QMenu(bar);
-    m_ocrMenu->addAction(m_ocrAll);
-    m_ocrMenu->addAction(m_ocrCurrent);
-    m_ocrMenu->addAction(m_ocrChosen);
-    m_ocrButton = new QToolButton(bar);
-    m_ocrButton->setObjectName(QStringLiteral("ocrButton"));
-    m_ocrButton->setIcon(ocrIcon());
-    m_ocrButton->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
-    m_ocrButton->setPopupMode(QToolButton::InstantPopup);
-    m_ocrButton->setMenu(m_ocrMenu);
-    bar->addWidget(m_ocrButton);
-    bar->addSeparator();
-    bar->addAction(m_undo);
-    bar->addAction(m_redo);
+    bar->addAction(m_insert);
     bar->addSeparator();
     bar->addAction(m_rotateLeft);
     bar->addAction(m_rotateRight);
@@ -340,6 +329,17 @@ void MainWindow::createMenusAndToolBar()
                                         "background: rgba(%2, %3, %4, 40); }")
                              .arg(accent.name()).arg(accent.red()).arg(accent.green()).arg(accent.blue()));
     }
+    m_ocrMenu = new QMenu(bar);
+    m_ocrMenu->addAction(m_ocrAll);
+    m_ocrMenu->addAction(m_ocrCurrent);
+    m_ocrMenu->addAction(m_ocrChosen);
+    m_ocrButton = new QToolButton(bar);
+    m_ocrButton->setObjectName(QStringLiteral("ocrButton"));
+    m_ocrButton->setIcon(ocrIcon());
+    m_ocrButton->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+    m_ocrButton->setPopupMode(QToolButton::InstantPopup);
+    m_ocrButton->setMenu(m_ocrMenu);
+    bar->addWidget(m_ocrButton);
     bar->addSeparator();
     bar->addAction(m_zoomOut);
     iconOnly(m_zoomOut);
@@ -399,6 +399,7 @@ void MainWindow::retranslate()
     setActionTexts(m_ocrAll, tr("Recognize text: &all pages …"));
     setActionTexts(m_ocrCurrent, tr("Recognize text: &current page …"));
     setActionTexts(m_ocrChosen, tr("Recognize text: c&hoose pages …"));
+    setActionTexts(m_closeDocument, tr("C&lose"), QString(), tr("Close the document without saving"));
     setActionTexts(m_quit, tr("E&xit"));
     setActionTexts(m_undo, tr("&Undo"));
     setActionTexts(m_redo, tr("&Redo"));
@@ -459,6 +460,7 @@ void MainWindow::updateActions()
     m_saveAs->setEnabled(hasDocument && !m_busy);
     m_saveSearchable->setEnabled(hasDocument && !m_busy);
     m_open->setEnabled(!m_busy);
+    m_closeDocument->setEnabled(hasDocument && !m_busy);
     for (QAction* a : { m_ocrAll, m_ocrCurrent, m_ocrChosen })
     {
         a->setEnabled(hasDocument && !m_busy);
@@ -599,7 +601,6 @@ bool MainWindow::openFile(const QString& path)
         return false;
     }
     m_currentPath = QFileInfo(path).absoluteFilePath();
-    m_sessionOutput.clear();
     rememberOriginal(m_currentPath);
     m_anonymize->setChecked(false);
     m_view->setZoomMode(PageView::ZoomMode::FitWidth);
@@ -655,8 +656,9 @@ void MainWindow::insertWithDialog()
 
 void MainWindow::rememberOriginal(const QString& path)
 {
-    // Every file the user opened or inserted stays protected for the whole session, also after a save replaced
-    // the document by the saved file and after its pages were deleted (review finding A1-C3).
+    // Every file the user opened or inserted stays protected for the whole session, also after its pages were deleted
+    // (review finding A1-C3). The one exception is the file of the current document: Save writes over it (owner's
+    // decision of 2026-12-16), see exportOnce().
     if (!m_originals.contains(path))
     {
         m_originals << path;
@@ -665,14 +667,9 @@ void MainWindow::rememberOriginal(const QString& path)
 
 QString MainWindow::suggestedName() const
 {
-    const QFileInfo info(m_currentPath);
-    QString base = info.completeBaseName();
-    const QString suffix = m_document.maskCount() ? QStringLiteral("_redacted") : QStringLiteral("_edited");
-    if (!base.endsWith(suffix))
-    {
-        base += suffix;
-    }
-    return info.dir().filePath(base + QStringLiteral(".pdf"));
+    // The name of the document itself: saving under it replaces the file (owner's decision of 2026-12-16); the file
+    // dialog asks before an existing file is replaced.
+    return m_currentPath;
 }
 
 bool MainWindow::maybeSave()
@@ -993,7 +990,7 @@ void MainWindow::offerSkippedOcrPages(const QList<OcrSkippedPage>& skipped)
                            "a stamp, a page number – the scanned text on the rest of the page is not searchable yet. "
                            "Recognize these pages too? Words over the existing text are not added a second time, and "
                            "\"%2\" is saved again.")
-                            .arg(lines.join(QLatin1Char('\n')), QFileInfo(m_sessionOutput).fileName()),
+                            .arg(lines.join(QLatin1Char('\n')), QFileInfo(m_currentPath).fileName()),
                         QMessageBox::Close, this);
         QPushButton* yes = box.addButton(tr("Recognize these pages too"), QMessageBox::AcceptRole);
         box.setDefaultButton(QMessageBox::Close);
@@ -1021,26 +1018,20 @@ bool MainWindow::exportOnce(bool askForName, bool searchable, const QList<int>& 
         return false;
     }
 
-    // Target: the first save always asks for a new name; afterwards Ctrl+S writes the file saved in this session.
+    // Target: Save (Ctrl+S) writes over the file of the current document without a dialog; Save as asks, with the
+    // document's own name suggested (owner's decision of 2026-12-16). The file is replaced in one step after the new
+    // file was written and checked, so an error leaves it unchanged.
     QString target;
-    bool replacingOwnOutput = false;
-    if (!askForName && !m_sessionOutput.isEmpty())
+    if (!askForName && !m_currentPath.isEmpty())
     {
-        target = m_sessionOutput;
-        replacingOwnOutput = true;
+        target = m_currentPath;
     }
     else
     {
-        QString suggested = suggestedName();
-        if (searchable)
-        {
-            suggested.chop(4); // the suffix added by suggestedName()
-            suggested += QStringLiteral("_searchable.pdf");
-        }
         target = !m_testHooks.saveTarget.isEmpty()
                      ? m_testHooks.saveTarget
                      : QFileDialog::getSaveFileName(this, searchable ? tr("Save as searchable PDF") : tr("Save as"),
-                                                    suggested, tr("PDF files (*.pdf)"));
+                                                    suggestedName(), tr("PDF files (*.pdf)"));
         if (target.isEmpty())
         {
             return false;
@@ -1057,28 +1048,35 @@ bool MainWindow::exportOnce(bool askForName, bool searchable, const QList<int>& 
                 return false;
             }
         }
-        const QString absolute = QFileInfo(target).absoluteFilePath();
-        replacingOwnOutput = !m_sessionOutput.isEmpty() && isSameFile(m_sessionOutput, absolute);
-        QStringList protectedFiles = m_originals;
-        for (const auto& [id, source] : m_document.sources())
+    }
+    // Every other file opened or inserted in this session stays protected (review finding A1-C3).
+    const QString absolute = QFileInfo(target).absoluteFilePath();
+    const bool replacingCurrent = !m_currentPath.isEmpty() && isSameFile(m_currentPath, absolute);
+    QStringList protectedFiles;
+    QStringList candidates = m_originals;
+    for (const auto& [id, source] : m_document.sources())
+    {
+        candidates << source.filePath;
+    }
+    for (const QString& path : std::as_const(candidates))
+    {
+        if (m_currentPath.isEmpty() || !isSameFile(path, m_currentPath))
         {
-            if (!replacingOwnOutput)
-            {
-                protectedFiles << source.filePath;
-            }
-        }
-        for (const QString& original : protectedFiles)
-        {
-            if (isSameFile(original, absolute))
-            {
-                QMessageBox::warning(this, tr("Original is kept"),
-                                     tr("\"%1\" is an opened original file and is never overwritten. "
-                                        "Please choose another name.").arg(QFileInfo(absolute).fileName()));
-                return false;
-            }
+            protectedFiles << path;
         }
     }
-    // State of the target as the user confirmed it (dialog or question above, or Ctrl+S on the session's output).
+    for (const QString& path : std::as_const(protectedFiles))
+    {
+        if (isSameFile(path, absolute))
+        {
+            QMessageBox::warning(this, tr("Original is kept"),
+                                 tr("\"%1\" was opened or inserted in this session and is not overwritten. Only the file "
+                                    "of the current document can be replaced. Please choose another name.")
+                                     .arg(QFileInfo(absolute).fileName()));
+            return false;
+        }
+    }
+    // State of the target as the user confirmed it (dialog or question above, or Save on the document's own file).
     const bool targetExisted = QFileInfo::exists(target);
     const QString targetIdentity = targetExisted ? fileIdentity(target) : QString();
 
@@ -1100,10 +1098,10 @@ bool MainWindow::exportOnce(bool askForName, bool searchable, const QList<int>& 
     // again right before the move); a file that appears later is not overwritten.
     options.allowOverwrite = targetExisted;
     options.confirmedTargetIdentity = targetIdentity;
-    options.protectedPaths = m_originals;
-    if (replacingOwnOutput)
+    options.protectedPaths = protectedFiles;
+    if (replacingCurrent)
     {
-        options.replaceableOutput = m_sessionOutput;
+        options.replaceableOutput = m_currentPath;
     }
 
     auto cancel = std::make_shared<std::atomic_bool>(false);
@@ -1177,7 +1175,6 @@ bool MainWindow::exportOnce(bool askForName, bool searchable, const QList<int>& 
         return true;
     }
     m_currentPath = QFileInfo(target).absoluteFilePath();
-    m_sessionOutput = m_currentPath;
     if (reloaded)
     {
         *reloaded = true;
@@ -1309,11 +1306,29 @@ void MainWindow::deleteSelection()
     const auto answer = QMessageBox::question(this, tr("Delete pages"),
                                               plural(int(uids.size()), tr("Delete the selected page? (Undo with Ctrl+Z)"),
                                                      tr("Delete %1 selected pages? (Undo with Ctrl+Z)")),
-                                              QMessageBox::Yes | QMessageBox::No, QMessageBox::No);
+                                              QMessageBox::Yes | QMessageBox::No, QMessageBox::Yes);
     if (answer == QMessageBox::Yes)
     {
         m_document.deletePages(uids);
     }
+}
+
+void MainWindow::closeDocument()
+{
+    if (m_busy || m_document.pageCount() == 0)
+    {
+        return;
+    }
+    m_anonymize->setChecked(false);
+    m_pageClipboard.clear();
+    m_renderer.clear();
+    m_document.clear();
+    m_view->setPage(0);
+    m_currentPath.clear();
+    updateTitle();
+    updateActions();
+    updateStatus();
+    statusBar()->showMessage(tr("Document closed without saving."), 5000);
 }
 
 void MainWindow::showThumbnailMenu(const QPoint& globalPos)
