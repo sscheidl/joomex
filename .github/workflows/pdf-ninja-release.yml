@@ -1,0 +1,129 @@
+# PDF Ninja: GitHub release from the artifacts of one green run of "PDF Ninja (Windows)".
+# Started by hand only (owner's approval of 2026-12-16). Builds nothing: it takes the EXE, the corresponding source and
+# the reports of that run, checks them (scripts/make-release-assets.py, publication check) and creates the release.
+# The tag points at the commit this workflow is started on ("Use workflow from", normally main); the run must have
+# built exactly that content (same Git tree).
+name: PDF Ninja release
+
+on:
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: 'ID of a green run of "PDF Ninja (Windows)" (the number in its URL)'
+        required: true
+        type: string
+      version:
+        description: 'Version, as in pdf-ninja/CMakeLists.txt (e.g. 1.3.0)'
+        required: true
+        type: string
+      prerelease:
+        description: 'Pre-release (test build; not marked as latest)'
+        required: true
+        type: boolean
+        default: false
+
+permissions:
+  contents: write   # create the tag and the release
+  actions: read     # read the run and download its artifacts
+
+concurrency:
+  group: pdf-ninja-release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      GH_TOKEN: ${{ github.token }}
+      REPO: ${{ github.repository }}
+      RUN_ID: ${{ inputs.run_id }}
+      VERSION: ${{ inputs.version }}
+      PRERELEASE: ${{ inputs.prerelease }}
+      TARGET: ${{ github.sha }}
+      JOOMEX_DENYLIST_TEXT: ${{ secrets.JOOMEX_DENYLIST }}   # optional; without it only the generic checks run
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+
+      - name: Check the inputs
+        run: |
+          set -euo pipefail
+          [[ "$RUN_ID" =~ ^[0-9]+$ ]] || { echo "::error::run_id must be a number"; exit 1; }
+          [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$ ]] || { echo "::error::invalid version"; exit 1; }
+          if [[ "$VERSION" == *-* && "$PRERELEASE" != "true" ]]; then
+            echo "::error::$VERSION is a test version; start the workflow with 'Pre-release' ticked"; exit 1
+          fi
+          grep -q "set(PDF_NINJA_VERSION_STRING \"$VERSION\")" pdf-ninja/CMakeLists.txt \
+            || { echo "::error::pdf-ninja/CMakeLists.txt of $TARGET has another version"; exit 1; }
+          grep -q "^## $VERSION " pdf-ninja/CHANGELOG.md \
+            || { echo "::error::pdf-ninja/CHANGELOG.md has no section '## $VERSION …'"; exit 1; }
+          if gh api "repos/$REPO/git/ref/tags/pdf-ninja-v$VERSION" >/dev/null 2>&1; then
+            echo "::error::tag pdf-ninja-v$VERSION exists already; a version number is never reused"; exit 1
+          fi
+
+      - name: Check the run
+        run: |
+          set -euo pipefail
+          gh api "repos/$REPO/actions/runs/$RUN_ID" > run.json
+          path=$(jq -r .path run.json); conclusion=$(jq -r .conclusion run.json)
+          echo "run $RUN_ID: $path, $(jq -r .event run.json), $conclusion, $(jq -r .html_url run.json)"
+          [[ "$path" == ".github/workflows/pdf-ninja-windows.yml" ]] || { echo "::error::not a run of PDF Ninja (Windows)"; exit 1; }
+          [[ "$conclusion" == "success" ]] || { echo "::error::the run is not green"; exit 1; }
+
+      - name: Download the artifacts
+        run: |
+          set -euo pipefail
+          gh run download "$RUN_ID" --repo "$REPO" --name "PDF-Ninja-$VERSION-win-x64-internal" --dir "$RUNNER_TEMP/exe"
+          gh run download "$RUN_ID" --repo "$REPO" --name "PDF-Ninja-$VERSION-corresponding-source" --dir "$RUNNER_TEMP/src"
+          gh run download "$RUN_ID" --repo "$REPO" --name "PDF-Ninja-$VERSION-win-x64-reports" --dir "$RUNNER_TEMP/reports"
+          ls -l "$RUNNER_TEMP/exe" "$RUNNER_TEMP/src" "$RUNNER_TEMP/reports"
+
+      - name: The run built this commit's content
+        run: |
+          set -euo pipefail
+          built=$(python3 -c "import json,sys; print(json.load(open(sys.argv[1], encoding='utf-8-sig'))['commit'])" \
+                  "$RUNNER_TEMP/reports/build-manifest.json")
+          built_tree=$(gh api "repos/$REPO/git/commits/$built" --jq .tree.sha)
+          target_tree=$(gh api "repos/$REPO/git/commits/$TARGET" --jq .tree.sha)
+          echo "built $built (tree $built_tree), release target $TARGET (tree $target_tree)"
+          [[ "$built_tree" == "$target_tree" ]] || { echo "::error::the run built other content than $TARGET"; exit 1; }
+
+      - name: Release files and checks
+        run: |
+          set -euo pipefail
+          if [[ -n "${JOOMEX_DENYLIST_TEXT:-}" ]]; then
+            printf '%s\n' "$JOOMEX_DENYLIST_TEXT" > "$RUNNER_TEMP/denylist.txt"
+            export JOOMEX_DENYLIST="$RUNNER_TEMP/denylist.txt"
+          else
+            echo "::warning::no JOOMEX_DENYLIST secret: only the generic publication checks run"
+          fi
+          python3 -I pdf-ninja/scripts/make-release-assets.py --version "$VERSION" \
+            --exe "$RUNNER_TEMP/exe/PDF-Ninja.exe" \
+            --source "$RUNNER_TEMP/src/PDF-Ninja-$VERSION-corresponding-source.zip" \
+            --reports "$RUNNER_TEMP/reports" --out "$RUNNER_TEMP/release"
+          for archive in "$RUNNER_TEMP/release/"*.zip; do
+            python3 scripts/check_publication.py --zip "$archive"
+          done
+          rm -f "$RUNNER_TEMP/denylist.txt"
+          awk -v head="## $VERSION " 'index($0, head) == 1 { on = 1; print; next } on && /^## / { exit } on { print }' \
+            pdf-ninja/CHANGELOG.md > "$RUNNER_TEMP/notes.md"
+          cat "$RUNNER_TEMP/notes.md"
+
+      - name: Create the release
+        run: |
+          set -euo pipefail
+          flags=(--latest)
+          if [[ "$PRERELEASE" == "true" ]]; then flags=(--prerelease --latest=false); fi
+          title="PDF Ninja $VERSION"
+          [[ "$PRERELEASE" == "true" ]] && title="$title (test build)"
+          cd "$RUNNER_TEMP/release"
+          gh release create "pdf-ninja-v$VERSION" --repo "$REPO" --target "$TARGET" --title "$title" \
+            --notes-file "$RUNNER_TEMP/notes.md" "${flags[@]}" \
+            PDF-Ninja.exe "PDF-Ninja-$VERSION-corresponding-source.zip" "PDF-Ninja-$VERSION-licenses.zip" \
+            build-manifest.json SHA256SUMS.txt
+          echo "Release: https://github.com/$REPO/releases/tag/pdf-ninja-v$VERSION" >> "$GITHUB_STEP_SUMMARY"
