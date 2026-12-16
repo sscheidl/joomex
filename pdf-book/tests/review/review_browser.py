@@ -59,7 +59,7 @@ def new(browser, url, **kw):
     if url: page.goto(url, wait_until='domcontentloaded')
     return ctx, page, ev
 
-GERMAN = {'Ungültiger PDF-Pfad.', 'Nur PDFs im eigenen Medienverzeichnis sind erlaubt.', 'Die PDF-Datei ist nicht erreichbar.',
+GERMAN = {'Ungültiger PDF-Pfad.', 'Nur PDFs aus den erlaubten Verzeichnissen dieser Website können angezeigt werden.', 'Die PDF-Datei ist nicht erreichbar.',
           'Die PDF-Datei konnte nicht geladen werden. Bitte später erneut versuchen.', 'Die PDF-Datei lädt zu langsam. Bitte später erneut versuchen oder das PDF direkt öffnen.',
           'PDF ist größer als 32 MB.', 'Die Datei ist kein PDF.', 'Das PDF enthält mehr als 1000 Seiten.', 'Dieses PDF ist passwortgeschützt.',
           'Die PDF-Datei ist beschädigt oder ungültig.', 'Die Seite konnte nicht dargestellt werden.', 'Das PDF konnte nicht angezeigt werden.'}

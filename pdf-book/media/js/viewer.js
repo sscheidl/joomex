@@ -1,10 +1,10 @@
 // Every relative import carries ?v=<version> so a module update never mixes cached files (checked by scripts/build.py).
-import { normalizeConfig, safePdfUrl, safeLink, spreadFor, nextPage, statusText, nextMode, messageFor, ViewerError, letterboxDimensions, LIMITS } from './model.js?v=1.0.0';
-import { PdfDocument, pdfVersion } from './pdfdoc.js?v=1.0.0';
-import { PageTurn } from './turn.js?v=1.0.0';
+import { normalizeConfig, safePdfUrl, safeLink, spreadFor, nextPage, statusText, nextMode, messageFor, ViewerError, letterboxDimensions, LIMITS } from './model.js?v=1.1.0';
+import { PdfDocument, pdfVersion } from './pdfdoc.js?v=1.1.0';
+import { PageTurn } from './turn.js?v=1.1.0';
 
 // Page sounds: CC0 recordings from Kenney's "RPG Audio" (see THIRD-PARTY-NOTICES.md), trimmed, softened and normalised.
-const SOUNDS=[new URL('../vendor/kenney-rpg-audio/page-turn-1.mp3?v=1.0.0',import.meta.url).href,new URL('../vendor/kenney-rpg-audio/page-turn-2.mp3?v=1.0.0',import.meta.url).href];
+const SOUNDS=[new URL('../vendor/kenney-rpg-audio/page-turn-1.mp3?v=1.1.0',import.meta.url).href,new URL('../vendor/kenney-rpg-audio/page-turn-2.mp3?v=1.1.0',import.meta.url).href];
 const copyLayer=layer=>{const copy=layer.cloneNode(true),from=layer.querySelectorAll('canvas'),to=copy.querySelectorAll('canvas');to.forEach((c,i)=>c.getContext('2d').drawImage(from[i],0,0));copy.querySelectorAll('a,button').forEach(e=>e.remove());return copy;};
 const make=(tag,className,text)=>{const e=document.createElement(tag);if(className)e.className=className;if(text!==undefined)e.textContent=text;return e;};
 // The 3D turn maps a face over the whole page slot. A page of another format is letterboxed into the slot's format
@@ -23,7 +23,8 @@ const MODE_LABEL={auto:'Seitenansicht: automatisch',single:'Seitenansicht: Einze
 // Own line icons (24 px grid), drawn as SVG paths so that they are large and look the same on every platform.
 const ICONS={first:'M6 5v14M19 6l-8 6 8 6',prev:'M15 5l-7 7 7 7',next:'M9 5l7 7-7 7',last:'M18 5v14M5 6l8 6-8 6',
   thumbs:'M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h6v6h-6z',outline:'M4 6h2M9 6h11M4 12h2M9 12h11M4 18h2M9 18h11',
-  zoomOut:'M5 12h14',zoomIn:'M12 5v14M5 12h14',mode:'M3 5h8v14H3zM13 5h8v14h-8z',full:'M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5',auto:'M8 5l11 7-11 7z'};
+  zoomOut:'M5 12h14',zoomIn:'M12 5v14M5 12h14',mode:'M3 5h8v14H3zM13 5h8v14h-8z',full:'M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5',auto:'M8 5l11 7-11 7z',
+  soundOn:'M4 9v6h4l5 4V5L8 9zM16 9a4.2 4.2 0 0 1 0 6M18.5 6.5a8 8 0 0 1 0 11',soundOff:'M4 9v6h4l5 4V5L8 9zM16.5 9.5l5 5M21.5 9.5l-5 5'};
 const icon=name=>{const ns='http://www.w3.org/2000/svg',svg=document.createElementNS(ns,'svg'),path=document.createElementNS(ns,'path');
   svg.setAttribute('viewBox','0 0 24 24');svg.setAttribute('aria-hidden','true');svg.setAttribute('focusable','false');path.setAttribute('d',ICONS[name]);svg.append(path);return svg;};
 let serial=0;
@@ -65,8 +66,10 @@ export class PdfBook {
     this.mode=this.button(MODE_LABEL[this.config.mode],'mode',()=>{this.config.mode=nextMode(this.config.mode);this.updateModeButton();this.go(this.target(),false);});
     this.full=this.button('Vollbild','full',async()=>{try{if(document.fullscreenElement)await document.exitFullscreen();else await this.el.requestFullscreen();}catch{this.status.textContent='Vollbild ist hier nicht verfügbar.';}});
     this.auto=this.button('Automatisch blättern','auto',()=>this.toggleAuto());this.auto.setAttribute('aria-pressed','false');
+    // The module setting is only the initial state; the visitor's choice holds for this book until the page is reloaded.
+    this.sound=this.button('Blättergeräusch','soundOff',()=>this.toggleSound());this.sound.hidden=!(window.AudioContext||window.webkitAudioContext);this.updateSoundButton();
     this.download=make('a','pdfbook-button pdfbook-download','PDF öffnen');this.download.target='_blank';this.download.rel='noopener noreferrer';this.download.hidden=!this.config.download;
-    this.toolbar.append(this.first,this.prev,label,this.next,this.last,this.thumbs,this.outline,this.zoomOut,this.zoomReset,this.zoomIn,this.mode,this.full,this.auto,this.download);
+    this.toolbar.append(this.first,this.prev,label,this.next,this.last,this.thumbs,this.outline,this.zoomOut,this.zoomReset,this.zoomIn,this.mode,this.full,this.auto,this.sound,this.download);
     // Cinema mode: without heading the status becomes an overlay on the stage (visible while loading or on error,
     // otherwise only for screen readers); without toolbar the controls stay as detached state holders.
     this.el.classList.toggle('no-heading',!this.config.showHeading);this.el.classList.toggle('no-frame',!this.config.showFrame);
@@ -110,7 +113,7 @@ export class PdfBook {
   }
   async load(){
     try {
-      this.url=safePdfUrl(this.config.src,this.config.base);this.download.href=this.url;
+      this.url=safePdfUrl(this.config.src,this.config.base,this.config.mediaRoot,location.origin);this.download.href=this.url;
       let shown=-1;
       await this.pdf.open(this.url,(loaded,total)=>{
         if(this.disposed)return;
@@ -405,6 +408,15 @@ export class PdfBook {
       else this.go(nextPage(this.target(),this.pdf.count,this.single,1),true,true);
     },every);
   }
+  toggleSound(){
+    this.config.sound=!this.config.sound;this.updateSoundButton();
+    // The click is the user gesture that browsers require; one page sound confirms that it is on.
+    if(this.config.sound){this.unlockSound();this.rustle();}
+  }
+  updateSoundButton(){
+    const on=this.config.sound;this.sound.replaceChildren(icon(on?'soundOn':'soundOff'));
+    this.sound.setAttribute('aria-pressed',String(on));this.sound.title=on?'Blättergeräusch ausschalten':'Blättergeräusch einschalten';
+  }
   unlockSound(){
     if(!this.config.sound||this.disposed)return;
     try{
@@ -430,7 +442,7 @@ export class PdfBook {
     // The first tap may turn the page before the context has resumed or the files have loaded: wait instead of staying silent.
     const ready=ctx.state==='running'?Promise.resolve():ctx.resume();
     Promise.all([this.sounds,ready]).then(([list])=>{
-      if(this.disposed||ctx.state!=='running'||!list.length)return;
+      if(this.disposed||!this.config.sound||ctx.state!=='running'||!list.length)return;
       const source=ctx.createBufferSource(),gain=ctx.createGain();
       source.buffer=list[Math.floor(Math.random()*list.length)];source.playbackRate.value=.94+Math.random()*.12;
       gain.gain.value=.32+Math.random()*.08;source.connect(gain).connect(ctx.destination);source.start();

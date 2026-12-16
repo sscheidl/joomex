@@ -1,5 +1,5 @@
 // Independently written page-turn renderer (WebGL 1). No vendor flipbook code and no graphics library.
-import { LIMITS } from './model.js?v=1.0.0';
+import { LIMITS } from './model.js?v=1.1.0';
 //
 // What is drawn while a page turns (the flat pages underneath stay in the document and remain sharp):
 //   1. the turning sheet: a strip of quads bent along a cubic Bézier curve, lit with ambient, diffuse and specular light;

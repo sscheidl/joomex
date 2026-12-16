@@ -7,7 +7,7 @@ export class ViewerError extends Error {
 }
 export const MESSAGES = Object.freeze({
   'invalid-path': 'Ungültiger PDF-Pfad.',
-  foreign: 'Nur PDFs im eigenen Medienverzeichnis sind erlaubt.',
+  foreign: 'Nur PDFs aus den erlaubten Verzeichnissen dieser Website können angezeigt werden.',
   unreachable: 'Die PDF-Datei ist nicht erreichbar.',
   network: 'Die PDF-Datei konnte nicht geladen werden. Bitte später erneut versuchen.',
   timeout: 'Die PDF-Datei lädt zu langsam. Bitte später erneut versuchen oder das PDF direkt öffnen.',
@@ -29,13 +29,31 @@ export function messageFor(error) {
   return MESSAGES[code] || MESSAGES.generic;
 }
 
-export function safePdfUrl(source, base, mediaRoot = 'images/') {
+// Top-level directories of a Joomla installation that never hold public documents. Same list as in Source.php.
+const SYSTEM_DIRECTORIES = ['administrator', 'api', 'bin', 'cache', 'cli', 'components', 'includes', 'installation',
+  'language', 'layouts', 'libraries', 'logs', 'media', 'modules', 'plugins', 'templates', 'tmp'];
+
+/**
+ * Directory the PDF may come from, always with one trailing slash; null if it is not allowed. Same rule as
+ * Source::directory() in PHP, checked against the shared vectors in tests/directory-vectors.json.
+ */
+export function mediaRoot(value) {
+  if (value === undefined || value === null || value === '') return 'images/';
+  const match = typeof value === 'string' && value.length <= 255 ? /^\/?([A-Za-z0-9_][A-Za-z0-9_-]*(?:\/[A-Za-z0-9_][A-Za-z0-9_-]*)*)\/?$/.exec(value) : null;
+  return match && !SYSTEM_DIRECTORIES.includes(match[1].split('/')[0].toLowerCase()) ? `${match[1]}/` : null;
+}
+
+/** pageOrigin: origin of the page. The base comes from the markup, so without this check it could name a foreign site. */
+export function safePdfUrl(source, base, directory = 'images/', pageOrigin = undefined) {
   if (typeof source !== 'string' || source.length > 2048 || /[\\\x00-\x20\x7f]/.test(source) || source.startsWith('//')) throw new ViewerError('invalid-path');
   let decoded;
   try { decoded = decodeURIComponent(source); } catch { throw new ViewerError('invalid-path'); }
   // Encoded spaces (%20) are allowed; every other control character stays forbidden.
   if (/[\\\x00-\x1f\x7f%?#]/.test(decoded) || decoded.split('/').some(p => p === '.' || p === '..')) throw new ViewerError('invalid-path');
-  const root = new URL(mediaRoot, base);
+  const allowed = mediaRoot(directory);
+  if (!allowed) throw new ViewerError('foreign');
+  const root = new URL(allowed, base);
+  if (pageOrigin !== undefined && root.origin !== pageOrigin) throw new ViewerError('foreign');
   const url = new URL(source, base);
   if (!['http:', 'https:'].includes(url.protocol) || url.origin !== root.origin || url.username || url.password || url.search || url.hash || !url.pathname.startsWith(root.pathname) || !/\.pdf$/i.test(url.pathname)) throw new ViewerError('foreign');
   // Compare decoded paths too: encoded separators must not bypass the root policy.
@@ -106,7 +124,7 @@ export function normalizeConfig(data = {}) {
   return {
     src: String(data.src || ''), title: String(data.title || 'PDF-Flipbook').slice(0, 200),
     // The module passes a root-relative base; resolving it against the page keeps origin and scheme equal to the page.
-    base: new URL(String(data.base || '.'), location.href).href, mediaRoot: 'images/', fill: data.fill === true,
+    base: new URL(String(data.base || '.'), location.href).href, mediaRoot: data.mediaRoot, fill: data.fill === true,
     mode: ['single', 'double', 'auto'].includes(data.mode) ? data.mode : 'auto',
     direction: data.direction === 'rtl' ? 'rtl' : 'ltr',
     duration: setting(data.duration, 150, 1800, 800),

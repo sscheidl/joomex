@@ -10,7 +10,7 @@ use Joomla\CMS\Uri\Uri;
 final class Dispatcher extends AbstractModuleDispatcher
 {
     /** Must equal <version> in mod_pdfbook.xml and the ?v= import suffixes in media/js (checked by scripts/build.py). */
-    public const VERSION = '1.0.0';
+    public const VERSION = '1.1.0';
 
     protected function getLayoutData(): array
     {
@@ -20,7 +20,10 @@ final class Dispatcher extends AbstractModuleDispatcher
         $data['bookErrorVisible'] = false;
         $data['bookConfig'] = [];
         try {
-            $source = Source::resolve((string) $params->get('pdf', ''), JPATH_ROOT);
+            $directory = Source::directory((string) $params->get('pdf_dir', ''));
+            $file = trim((string) $params->get('pdf_file', ''));
+            // The second path field only counts together with a directory; otherwise the media field is used as before.
+            $source = Source::resolve($directory !== '' && $file !== '' ? Source::inDirectory($file, $directory) : (string) $params->get('pdf', ''), JPATH_ROOT, $directory);
             // Same rules as setting() and normalizeConfig() in media/js/model.js, checked against the shared vectors in
             // tests/numeric-vectors.json (N18-5): a number, or a string of decimal digits with optional sign, fraction and
             // surrounding ASCII whitespace, is rounded half away from zero and clamped; anything else gives the default. A choice
@@ -43,6 +46,8 @@ final class Dispatcher extends AbstractModuleDispatcher
             $color = (string) $params->get('background', '#f2f2f2');
             $data['bookConfig'] = [
                 'src' => $source,
+                // Directory the viewer may load from; it only contains characters that need no URL encoding.
+                'mediaRoot' => Source::baseOf($source, $directory) . '/',
                 // Root-relative on purpose: the viewer resolves it against the page origin (no Host-header/proxy scheme dependency).
                 'base' => Uri::root(true) . '/',
                 'title' => (string) $params->get('book_title', $this->module->title),

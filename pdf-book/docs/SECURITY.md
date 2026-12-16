@@ -23,7 +23,7 @@ In scope: visitors, article authors with limited rights, editors with media acce
 | SEC-03 | No execution of embedded PDF scripts or automatic PDF actions | No scripting manager; tests for OpenAction, JavaScript actions, form actions and external targets |
 | SEC-04 | Context-appropriate output encoding; settings passed as data | Tests with quotes, HTML, `</script>`, Unicode, manipulated titles/file names; no executable DOM nodes |
 | SEC-05 | Strict URL rules: local sources by default, optional external HTTPS sources only after a defined approval | Rejection of script/data/file schemes, protocol-relative URLs and unexpected targets; test redirect and CORS behaviour |
-| SEC-06 | File paths stay inside the allowed media area, also after decoding and path resolution | Traversal, symlink, Windows path, UNC and double-encoding tests; public URL and file system path kept separate |
+| SEC-06 | File paths stay inside the allowed area (`images/` and, since 1.1.0, one configured directory that is not a Joomla system directory), also after decoding and path resolution | Traversal, symlink, Windows path, UNC and double-encoding tests; public URL and file system path kept separate |
 | SEC-07 | No generic server-side PDF proxy or new upload endpoint in the first product | Route review; therefore no additional SSRF/upload attack surface. Later endpoints get their own design |
 | SEC-08 | Joomla access rights preserved; CSRF protection for any later writing endpoint | Tests as guest, author, editor and administrator; protected files are not delivered through public media paths |
 | SEC-09 | No raw JavaScript/HTML/style settings taken over from legacy modules | Migration report flags these fields for individual handling; executable text is not imported |

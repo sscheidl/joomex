@@ -70,6 +70,22 @@ Joomla\CMS\Uri\Uri::$root = 'http://proxy.internal/';
 [$data] = run(['pdf' => 'images/test-book.pdf'], null);
 check($data['bookConfig']['base'] === '/', 'F8 root install base');
 
+// 1.1.0: further PDF directory
+[$data] = run(['pdf' => 'images/test-book.pdf'], null);
+check($data['bookConfig']['mediaRoot'] === 'images/', 'default media root');
+[$data] = run(['pdf' => 'images/test-book.pdf', 'pdf_dir' => 'downloads', 'pdf_file' => 'books/heft.pdf'], null);
+check([$data['bookConfig']['src'], $data['bookConfig']['mediaRoot']] === ['downloads/books/heft.pdf', 'downloads/'], 'file in the further directory has priority ' . json_encode($data));
+[$data] = run(['pdf' => '', 'pdf_dir' => '/downloads/books/', 'pdf_file' => '/downloads/books/heft.pdf'], null);
+check([$data['bookConfig']['src'], $data['bookConfig']['mediaRoot']] === ['downloads/books/heft.pdf', 'downloads/books/'], 'full path and nested directory ' . json_encode($data));
+[$data] = run(['pdf' => 'images/test-book.pdf', 'pdf_dir' => 'downloads', 'pdf_file' => ' '], null);
+check([$data['bookConfig']['src'], $data['bookConfig']['mediaRoot']] === ['images/test-book.pdf', 'images/'], 'media field used without a second path');
+[$data] = run(['pdf' => 'downloads/books/heft.pdf#joomlaImage://local-downloads/books/heft.pdf', 'pdf_dir' => 'downloads'], null);
+check($data['bookConfig']['src'] === 'downloads/books/heft.pdf', 'media field value from the further directory');
+[$data] = run(['pdf' => 'images/test-book.pdf', 'pdf_dir' => '', 'pdf_file' => 'books/heft.pdf'], null);
+check($data['bookConfig']['src'] === 'images/test-book.pdf', 'second path ignored without a directory');
+[$data, $calls] = run(['pdf' => 'images/test-book.pdf', 'pdf_dir' => 'administrator', 'pdf_file' => 'a.pdf'], new DispatcherTest\User(false));
+check($data['bookError'] !== '' && $data['bookErrorVisible'] === false && $calls === [] && $data['bookConfig'] === [], 'system directory rejected, hidden from guests');
+
 // F15: errors visible only to users who may edit the module
 [$data, $calls] = run(['pdf' => 'images/missing.pdf'], null);
 check($data['bookError'] !== '' && $data['bookErrorVisible'] === false && $calls === [], 'F15 no identity: hidden, no assets');

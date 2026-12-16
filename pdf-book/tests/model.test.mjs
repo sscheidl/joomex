@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
-import {safePdfUrl,safeLink,spreadFor,nextPage,renderDimensions,letterboxDimensions,statusText,nextMode,messageFor,ViewerError,MESSAGES,LIMITS,PDFJS_ERRORS,setting} from '../media/js/model.js';
+import {safePdfUrl,mediaRoot,safeLink,spreadFor,nextPage,renderDimensions,letterboxDimensions,statusText,nextMode,messageFor,ViewerError,MESSAGES,LIMITS,PDFJS_ERRORS,setting} from '../media/js/model.js';
 test('numeric settings follow the shared vectors (same as the dispatcher, N18-5)',()=>{const v=JSON.parse(readFileSync(new URL('./numeric-vectors.json',import.meta.url),'utf8'));for(const c of v.cases)assert.equal(setting(c.in,v.min,v.max,v.default),c.out,JSON.stringify(c.in));});
 const base='https://site.example/cms/';
 test('only same-origin public media PDFs, including Joomla subdirectories',()=>{
@@ -12,6 +12,21 @@ test('only same-origin public media PDFs, including Joomla subdirectories',()=>{
 test('F9: URL-encoded spaces are accepted, raw spaces and other controls are not',()=>{
   assert.equal(safePdfUrl('images/mit%20leerzeichen.pdf',base),'https://site.example/cms/images/mit%20leerzeichen.pdf');
   assert.throws(()=>safePdfUrl('images/mit leerzeichen.pdf',base));
+});
+test('1.1.0: further PDF directory follows the shared vectors (same as Source::directory)',()=>{
+  const v=JSON.parse(readFileSync(new URL('./directory-vectors.json',import.meta.url),'utf8'));
+  for(const c of v.cases)assert.equal(mediaRoot(c.in),c.out===null?null:`${c.out}/`,JSON.stringify(c.in));
+  for(const empty of [undefined,null,''])assert.equal(mediaRoot(empty),'images/');
+  for(const wrong of [1,true,{},['downloads']])assert.equal(mediaRoot(wrong),null);
+});
+test('1.1.0: PDFs only from the one allowed directory',()=>{
+  assert.equal(safePdfUrl('downloads/books/heft.pdf',base,'downloads/'),'https://site.example/cms/downloads/books/heft.pdf');
+  for(const [source,directory] of [['downloads/a.pdf','images/'],['images/a.pdf','downloads/'],['downloads2/a.pdf','downloads/'],['downloads/../images/a.pdf','downloads/'],['downloads/%2e%2e/a.pdf','downloads/'],['administrator/a.pdf','administrator/'],['images/a.pdf','../'],['images/a.pdf','https://evil.example/'],['images/a.pdf','//evil.example/']])
+    assert.throws(()=>safePdfUrl(source,base,directory),ViewerError,`${source} in ${directory}`);
+});
+test('1.1.0: a base on another origin than the page is rejected',()=>{
+  assert.equal(safePdfUrl('images/a.pdf',base,'images/','https://site.example'),'https://site.example/cms/images/a.pdf');
+  for(const foreign of ['https://evil.example/','http://site.example/','https://site.example:8443/'])assert.throws(()=>safePdfUrl('images/a.pdf',foreign,'images/','https://site.example'),{code:'foreign'},foreign);
 });
 test('safe annotation links',()=>{assert.equal(safeLink('https://site.example'),'https://site.example/');for(const x of ['javascript:alert(1)','data:text/html,hello','file:///a','//evil','https://u:p@site.example'])assert.equal(safeLink(x),null);});
 test('cover, spreads, odd final page, backwards, RTL',()=>{assert.deepEqual(spreadFor(1,8),[0,1]);assert.deepEqual(spreadFor(3,8),[2,3]);assert.deepEqual(spreadFor(8,8),[8,0]);assert.deepEqual(spreadFor(5,5),[4,5]);assert.deepEqual(spreadFor(3,8,false,true),[3,2]);assert.equal(nextPage(2,8,false,-1),1);assert.equal(nextPage(1,8,false,1),2);assert.equal(nextPage(4,8,false,1),6);assert.equal(nextPage(8,8,true,1),8);});
