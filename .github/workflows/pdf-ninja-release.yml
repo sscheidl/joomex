@@ -69,9 +69,10 @@ jobs:
       - name: Check the run
         run: |
           set -euo pipefail
-          gh api "repos/$REPO/actions/runs/$RUN_ID" > run.json
-          path=$(jq -r .path run.json); conclusion=$(jq -r .conclusion run.json)
-          echo "run $RUN_ID: $path, $(jq -r .event run.json), $conclusion, $(jq -r .html_url run.json)"
+          run="$RUNNER_TEMP/run.json"
+          gh api "repos/$REPO/actions/runs/$RUN_ID" > "$run"
+          path=$(jq -r .path "$run"); conclusion=$(jq -r .conclusion "$run")
+          echo "run $RUN_ID: $path, $(jq -r .event "$run"), $conclusion, $(jq -r .html_url "$run")"
           [[ "$path" == ".github/workflows/pdf-ninja-windows.yml" ]] || { echo "::error::not a run of PDF Ninja (Windows)"; exit 1; }
           [[ "$conclusion" == "success" ]] || { echo "::error::the run is not green"; exit 1; }
 
