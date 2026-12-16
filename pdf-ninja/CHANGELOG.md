@@ -16,6 +16,7 @@ Changes requested by the owner on 2026-12-16:
   shortcuts (Ctrl+E, Ctrl+Z, Ctrl+Y).
 * Interface tests for the tool bar order, saving over the opened file (twice, with a redaction), the protected
   inserted file, Close and the default button of the delete question.
+* Version 1.3.0-rc.1 in the Windows workflow (owner's approval of 2026-12-16).
 
 ## 1.2.0 – 2026-12-12
 
