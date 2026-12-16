@@ -70,6 +70,12 @@ Joomla\CMS\Uri\Uri::$root = 'http://proxy.internal/';
 [$data] = run(['pdf' => 'images/test-book.pdf'], null);
 check($data['bookConfig']['base'] === '/', 'F8 root install base');
 
+// 1.1.1: one path field for every public directory
+[$data] = run(['pdf' => '/downloads/books/heft.pdf'], null);
+check($data['bookError'] === '' && $data['bookConfig']['src'] === 'downloads/books/heft.pdf' && !isset($data['bookConfig']['mediaRoot']), 'PDF outside images ' . json_encode($data));
+[$data, $calls] = run(['pdf' => 'administrator/a.pdf'], new DispatcherTest\User(false));
+check($data['bookError'] !== '' && $data['bookErrorVisible'] === false && $calls === [] && $data['bookConfig'] === [], 'system directory rejected, hidden from guests');
+
 // F15: errors visible only to users who may edit the module
 [$data, $calls] = run(['pdf' => 'images/missing.pdf'], null);
 check($data['bookError'] !== '' && $data['bookErrorVisible'] === false && $calls === [], 'F15 no identity: hidden, no assets');
