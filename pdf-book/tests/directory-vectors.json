@@ -1,0 +1,37 @@
+{
+  "comment": "Public top-level directories: shared by tests/model.test.mjs (publicDirectory) and tests/source.php (Source::isPublicDirectory).",
+  "allowed": [
+    "images",
+    "downloads",
+    "Downloads",
+    "doc_2-a",
+    "mediathek",
+    "files",
+    "0"
+  ],
+  "rejected": [
+    "",
+    "/",
+    ".",
+    "..",
+    ".git",
+    "-a",
+    "down loads",
+    "down.loads",
+    "downloads/books",
+    "%2e%2e",
+    "downloads%2fbooks",
+    "C:",
+    "a\\b",
+    "downloads\u0000",
+    "downloads\n",
+    "d\u00f6kumente",
+    "administrator",
+    "Administrator",
+    "media",
+    "modules",
+    "TMP",
+    "logs",
+    "cache"
+  ]
+}

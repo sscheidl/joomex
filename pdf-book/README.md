@@ -2,6 +2,8 @@
 
 A self-contained PDF flipbook module for Joomla 6. It aims to replace a previously used commercial flipbook module with similar operation and appearance, and to rebuild every security-relevant part. It uses its own code and PDF.js 6.5.438.
 
+**Version 1.1.1 is in development (not released, not yet tested in a real Joomla); see the [changelog](CHANGELOG.md).**
+
 **Status 2026-11-20: 1.0.0 released** ([download](https://github.com/sscheidl/joomex/releases/tag/pdf-book-v1.0.0)) **and live on the owner's Joomla 6 test site.** This line follows the independently reviewed alpha.19 package and its [deployment checks](docs/reviews/PRODUCTION_CHECK_0.1.0-alpha.19.md). Version 1.0.0 fixes the remaining archive identity, numeric parsing and intermediate texture limits. Exact build identity, current validation and deployment limits are recorded in [the release record](docs/reviews/RELEASE_1.0.0.md). A website-wide CSP rollout is a separate hardening project and is not by itself a prerequisite for using this module.
 
 - [Specification](docs/SPECIFICATION.md)
@@ -41,6 +43,10 @@ The build checks every PDF.js file against `dependencies.json` (and that nothing
 ## Module use
 
 Verify an update on a test installation before changing a production site, and retain a file/database backup. Install the ZIP through the Joomla extension installer. Create a site module **PDF Book**, choose a public PDF under `images/` with the media picker (or enter `images/brochure.pdf` / `/images/brochure.pdf`), then choose a position, menu assignment and publish. PDFs are not part of the package.
+
+PDFs outside `images/` (since 1.1.1): type the whole path from the Joomla root into the same field, for example `downloads/brochures/booklet.pdf`. PDFs directly in the root and in Joomla's system directories are rejected. The PDF must be reachable by its web address, because the browser loads it directly.
+
+The speaker button in the toolbar (since 1.1.0) switches the page sound on and off; the module setting **Blättergeräusch** is the initial state.
 
 Current limits: public local PDFs up to 32 MB and 1000 pages, images inside a PDF up to 16 megapixels (larger embedded images are left out without a notice, review finding F14), no external PDFs. Configuration errors are shown to module editors only. The user interface is German only. Hiding the download button is not access control.
 

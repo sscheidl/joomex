@@ -1,5 +1,28 @@
 # Changelog: PDF Book (`mod_pdfbook`)
 
+## 1.1.1 (2026-12-16, not released)
+
+| Change | Details | Files |
+| --- | --- | --- |
+| One path field for every public directory | The two extra fields of 1.1.0 were confusing in practice and are gone. The field "PDF-Datei" takes the whole path from the Joomla root, for example `images/brochure.pdf` or `downloads/brochures/booklet.pdf`, with or without a leading `/`. Every public top-level directory is treated like `images/`; PDFs directly in the root and Joomla's system directories are rejected. The media picker stays; Joomla's media field accepts a typed path when a PDF is served there. The field is mandatory again. Values entered in the two fields of 1.1.0 are ignored and must be entered again. | `module/mod_pdfbook.xml`, `module/src/Helper/Source.php`, `module/src/Dispatcher/Dispatcher.php`, `media/js/model.js` |
+| Sound choice kept in the dialog | The speaker button lost its state when the dialog was closed and reopened (automated review of PR 84). | `media/js/viewer.js` |
+
+MEASURED 2026-12-16 (Windows, PHP 8.4.28 with Joomla stubs, Node 24, Playwright 1.66.0, Edge 159): `tests/source.php` 85, `tests/dispatcher.php` 42, `tests/model.test.mjs` 17, `tests/alpha17_regressions.py` 9/9; `tests/browser_smoke.py` and `tests/release_regressions.py` pass. NOT MEASURED: the changed field in a real Joomla (its check was read in the Joomla 6.2.0 source), Firefox, Safari, real devices, audible output, screen reader, extended review suite.
+
+## 1.1.0 (2026-12-16, not released)
+
+| Change | Details | Files |
+| --- | --- | --- |
+| Further PDF directory | New settings "Weiteres PDF-Verzeichnis" and "PDF im weiteren Verzeichnis": one public directory below the Joomla root is allowed in addition to `images/`. Empty by default, so existing modules behave as before. Only ASCII letters, digits, `-`, `_` and `/` are accepted; Joomla's system directories (`administrator`, `media`, `tmp` and others) are rejected. All path, symlink, size and header checks of `images/` apply in the same way. The second path has priority over the media field. | `module/mod_pdfbook.xml`, `module/src/Helper/Source.php`, `module/src/Dispatcher/Dispatcher.php`, `media/js/model.js` |
+| PDF field no longer mandatory in the form | The PDF can now come from the further directory. A module without any PDF still shows its error to module editors only. | `module/mod_pdfbook.xml` |
+| Speaker button | The toolbar has a toggle for the page sound. The existing setting is the initial state; the visitor's choice holds for that book until the page is reloaded and is not stored. Sound files are still fetched only after the sound is on and the visitor has interacted. | `media/js/viewer.js` |
+| Foreign base address rejected (hardening) | The viewer compared the PDF address with the configured base, but not the base with the page. Hand-written `data-pdfbook` markup with a foreign `base` could therefore display a PDF from another site (if that site allows it by CORS). The module itself never writes such a base. The base must now have the page's origin. | `media/js/model.js`, `media/js/viewer.js` |
+| Test fixtures with pypdf 7 | `make_fixtures.py` no longer uses `add_js()`, which pypdf 7 removed. | `scripts/make_fixtures.py` |
+
+Directory rules in PHP and JavaScript are checked against the same list, `tests/directory-vectors.json`.
+
+MEASURED 2026-12-16 (Windows, PHP 8.4.28 with Joomla stubs, Node 24, Playwright 1.66.0, Edge 159): `tests/source.php` 87, `tests/dispatcher.php` 47, `tests/model.test.mjs` 17, `tests/alpha17_regressions.py` 9/9; `tests/browser_smoke.py` and `tests/release_regressions.py` pass. NOT MEASURED: installation and settings form in a real Joomla, Firefox, Safari, real devices, audible output, screen reader, extended review suite.
+
 ## 1.0.0 (2026-11-14)
 
 First stable version line, based on alpha.19 and its documented real-Joomla, guest/authenticated HTTPS and owner screen-reader checks. This is a new package; alpha.19 artifacts remain unchanged. New build validation and limits: [release record](docs/reviews/RELEASE_1.0.0.md).
