@@ -1,5 +1,22 @@
 # Changelog
 
+## 1.3.0-rc.1 – 2026-12-16 – internal test build (not released)
+
+Changes requested by the owner on 2026-12-16:
+
+* **Save writes over the opened file.** *Save* (Ctrl+S) replaces the file of the current document under its own name,
+  without a file dialog; *Save as* suggests the document's own name (no `_edited`, `_redacted` or `_searchable`
+  suffix any more). The new file is still written next to the target, re-opened and checked, and moved into place in
+  one step, so an error leaves the old file unchanged. Other files opened or inserted in the session stay protected
+  ("Original is kept"). Before, an opened original was never overwritten.
+* **File → Close** (Ctrl+W): closes the document without saving and without a question; the window stays open.
+* **Delete pages:** *Yes* is the default button of the question (Enter deletes; Ctrl+Z restores).
+* **Tool bar** in a new order: open, save as, insert pages, rotate left, rotate right, redact, OCR, zoom −/+, EN/DE.
+  *Searchable PDF* and undo/redo are no longer in the tool bar; they stay in the File and Edit menus with their
+  shortcuts (Ctrl+E, Ctrl+Z, Ctrl+Y).
+* Interface tests for the tool bar order, saving over the opened file (twice, with a redaction), the protected
+  inserted file, Close and the default button of the delete question.
+
 ## 1.2.0 – 2026-12-12
 
 Release of the test builds 1.2.0-rc.1 to rc.4 (details below):

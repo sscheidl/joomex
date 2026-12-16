@@ -24,7 +24,11 @@ of each version carries the EXE, that archive, the licence texts and `SHA256SUMS
 * Centre: the page. Zoom (Ctrl+wheel, fit width, whole page, 100 %).
 * **Redact**: drag white rectangles over what must disappear. Rectangles can be selected, moved, resized and
   deleted until the file is saved; they are also shown in the thumbnails.
-* **Saving** always writes a new, complete PDF; the original stays unchanged and is never overwritten:
+* **Saving** always writes a new, complete PDF. *Save* (Ctrl+S) writes it over the opened file, under the same name;
+  *Save as* suggests the same name and lets you choose another one. Other files opened or inserted in the session are
+  not overwritten. The new file replaces the old one only after it was written and checked (see below), so an error
+  leaves the old file unchanged. Redactions written over the opened file cannot be taken back – use *Save as* with
+  another name to keep the unredacted original:
   * pages **with** rectangles are rendered at ≥ 300 dpi (higher for higher-resolution scans, up to 600 dpi), the
     rectangle pixels are overwritten with opaque white, and the page is replaced by a new page that contains only this
     lossless image. Text, OCR layers, annotations, links and form fields of that page are gone;
@@ -35,9 +39,10 @@ of each version carries the EXE, that archive, the licence texts and `SHA256SUMS
     nothing that belongs only to a replaced page is left in the file;
   * the file is written next to the target as a temporary file, re-opened and checked, and only then moved into
     place in one step.
-* Tool bar: open, insert pages, save as, searchable PDF, **OCR** (all pages, the current page or chosen page
-  numbers), undo/redo, rotate left/right, redact, zoom, and the language of the interface (**EN / DE**).
-* Keyboard: Ctrl+O open, Ctrl+I insert pages, Ctrl+S save, Ctrl+Shift+S save as, Ctrl+E save as searchable PDF,
+* Tool bar: open, save as, insert pages, rotate left/right, redact, **OCR** (all pages, the current page or chosen
+  page numbers), zoom, and the language of the interface (**EN / DE**). Searchable PDF and undo/redo are in the menus.
+* *File → Close* (Ctrl+W) closes the document without saving and without a question; the window stays open.
+* Keyboard: Ctrl+O open, Ctrl+I insert pages, Ctrl+S save (over the opened file), Ctrl+Shift+S save as, Ctrl+W close, Ctrl+E save as searchable PDF,
   Ctrl+Shift+E recognize the current page, Ctrl+Z / Ctrl+Y undo/redo, Ctrl+X / Ctrl+C / Ctrl+V cut, copy and paste
   pages (with their redaction rectangles; pasted after the current page), Ctrl+A select all pages, Ctrl+D duplicate,
   Ctrl+L / Ctrl+R rotate, Del delete pages (page list) or the selected rectangle (page view), Ctrl+1 / Ctrl+2 / Ctrl+0

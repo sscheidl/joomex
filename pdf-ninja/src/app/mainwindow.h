@@ -40,6 +40,8 @@ public:
 
     /// Opens a file (asks to save unsaved changes first). Returns true when the file is shown.
     bool openFile(const QString& path);
+    /// File → Close: removes the document without saving and without a question; the window stays open.
+    void closeDocument();
 
     DocumentModel* document() { return &m_document; }
     PageView* pageView() const { return m_view; }
@@ -68,7 +70,8 @@ public:
         std::optional<OcrSettings> ocrSettings;
     };
     void setTestHooks(const TestHooks& hooks) { m_testHooks = hooks; }
-    /// The same as the menu commands Save as (\p askForName) and Save as searchable PDF (\p searchable).
+    /// The same as the menu commands Save (writes over the document's file), Save as (\p askForName) and Save as
+    /// searchable PDF (\p searchable).
     bool saveDocument(bool askForName, bool searchable) { return save(askForName, searchable); }
     /// The recognition profile preselected for the next searchable save (Science & Technology unless changed).
     const OcrSettings& ocrSettings() const { return m_ocrSettings; }
@@ -124,9 +127,8 @@ private:
     QLabel* m_statusMasks = nullptr;
     QToolButton* m_zoomButton = nullptr;
 
-    QString m_currentPath;      ///< file shown (opened or last saved)
-    QString m_sessionOutput;    ///< file written by PDF Ninja in this session (may be saved over)
-    QStringList m_originals;    ///< every file opened or inserted in this session; never overwritten
+    QString m_currentPath;      ///< file shown (opened or last saved); Save writes over it
+    QStringList m_originals;    ///< every file opened or inserted in this session; not overwritten unless current
     bool m_busy = false;
     TestHooks m_testHooks;
     /// Profile chosen for the last searchable save of this session (not stored on disk). Science & Technology by
@@ -142,6 +144,7 @@ private:
     QAction* m_saveAction = nullptr;
     QAction* m_saveAs = nullptr;
     QAction* m_saveSearchable = nullptr;
+    QAction* m_closeDocument = nullptr;
     QAction* m_quit = nullptr;
     QAction* m_undo = nullptr;
     QAction* m_redo = nullptr;
