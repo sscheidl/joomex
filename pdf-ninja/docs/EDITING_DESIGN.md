@@ -1,6 +1,6 @@
 # Design: editing text and objects of digital PDFs (PDF Ninja 1.4.0)
 
-Status: **draft for the owner's decision** (2026-12-16). Nothing of it is implemented. Statements about the engine
+Status: **draft; owner's answers to the open questions of 2026-12-16 included (§9).** Nothing of it is implemented. Statements about the engine
 are from reading the sources of PDF4QT 1.7.1.0 as built by PDF Ninja (`Pdf4QtLibCore`, source archive of
 1.3.0-rc.2); they are **NOT MEASURED** unless marked otherwise. Phase 0 measures them.
 
@@ -41,7 +41,7 @@ as it did for redaction.
 | E2 | Form XObjects are decomposed; the page is written as one flat stream. | Shared forms (letterheads) are copied into the edited page; size can grow. Other pages are not affected. |
 | E3 | Tiling patterns with more than 512 tiles are not painted (`MAXIMUM_TILING_PATTERN_TILE_COUNT`). | Content can disappear silently. → visual check (§6). |
 | E4 | The XObject dictionary of the original page is carried over. | A deleted image would stay in the file. → prune undrawn XObjects (`pruneUndrawnXObjects` exists). |
-| E5 | Fallback glyphs come from Windows system fonts. | Font licence (embedding permission) and availability on school computers must be checked (open question Q1). |
+| E5 | Fallback glyphs come from Windows system fonts; the engine does not look at the font's embedding permission (no `fsType` check in `pdfeditorfallbackfont.cpp`). A character missing in every substitute font becomes an empty glyph with an error message. | Rule R7. |
 | E6 | A text object is whatever the producer put into one `BT … ET`: a word, a line fragment or a whole paragraph. | Editing works per text object; a sentence across lines can be two objects. No reflow. |
 
 ## 3. Data model
@@ -89,13 +89,22 @@ path: taken over unchanged, not rewritten.
   dropped from that page (it would no longer match) and the status bar says that the page needs OCR again.
 * **R3 – pages with optional content cannot be edited** in 1.4.0 (E1): the tool says so on that page. Lifting this
   needs the builder to keep `/OC` membership (upstream change or own wrapper) – later.
-* **R4 – tagged PDFs:** an edited page loses its structure tags (E1). Proposal: allowed, with a note before the first
-  edit of a tagged document ("the edited page will no longer be accessible to screen readers"). Open question Q2.
+* **R4 – tagged PDFs:** an edited page loses its structure tags (E1). Allowed without a question: PDF Ninja is used by
+  the owner alone (owner's answer of 2026-12-16). Mentioned in the help text only.
 * **R5 – deleting is not redacting.** Text deleted from a page can still be in the file elsewhere (other pages,
   annotations, bookmarks, metadata, structure tree, an OCR layer of another page). The tool and the help say: to
   remove content for sure, use *Redact*.
 * **R6 – encrypted files** cannot be edited (as they cannot be saved); signed files: existing note (signatures become
   invalid).
+* **R7 – characters the document's font cannot encode** follow common practice of PDF editors (owner's answer of
+  2026-12-16: "use common practice"): the character is drawn with a similar installed font, and only when that
+  font's embedding permission allows it (OpenType `OS/2` table, `fsType`: not *Restricted License* (bit 1), not
+  *Bitmap embedding only* (bit 9)); otherwise the next font of the cascade is tried. If no permitted font has the
+  glyph, the edit is refused with a message naming the character – never an empty glyph. The status bar says when
+  a substitute font was used. Implementation: a check in PDF Ninja before the builder runs (the characters of each
+  `SetText` against the document's font and the cascade, `QRawFont::fontTable("OS/2")`); if the engine's choice of
+  substitute font cannot be steered from outside, a small patch of `pdfeditorfallbackfont.cpp`, kept like the
+  existing vcpkg patches and listed in the corresponding source.
 
 ## 6. Checks before saving
 
@@ -124,7 +133,7 @@ In addition to today's checks (re-open, structure, leak check for masked pages, 
 
 | Phase | Content | Done when |
 |---|---|---|
-| **0 – measurement** | `pdf-ninja-testtool edit-roundtrip <in> <out>`: decompose and rebuild every page **without** edits, apply the visual check, list element counts, builder errors, size change, pages refused by R3. Synthetic fixtures (standard font, embedded subset TrueType, vectors, image, form XObject, optional content, tagged page, tiling pattern). The owner runs it on about 20 everyday PDFs on the owner's own computer and reports only the numbers (no file leaves the computer). | Results in `docs/EDITING_PHASE0.md`, **MEASURED**; the owner decides go / no-go. |
+| **0 – measurement** | `pdf-ninja-testtool edit-roundtrip <in> <out>`: decompose and rebuild every page **without** edits, apply the visual check, list element counts, builder errors, size change, pages refused by R3; for R7, which substitute font Windows supplies for a few test characters and its `fsType`. Synthetic fixtures (standard font, embedded subset TrueType, vectors, image, form XObject, form fields, optional content, tagged page, tiling pattern). The owner runs it on about 20 everyday PDFs – **letters, forms and worksheets** (owner's answer of 2026-12-16) – on the owner's own computer and reports only the numbers (no file leaves the computer). | Results in `docs/EDITING_PHASE0.md`, **MEASURED**; the owner decides go / no-go. |
 | **1 – objects** | Model, `buildEditedPage`, Edit tool: select, move, order, delete; export and checks; tests. | 1.4.0-rc.1 |
 | **2 – text** | Inline text editor, markup mapping, fallback font; tests. | 1.4.0-rc.2 |
 | 3 – later | New text boxes, resize, optional content (R3). | – |
@@ -133,10 +142,10 @@ Tests follow the existing split: `tests/core` (edit list, markup mapping, `build
 undo), `tests/run_export_tests.py` (Poppler: `pdftotext` shows the new words, `pdfimages` no longer lists a deleted
 image, rendering outside the edits unchanged).
 
-## 9. Open questions for the owner
+## 9. Owner's answers (2026-12-16)
 
-* **Q1 – fallback font:** may PDF Ninja embed glyph outlines of Windows system fonts (Type 3) into edited files?
-  Alternative: refuse characters the document's font cannot encode.
-* **Q2 – tagged PDFs:** accept that an edited page loses its tags (R4), or block editing there as with layers?
-* **Q3 – real-world sample:** which kinds of documents should Phase 0 cover (letters, forms, worksheets from
-  publishers, exports from school administration software)?
+* **Q1 – fallback font:** "use common practice" → rule R7 (substitute font only with embedding permission; else the
+  edit is refused).
+* **Q2 – tagged PDFs:** irrelevant, PDF Ninja is for the owner's own use → R4 (allowed, no question).
+* **Q3 – real-world sample for Phase 0:** letters, forms, worksheets.
+* Open: whether 1.4.0 gets its own pull request after 1.3.0 (proposed) – this draft is on the branch of 1.3.0 for now.
