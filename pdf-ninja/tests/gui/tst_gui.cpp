@@ -713,6 +713,31 @@ private slots:
         QVERIFY(!w->isWindowModified());
     }
 
+    /// 1.3.0-rc.1: a file made searchable by PDF Ninja can be redacted afterwards. Before, the leak check counted the
+    /// engine's /Producer of the written file as a leftover of the redacted page, whose OCR layer data hold the same
+    /// text, and nothing could be saved (owner's report of 2026-12-16).
+    void redactAFileMadeSearchableBefore()
+    {
+        auto w = open("ocr-ui.pdf");
+        QVERIFY(w);
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        w->setTestHooks({ dir.filePath(QStringLiteral("searchable.pdf")), false });
+        QVERIFY(w->saveDocument(true, true));
+        QVERIFY2(w->lastExportResults().constLast().ok, qPrintable(w->lastExportResults().constLast().error));
+        QVERIFY(!w->lastExportResults().constLast().statistics.ocrPages.isEmpty());
+
+        DocumentModel* doc = w->document();
+        QVERIFY(doc->addMask(doc->pages().front().uid, QRectF(50, 50, 100, 40)) != 0);
+        const QString target = dir.filePath(QStringLiteral("redacted.pdf"));
+        w->setTestHooks({ target });
+        QVERIFY(w->saveDocument(true, false));
+        const ExportResult& result = w->lastExportResults().constLast();
+        QVERIFY2(result.ok, qPrintable(result.error));
+        QCOMPARE(result.statistics.rasterizedPages, 1);
+        QVERIFY(QFileInfo::exists(target));
+    }
+
     /// 1.3.0: in the question before pages are deleted, Yes is the default button (Return deletes).
     void deletePagesDefaultsToYes()
     {

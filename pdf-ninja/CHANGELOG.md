@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.3.0-rc.2 – 2026-12-16 – internal test build (not released)
+
+* **Fix:** a file made searchable by PDF Ninja could not be redacted afterwards: saving stopped with "Internal check
+  failed: the result still contains data of the redacted original pages (0 streams, 1 strings, 0 old page objects)".
+  The leak check counted the engine name (`/Producer`) that the writer puts into every saved file as a leftover of
+  the redacted page, whose OCR layer data hold the same text (owner's report of 2026-12-16). The two entries the
+  engine writes itself (`/Producer`, `/ModDate`) are no longer compared; everything else stays checked. Visible
+  content and the OCR text of a redacted page were not affected: they are replaced by the new image (0 streams).
+* Interface test: a file saved as searchable is redacted and saved again.
+* Version 1.3.0-rc.2 in the Windows workflow (owner's approval of 2026-12-16).
+
 ## 1.3.0-rc.1 – 2026-12-16 – internal test build (not released)
 
 Changes requested by the owner on 2026-12-16:
