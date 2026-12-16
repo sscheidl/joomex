@@ -1,6 +1,6 @@
 # Development status
 
-2026-12-16. **1.1.0 in development, not released:** one configurable further PDF directory next to `images/`, a speaker button for the page sound, and a same-origin check of the base address. Measurements and open points: [CHANGELOG.md](../CHANGELOG.md). The rest of this page describes the released 1.0.0.
+2026-12-16. **1.1.1 in development, not released:** PDFs from every public top-level directory instead of `images/` only, a speaker button for the page sound, and a same-origin check of the base address. Measurements and open points: [CHANGELOG.md](../CHANGELOG.md). The rest of this page describes the released 1.0.0.
 
 2026-11-20. **Released.** 1.0.0 was built and validated locally on 2026-11-14 and published as the GitHub release `pdf-book-v1.0.0` on 2026-11-20. According to the owner it is live on the owner's Joomla 6 test site. Validation, exact package identity and what the test-site installation does and does not cover are in [RELEASE_1.0.0](reviews/RELEASE_1.0.0.md). No production installation is implied by the release.
 

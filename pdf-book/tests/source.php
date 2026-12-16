@@ -32,45 +32,40 @@ foreach (['../images/test-book.pdf','images/../LICENSE.txt','images/%2e%2e/LICEN
           '/images/../LICENSE.txt','#joomlaImage://local-images/test-book.pdf','images/test-book.pdf#joomlaImage','/LICENSE.txt'] as $input) {
     mustReject($input, $root);
 }
-// 1.1.0: one configured further directory next to images/, with the same path rules
+// 1.1.1: every public top-level directory, with the same path rules as images/
 $vectors = json_decode(file_get_contents(__DIR__ . '/directory-vectors.json'), true);
-foreach ($vectors['cases'] as $case) {
-    try { $actual = Source::directory($case['in']); } catch (InvalidArgumentException) { $actual = null; }
-    if ($actual !== $case['out']) {
-        throw new RuntimeException('Directory vector ' . json_encode($case) . ' gave ' . json_encode($actual));
+foreach (['allowed' => true, 'rejected' => false] as $list => $expected) {
+    foreach ($vectors[$list] as $name) {
+        if (Source::isPublicDirectory($name) !== $expected) {
+            throw new RuntimeException("Directory vector $list: " . json_encode($name));
+        }
+        $checks++;
     }
-    $checks++;
 }
-if (Source::directory('') !== '' || Source::directory("  \n") !== '') {
-    throw new RuntimeException('Empty directory setting must stay empty');
+mustResolve('downloads/books/heft.pdf', $root, 'downloads/books/heft.pdf');
+mustResolve(' /downloads/books/mit leerzeichen.pdf ', $root, 'downloads/books/mit%20leerzeichen.pdf');
+mustResolve('downloads/top.pdf', $root, 'downloads/top.pdf');
+mustResolve('downloads/books/heft.pdf#joomlaImage://local-downloads/books/heft.pdf?width=0&height=0', $root, 'downloads/books/heft.pdf');
+// Separate temporary site: the blocked PDFs really exist there, so only the directory rule can reject them. (The module's
+// own media folder is packaged and must not receive test files.)
+$site = sys_get_temp_dir() . '/pdfbook-' . bin2hex(random_bytes(6));
+foreach (['', '/media', '/.hidden', '/downloads/books', '/images'] as $dir) {
+    mkdir($site . $dir);
+    if ($dir === '/.hidden') { mkdir($site . '/downloads'); }
 }
-$checks++;
-function mustResolveIn(string $path, string $directory, string $root, string $expected): void {
-    global $checks;
-    $actual = Source::resolve($path, $root, $directory);
-    if ($actual !== $expected) {
-        throw new RuntimeException("Resolved $path in $directory to $actual, expected $expected");
-    }
-    $checks++;
+$blocked = ['/root.pdf', '/media/blocked.pdf', '/.hidden/blocked.pdf', '/downloads/top.pdf'];
+foreach ($blocked as $file) { copy($root . '/images/one-page.pdf', $site . $file); }
+register_shutdown_function(static function () use ($site, $blocked): void {
+    foreach ($blocked as $file) { unlink($site . $file); }
+    foreach (['/media', '/.hidden', '/downloads/books', '/downloads', '/images', ''] as $dir) { rmdir($site . $dir); }
+});
+mustResolve('downloads/top.pdf', $site, 'downloads/top.pdf');
+foreach (['root.pdf', '/root.pdf', './root.pdf', 'media/blocked.pdf', '/media/blocked.pdf', 'Media/blocked.pdf', 'images/../media/blocked.pdf', 'downloads/../media/blocked.pdf',
+          'downloads/%2e%2e/media/blocked.pdf', 'downloads%2f..%2fmedia/blocked.pdf', '.hidden/blocked.pdf', '//downloads/top.pdf', 'downloads//top.pdf/..', 'top.pdf', 'downloads'] as $input) {
+    mustReject($input, $site);
 }
-mustResolveIn('downloads/books/heft.pdf', 'downloads', $root, 'downloads/books/heft.pdf');
-mustResolveIn('/downloads/books/mit leerzeichen.pdf', 'downloads', $root, 'downloads/books/mit%20leerzeichen.pdf');
-mustResolveIn('downloads/books/heft.pdf#joomlaImage://local-downloads/books/heft.pdf?width=0&height=0', 'downloads', $root, 'downloads/books/heft.pdf');
-mustResolveIn('downloads/books/heft.pdf', 'downloads/books', $root, 'downloads/books/heft.pdf');
-mustResolveIn('images/test-book.pdf', 'downloads', $root, 'images/test-book.pdf');
-foreach (['books/heft.pdf' => 'downloads/books/heft.pdf', '/books/heft.pdf' => 'downloads/books/heft.pdf',
-          'downloads/books/heft.pdf' => 'downloads/books/heft.pdf', ' /downloads/books/heft.pdf ' => 'downloads/books/heft.pdf'] as $file => $expected) {
-    mustResolveIn(Source::inDirectory($file, 'downloads'), 'downloads', $root, $expected);
-}
-// Without the setting the directory stays closed; with it, every other directory and every escape stays closed.
-mustReject('downloads/books/heft.pdf', $root);
-foreach ([['downloads/books/../../images/test-book.pdf', 'downloads'], ['downloads/%2e%2e/images/test-book.pdf', 'downloads'], ['downloads/top.pdf', 'downloads/books'],
-          ['downloads2/heft.pdf', 'downloads'], ['downloads/books/broken.pdf', 'downloads'], ['downloads/books/missing.pdf', 'downloads'],
-          ['Downloads/../LICENSE.txt', 'downloads'], ['docs/a.pdf', 'downloads'], [Source::inDirectory('../images/test-book.pdf', 'downloads'), 'downloads'],
-          [Source::inDirectory('https://evil.example/a.pdf', 'downloads'), 'downloads'], [Source::inDirectory('heft.pdf?x=1', 'downloads/books'), 'downloads/books']] as [$input, $directory]) {
-    try { Source::resolve($input, $root, $directory); }
-    catch (InvalidArgumentException) { $checks++; continue; }
-    throw new RuntimeException("Accepted forbidden path $input for $directory");
+foreach (['downloads/books/broken.pdf', 'downloads/books/missing.pdf', 'books/heft.pdf'] as $input) {
+    mustReject($input, $root);
 }
 $bookError = '';
 $bookErrorVisible = false;

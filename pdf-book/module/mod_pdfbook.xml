@@ -2,7 +2,7 @@
 <extension type="module" client="site" method="upgrade">
   <name>PDF Book</name>
   <author>Joomex contributors</author>
-  <version>1.1.0</version>
+  <version>1.1.1</version>
   <creationDate>2026-12-16</creationDate>
   <description>Eigenständiges PDF-Flipbook für Joomla 6 mit Navigation, Zoom und optionaler Blätteranimation.</description>
   <license>GPL-3.0-or-later; PDF.js: Apache-2.0</license>
@@ -10,9 +10,7 @@
   <files><folder module="mod_pdfbook">services</folder><folder>src</folder><folder>tmpl</folder><filename>mod_pdfbook.xml</filename><filename>LICENSE.txt</filename><filename>THIRD-PARTY-NOTICES.md</filename></files>
   <media destination="mod_pdfbook" folder="media"><folder>css</folder><folder>js</folder><folder>vendor</folder></media>
   <config><fields name="params"><fieldset name="basic" label="PDF-Flipbook">
-    <field name="pdf" type="media" types="documents" preview="false" label="PDF-Datei" description="Öffentliche PDF unter images/, z. B. images/broschuere.pdf (auch /images/… möglich). Maximal 32 MB. Geschützte Dokumente gehören nicht in den öffentlichen Medienordner. Wird nicht verwendet, wenn unten eine PDF aus einem weiteren Verzeichnis eingetragen ist." filter="string" />
-    <field name="pdf_dir" type="text" label="Weiteres PDF-Verzeichnis" description="Optional: ein öffentliches Verzeichnis im Joomla-Hauptverzeichnis, aus dem PDFs zusätzlich zu images/ erlaubt sind, z. B. downloads. Nur Buchstaben ohne Umlaute, Ziffern, - und _; Unterverzeichnisse mit /. Systemverzeichnisse wie administrator oder media sind gesperrt. Leer = nur images/." default="" filter="string" />
-    <field name="pdf_file" type="text" label="PDF im weiteren Verzeichnis" description="Pfad der PDF in diesem Verzeichnis, z. B. broschueren/heft.pdf (auch /downloads/broschueren/heft.pdf möglich). Hat Vorrang vor der PDF-Datei oben. Leer = PDF-Datei oben verwenden." default="" filter="string" showon="pdf_dir!:" />
+    <field name="pdf" type="media" types="documents" preview="false" label="PDF-Datei" description="Auswählen oder den ganzen Pfad ab dem Joomla-Hauptverzeichnis eintragen, z. B. images/broschuere.pdf oder downloads/hefte/heft.pdf (auch mit / am Anfang). Jedes öffentliche Verzeichnis ist erlaubt, Systemverzeichnisse wie administrator oder media sind gesperrt. Maximal 32 MB. Geschützte Dokumente gehören nicht in öffentliche Verzeichnisse." required="true" filter="string" />
     <field name="book_title" type="text" label="Buchtitel" default="PDF-Flipbook" filter="string" />
     <field name="display" type="list" label="Darstellung" default="inline"><option value="inline">Eingebettet</option><option value="cover">Schaltfläche mit Dialog</option></field>
     <field name="page_mode" type="list" label="Seitenansicht" default="auto"><option value="auto">Automatisch</option><option value="single">Einzelseite</option><option value="double">Doppelseite</option></field>

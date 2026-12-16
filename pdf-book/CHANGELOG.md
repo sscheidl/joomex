@@ -1,5 +1,14 @@
 # Changelog: PDF Book (`mod_pdfbook`)
 
+## 1.1.1 (2026-12-16, not released)
+
+| Change | Details | Files |
+| --- | --- | --- |
+| One path field for every public directory | The two extra fields of 1.1.0 were confusing in practice and are gone. The field "PDF-Datei" takes the whole path from the Joomla root, for example `images/brochure.pdf` or `downloads/brochures/booklet.pdf`, with or without a leading `/`. Every public top-level directory is treated like `images/`; PDFs directly in the root and Joomla's system directories are rejected. The media picker stays; Joomla's media field accepts a typed path when a PDF is served there. The field is mandatory again. Values entered in the two fields of 1.1.0 are ignored and must be entered again. | `module/mod_pdfbook.xml`, `module/src/Helper/Source.php`, `module/src/Dispatcher/Dispatcher.php`, `media/js/model.js` |
+| Sound choice kept in the dialog | The speaker button lost its state when the dialog was closed and reopened (automated review of PR 84). | `media/js/viewer.js` |
+
+MEASURED 2026-12-16 (Windows, PHP 8.4.28 with Joomla stubs, Node 24, Playwright 1.66.0, Edge 159): `tests/source.php` 85, `tests/dispatcher.php` 42, `tests/model.test.mjs` 17, `tests/alpha17_regressions.py` 9/9; `tests/browser_smoke.py` and `tests/release_regressions.py` pass. NOT MEASURED: the changed field in a real Joomla (its check was read in the Joomla 6.2.0 source), Firefox, Safari, real devices, audible output, screen reader, extended review suite.
+
 ## 1.1.0 (2026-12-16, not released)
 
 | Change | Details | Files |

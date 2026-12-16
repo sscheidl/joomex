@@ -1,10 +1,10 @@
 // Every relative import carries ?v=<version> so a module update never mixes cached files (checked by scripts/build.py).
-import { normalizeConfig, safePdfUrl, safeLink, spreadFor, nextPage, statusText, nextMode, messageFor, ViewerError, letterboxDimensions, LIMITS } from './model.js?v=1.1.0';
-import { PdfDocument, pdfVersion } from './pdfdoc.js?v=1.1.0';
-import { PageTurn } from './turn.js?v=1.1.0';
+import { normalizeConfig, safePdfUrl, safeLink, spreadFor, nextPage, statusText, nextMode, messageFor, ViewerError, letterboxDimensions, LIMITS } from './model.js?v=1.1.1';
+import { PdfDocument, pdfVersion } from './pdfdoc.js?v=1.1.1';
+import { PageTurn } from './turn.js?v=1.1.1';
 
 // Page sounds: CC0 recordings from Kenney's "RPG Audio" (see THIRD-PARTY-NOTICES.md), trimmed, softened and normalised.
-const SOUNDS=[new URL('../vendor/kenney-rpg-audio/page-turn-1.mp3?v=1.1.0',import.meta.url).href,new URL('../vendor/kenney-rpg-audio/page-turn-2.mp3?v=1.1.0',import.meta.url).href];
+const SOUNDS=[new URL('../vendor/kenney-rpg-audio/page-turn-1.mp3?v=1.1.1',import.meta.url).href,new URL('../vendor/kenney-rpg-audio/page-turn-2.mp3?v=1.1.1',import.meta.url).href];
 const copyLayer=layer=>{const copy=layer.cloneNode(true),from=layer.querySelectorAll('canvas'),to=copy.querySelectorAll('canvas');to.forEach((c,i)=>c.getContext('2d').drawImage(from[i],0,0));copy.querySelectorAll('a,button').forEach(e=>e.remove());return copy;};
 const make=(tag,className,text)=>{const e=document.createElement(tag);if(className)e.className=className;if(text!==undefined)e.textContent=text;return e;};
 // The 3D turn maps a face over the whole page slot. A page of another format is letterboxed into the slot's format
@@ -113,7 +113,7 @@ export class PdfBook {
   }
   async load(){
     try {
-      this.url=safePdfUrl(this.config.src,this.config.base,this.config.mediaRoot,location.origin);this.download.href=this.url;
+      this.url=safePdfUrl(this.config.src,this.config.base,location.origin);this.download.href=this.url;
       let shown=-1;
       await this.pdf.open(this.url,(loaded,total)=>{
         if(this.disposed)return;
@@ -460,15 +460,16 @@ export function initBooks(root=document){
   }
   for(const button of root.querySelectorAll('[data-pdfbook-open]')){
     if(instances.has(button))continue;instances.set(button,true);
+    let sound;   // the visitor's choice survives closing and reopening the dialog
     button.addEventListener('click',()=>{
       let config;try{config=JSON.parse(button.dataset.pdfbookOpen);}catch{return;}
       const dialog=make('dialog','pdfbook-dialog');dialog.setAttribute('aria-label',String(config.title||'PDF-Flipbook'));
       const close=make('button','pdfbook-close','Schließen ×');close.type='button';
       const mount=make('div');dialog.append(close,mount);document.body.append(dialog);dialog.showModal();
       // The dialog is a flex column; the book fills the remaining height, so a wrapping toolbar never leaves the dialog.
-      const book=new PdfBook(mount,{...config,fill:true});
+      const book=new PdfBook(mount,{...config,...(sound===undefined?{}:{sound}),fill:true});
       close.addEventListener('click',()=>dialog.close());
-      dialog.addEventListener('close',()=>{book.dispose().catch(()=>{});dialog.remove();button.focus();},{once:true});close.focus();
+      dialog.addEventListener('close',()=>{sound=book.config.sound;book.dispose().catch(()=>{});dialog.remove();button.focus();},{once:true});close.focus();
     });
   }
 }
