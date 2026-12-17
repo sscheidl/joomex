@@ -31,6 +31,28 @@ results are stored in the GitHub Actions cache (key: vcpkg commit, PDF4QT commit
 take about 10–20 minutes. Artifacts are kept 14 days. The workflow has `contents: read`, uses no secrets, publishes
 no release, signs nothing and merges nothing. Actions are pinned by commit SHA.
 
+### Publishing a release: workflow **PDF Ninja release**
+
+`.github/workflows/pdf-ninja-release.yml` (owner's approval of 2026-12-16) turns one green run of **PDF Ninja
+(Windows)** into a GitHub release. It builds nothing and starts only by hand:
+
+1. Merge the version's pull request (version number and a `## <version> …` section in `CHANGELOG.md`).
+2. **Actions** → **PDF Ninja release** → **Run workflow**, *Use workflow from* `main`, and enter the number of a green
+   run of **PDF Ninja (Windows)** (from its URL; the run of the pull request is enough when `main` has the same
+   content), the version, and *Pre-release* for a test version (`…-rc.N`; required then).
+3. The workflow refuses when the run is not green or not of **PDF Ninja (Windows)**, when it built other content
+   than the commit the release points at (the Git trees are compared), when the version in `CMakeLists.txt` or the
+   build manifest differs, or when the tag `pdf-ninja-v<version>` exists already.
+4. It assembles the files with `scripts/make-release-assets.py`, runs the publication check on both archives and
+   creates the release `pdf-ninja-v<version>` with the changelog section as text: the EXE, the corresponding source,
+   the licence texts, `build-manifest.json` and `SHA256SUMS.txt`. A test version is a pre-release and not marked as
+   latest.
+
+Permissions: `contents: write` (tag and release) and `actions: read` (artifacts); no other secret than the optional
+repository secret `JOOMEX_DENYLIST` (the private deny-list, one term per line). Without it, only the generic
+publication checks run and the run shows a warning; the deny-list check then stays the owner's local step
+(`RULES.md`). The artifacts expire after 14 days: release within that time or run the build again.
+
 ## B. On a development PC (Codex, local reproduction)
 
 Requirements: Windows 10/11 x64, Visual Studio 2022 with "Desktop development with C++", CMake ≥ 3.24 and Ninja

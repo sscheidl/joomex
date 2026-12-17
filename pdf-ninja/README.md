@@ -5,11 +5,12 @@ searchable text.
 
 ## Download for Windows x64
 
-[Download PDF Ninja 1.2.0 (EXE)](https://github.com/sscheidl/joomex/releases/download/pdf-ninja-v1.2.0/PDF-Ninja.exe)
- · [GitHub release with source, licenses, and SHA-256 checksums](https://github.com/sscheidl/joomex/releases/tag/pdf-ninja-v1.2.0)
+[Download PDF Ninja 1.3.0 (EXE)](https://github.com/sscheidl/joomex/releases/download/pdf-ninja-v1.3.0/PDF-Ninja.exe)
+ · [GitHub release with source, licenses, and SHA-256 checksums](https://github.com/sscheidl/joomex/releases/tag/pdf-ninja-v1.3.0)
 
-**Version 1.2.0** adds the OCR profile *Science & Technology* for chemistry and science documents (formulas, charges,
-arrows, Greek letters), OCR of chosen pages and a German interface. Check every result yourself before passing it on.
+**Version 1.3.0** saves over the opened file (*Save*, Ctrl+S), adds *File → Close*, a new tool bar order, and lets a
+file made searchable by PDF Ninja be redacted again. Version 1.2.0 added the OCR profile *Science & Technology*, OCR
+of chosen pages and a German interface. Check every result yourself before passing it on.
 PDF Ninja makes no claim of GDPR compliance or certified anonymization.
 
 **License:** PDF Ninja is MIT. The executable contains Qt, linked statically under the LGPL-3.0; whoever passes the

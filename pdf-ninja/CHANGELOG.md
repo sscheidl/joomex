@@ -1,5 +1,21 @@
 # Changelog
 
+## 1.3.0 – 2026-12-16
+
+Release of the test builds 1.3.0-rc.1 and rc.2 (details below), requested by the owner on 2026-12-16:
+
+* **Save writes over the opened file** under its own name (Ctrl+S, no dialog); *Save as* suggests the same name.
+  Writing stays atomic (temporary file, check, one rename). Other files opened or inserted in the session stay
+  protected. Redactions saved over the opened file cannot be taken back.
+* **File → Close** (Ctrl+W) discards the document without a question.
+* **Delete pages:** *Yes* is the default button.
+* **Tool bar:** open, save as, insert pages, rotate left/right, redact, OCR, zoom, EN/DE; searchable PDF and
+  undo/redo in the menus.
+* **Fix:** a file made searchable by PDF Ninja can be redacted again (false alarm of the leak check, rc.2).
+* Windows CI: unit, interface (four new tests), export and package checks passed for rc.2. Not reviewed
+  independently (owner's decision of 2026-12-16). Acceptance on the school computer is pending.
+* Version 1.3.0 in the Windows workflow (owner's release decision of 2026-12-16).
+
 ## 1.3.0-rc.2 – 2026-12-16 – internal test build (not released)
 
 * **Fix:** a file made searchable by PDF Ninja could not be redacted afterwards: saving stopped with "Internal check
