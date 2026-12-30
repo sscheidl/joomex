@@ -1,6 +1,6 @@
 # Editing, Phase 0: measurements of the engine's page content editor
 
-Status: **first part – synthetic fixture MEASURED (embedded TrueType fonts included); the owner's everyday PDFs NOT MEASURED.** No go / no-go decision yet.
+Status: **synthetic fixture MEASURED (embedded TrueType fonts included); nine files of the owner MEASURED, all of them scans with a PDF Ninja text layer (section 9); ordinary digital PDFs of the owner NOT MEASURED.** No go / no-go decision yet.
 This report belongs to `docs/EDITING_DESIGN.md` (section 8, Phase 0). Nothing of the editing is in the application.
 
 | | |
@@ -99,7 +99,7 @@ Consequences for the design:
 | E1 marked and optional content not written | **confirmed** (tagged page loses `/MCID`); optional content pages are refused before the builder runs |
 | E2 form XObjects flattened | **confirmed**; +41 % file size on the fixture (with the pattern of page 2), the old form object stays in the file |
 | E3 large tiling patterns dropped | **confirmed** at 2500 tiles; found by the processor error and by the visual check |
-| E4 deleted images stay in the resources | not measured (no edit in Phase 0); the old form object staying in the file points the same way |
+| E4 deleted images stay in the resources | **confirmed in a stronger form (section 9):** even without an edit every image is in the written file twice – the original object and a copy under a new name; the file size doubles |
 | E5 fallback font without permission check | permission is `fsType` 8 for all fonts found here; the engine's missing check is NOT MEASURED |
 | E6 one text object per `BT … ET` | confirmed on the fixture (page 1: 3 text elements for the 2 text objects of the page and the one of the form) |
 | **E7 tiling patterns shifted, invisible to the engine's check** | **new, see section 3** |
@@ -110,7 +110,8 @@ Consequences for the design:
   simple and as a composite font. Not covered: real subset fonts of Word and LibreOffice (hinting programs, custom
   encodings without `/ToUnicode`, symbolic fonts), CFF/OpenType and Type 1 font programs, vertical writing. The
   owner's sample decides this.
-* The owner's sample of about 20 everyday PDFs (letters, forms, worksheets).
+* Ordinary digital PDFs of the owner (letters, forms, worksheets from a word processor). The nine files of section 9
+  are scans.
 * Any edit (move, delete, order, text change); the fallback font inside the builder; pruning of unused XObjects.
 * Soft masks, blend modes, overprint, inline images, Type 3 fonts, several content streams, `/UserUnit`, `/Rotate`.
 * Stability of the element index across program runs, systems and engine versions.
@@ -135,5 +136,37 @@ in another viewer (browser, Adobe Reader) covers E7.
   and constant transparency survive the round trip unchanged for two independent renderers.
 * Three kinds of pages must be refused or need work before Phase 1: optional content (R3), tiling patterns (E3 and
   E7), and – if the owner ever needs them – tagged PDFs, whose structure is left dangling (R4 allows it).
-* Embedded TrueType fonts survive the round trip in the synthetic case. The decision should still wait for the
-  owner's sample: only real files show whether the normal case works.
+* Embedded TrueType fonts survive the round trip in the synthetic case. The decision should still wait for
+  digital PDFs of the owner: the nine files measured so far are scans, which the design excludes.
+* Before Phase 1 the duplicated images (E4, section 9) must be solved – pruning the old XObjects after the rebuild
+  is part of `buildEditedPage` in the design and is now a precondition, not an optimization.
+
+## 9. Nine files of the owner (MEASURED 2026-12-31, numbers only)
+
+Folder named by the owner, read only; the rebuilt copies were written to a temporary folder and deleted after the
+measurement. No name and no content is recorded here. Same tool, same computer; Poppler compared at 72 dpi.
+
+**What the files are:** all nine were written by PDF Ninja (producer PDF4QT 1.7.1.0): scans, one image per page,
+with the invisible OCR text layer of PDF Ninja (one embedded composite TrueType font). 61 pages, 24.8 MB. They are
+not the ordinary digital PDFs the design is for (section 1 of the design excludes scans); they measure how the
+editor treats PDF Ninja's own output.
+
+| | Result |
+|---|---|
+| Pages rebuilt / refused / failed | 61 / 0 / 0 |
+| Elements per page | 1 image, 1 text element (the whole OCR layer, invisible: found by the R2 test on all 61 pages) |
+| Processor errors, builder errors, render errors after | none |
+| Engine: pixels equal, text equal | 61 of 61, 61 of 61 |
+| Poppler: pixels equal (exactly) | 61 of 61 |
+| Poppler: text in content order (`pdftotext -raw`) equal | 61 of 61 |
+| Poppler: text in reading order (`pdftotext`) equal | 49 of 61; on 12 pages the order of the words differs (10 pages: same words), on 2 of them also the word boundaries |
+| File size | **doubles** for every file (sum 24.8 MB → 49.1 MB); written unchanged by the engine: no growth |
+
+* **Images are duplicated.** Checked on one file: 4 image streams before, 8 after, twice the bytes; each page draws
+  the copy under a new name and the original object stays in the file. For a scan the rebuilt file is twice as
+  large although nothing was edited. This is risk E4 without any deletion.
+* **The OCR layer is one text element per page** and comes back with the same characters in the same order, but
+  with other positioning operators; a viewer that sorts text by position (Poppler's reading order) then orders some
+  words differently. Search finds the same words; copying a passage can give another order. Rule R2 drops the layer
+  of an edited page anyway – this result says the layer cannot simply be kept instead.
+* Nothing here says how Word or LibreOffice exports behave.
