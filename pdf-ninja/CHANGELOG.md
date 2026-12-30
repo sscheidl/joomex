@@ -13,7 +13,9 @@ Release of the test builds 1.3.0-rc.1 and rc.2 (details below), requested by the
   undo/redo in the menus.
 * **Fix:** a file made searchable by PDF Ninja can be redacted again (false alarm of the leak check, rc.2).
 * Windows CI: unit, interface (four new tests), export and package checks passed for rc.2. Not reviewed
-  independently (owner's decision of 2026-12-16). Acceptance on the school computer is pending.
+  independently (owner's decision of 2026-12-16).
+* Published on GitHub on 2026-12-30. Use on the school computer confirmed by the owner on 2026-12-30 (owner's
+  statement; no test record).
 * Version 1.3.0 in the Windows workflow (owner's release decision of 2026-12-16).
 
 ## 1.3.0-rc.2 – 2026-12-16 – internal test build (not released)
