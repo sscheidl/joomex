@@ -32,6 +32,41 @@ foreach (['../images/test-book.pdf','images/../LICENSE.txt','images/%2e%2e/LICEN
           '/images/../LICENSE.txt','#joomlaImage://local-images/test-book.pdf','images/test-book.pdf#joomlaImage','/LICENSE.txt'] as $input) {
     mustReject($input, $root);
 }
+// 1.1.1: every public top-level directory, with the same path rules as images/
+$vectors = json_decode(file_get_contents(__DIR__ . '/directory-vectors.json'), true);
+foreach (['allowed' => true, 'rejected' => false] as $list => $expected) {
+    foreach ($vectors[$list] as $name) {
+        if (Source::isPublicDirectory($name) !== $expected) {
+            throw new RuntimeException("Directory vector $list: " . json_encode($name));
+        }
+        $checks++;
+    }
+}
+mustResolve('downloads/books/heft.pdf', $root, 'downloads/books/heft.pdf');
+mustResolve(' /downloads/books/mit leerzeichen.pdf ', $root, 'downloads/books/mit%20leerzeichen.pdf');
+mustResolve('downloads/top.pdf', $root, 'downloads/top.pdf');
+mustResolve('downloads/books/heft.pdf#joomlaImage://local-downloads/books/heft.pdf?width=0&height=0', $root, 'downloads/books/heft.pdf');
+// Separate temporary site: the blocked PDFs really exist there, so only the directory rule can reject them. (The module's
+// own media folder is packaged and must not receive test files.)
+$site = sys_get_temp_dir() . '/pdfbook-' . bin2hex(random_bytes(6));
+foreach (['', '/media', '/.hidden', '/downloads/books', '/images'] as $dir) {
+    mkdir($site . $dir);
+    if ($dir === '/.hidden') { mkdir($site . '/downloads'); }
+}
+$blocked = ['/root.pdf', '/media/blocked.pdf', '/.hidden/blocked.pdf', '/downloads/top.pdf'];
+foreach ($blocked as $file) { copy($root . '/images/one-page.pdf', $site . $file); }
+register_shutdown_function(static function () use ($site, $blocked): void {
+    foreach ($blocked as $file) { unlink($site . $file); }
+    foreach (['/media', '/.hidden', '/downloads/books', '/downloads', '/images', ''] as $dir) { rmdir($site . $dir); }
+});
+mustResolve('downloads/top.pdf', $site, 'downloads/top.pdf');
+foreach (['root.pdf', '/root.pdf', './root.pdf', 'media/blocked.pdf', '/media/blocked.pdf', 'Media/blocked.pdf', 'images/../media/blocked.pdf', 'downloads/../media/blocked.pdf',
+          'downloads/%2e%2e/media/blocked.pdf', 'downloads%2f..%2fmedia/blocked.pdf', '.hidden/blocked.pdf', '//downloads/top.pdf', 'downloads//top.pdf/..', 'top.pdf', 'downloads'] as $input) {
+    mustReject($input, $site);
+}
+foreach (['downloads/books/broken.pdf', 'downloads/books/missing.pdf', 'books/heft.pdf'] as $input) {
+    mustReject($input, $root);
+}
 $bookError = '';
 $bookErrorVisible = false;
 $bookLayout = 'inline';

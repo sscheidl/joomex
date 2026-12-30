@@ -3,12 +3,27 @@ namespace Joomex\Module\Pdfbook\Site\Helper;
 
 defined('_JEXEC') or die;
 
-/** Resolves public PDFs inside Joomla's images directory; never fetches a remote URL. */
+/** Resolves public PDFs inside a public top-level directory of the Joomla installation, such as images; never fetches a remote URL. */
 final class Source
 {
+    /** Top-level directories of a Joomla installation that never hold public documents. Same list as in media/js/model.js. */
+    private const SYSTEM_DIRECTORIES = ['administrator', 'api', 'bin', 'cache', 'cli', 'components', 'includes', 'installation',
+        'language', 'layouts', 'libraries', 'logs', 'media', 'modules', 'plugins', 'templates', 'tmp'];
+
     /**
-     * Accepts "images/…pdf", optionally with one leading "/" (legacy root-relative paths) and
-     * optionally with the Joomla media-field suffix "#joomlaImage://…". Spaces are allowed and
+     * Whether a top-level directory may hold public PDFs. Only ASCII letters, digits, "-" and "_" are allowed, so no
+     * encoding, dot or drive syntax can occur. Same rule as publicDirectory() in media/js/model.js, checked against the
+     * shared vectors in tests/directory-vectors.json.
+     */
+    public static function isPublicDirectory(string $name): bool
+    {
+        return strlen($name) <= 255 && preg_match('/^[A-Za-z0-9_][A-Za-z0-9_-]*$/D', $name) === 1
+            && !in_array(strtolower($name), self::SYSTEM_DIRECTORIES, true);
+    }
+
+    /**
+     * Accepts "images/…pdf" or a path in another public top-level directory, optionally with one leading "/" (legacy
+     * root-relative paths) and optionally with the Joomla media-field suffix "#joomlaImage://…". Spaces are allowed and
      * returned URL-encoded; every other control character, "\", ":", "?", "#" and "%" after decoding is rejected.
      */
     public static function resolve(string $input, string $sitePath): string
@@ -21,15 +36,18 @@ final class Source
         if (preg_match('/[%\\x00-\\x1f\\x7f\\\\:?#]/', $decoded)
             || preg_match('~(?:^|/)\.{1,2}(?:/|$)~', $decoded)
             || preg_match('~(?:^|/) | (?:/|$)|\.(?:/|$)~', $decoded)
-            || !str_starts_with($decoded, 'images/')
             || !preg_match('/\.pdf$/i', $decoded)) {
-            throw new \InvalidArgumentException('PDF muss im Medienverzeichnis images liegen.');
+            throw new \InvalidArgumentException('Ungültiger PDF-Pfad.');
         }
-        $root = realpath($sitePath . '/images');
+        [$directory, $rest] = explode('/', $decoded, 2) + [1 => ''];
+        if ($rest === '' || !self::isPublicDirectory($directory)) {
+            throw new \InvalidArgumentException('PDF muss in einem öffentlichen Verzeichnis liegen, z. B. images/heft.pdf. Systemverzeichnisse sind gesperrt.');
+        }
+        $root = realpath($sitePath . '/' . $directory);
         $file = realpath($sitePath . '/' . $decoded);
         if ($root === false || $file === false || !is_file($file) || !is_readable($file)
             || !str_starts_with($file, $root . DIRECTORY_SEPARATOR)) {
-            throw new \InvalidArgumentException('PDF ist nicht verfügbar oder liegt außerhalb des Medienverzeichnisses.');
+            throw new \InvalidArgumentException('PDF ist nicht verfügbar oder liegt außerhalb des erlaubten Verzeichnisses.');
         }
         $size = filesize($file);
         if ($size === false || $size > 32 * 1024 * 1024) {
@@ -57,7 +75,7 @@ final class Source
         if ($suffix !== false) {
             $input = substr($input, 0, $suffix);
         }
-        if (str_starts_with($input, '/images/')) {
+        if (str_starts_with($input, '/') && !str_starts_with($input, '//')) {
             $input = substr($input, 1);
         }
         return $input;

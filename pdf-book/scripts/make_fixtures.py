@@ -18,11 +18,11 @@ def make_book(path,count=8,malicious_actions=False):
         commands=[f'{bg} rg 0 0 420 594 re f',f'{fg} rg','BT /F1 10 Tf 38 548 Td (PDF BOOK / TEST) Tj ET',f'BT /F1 28 Tf 38 430 Td ({title}) Tj ET']
         commands+=['0.71 0.80 0.62 rg 38 180 344 170 re f','0.90 0.72 0.39 rg 210 180 172 85 re f',f'{fg} rg','BT /F1 11 Tf 38 136 Td (Ein synthetisches Testheft fuer PDF Book.) Tj ET','BT /F1 11 Tf 38 114 Td (Blaettern. Vergroessern. Neues entdecken.) Tj ET',f'BT /F1 10 Tf 38 38 Td (SEITE {i+1} / {count}) Tj ET']
         stream=DecodedStreamObject();stream.set_data(('\n'.join(commands)).encode('ascii'));page[NameObject('/Contents')]=writer._add_object(stream)
-        writer.add_outline_item(title,i)
+        writer.add_outline_item(title=title,page_number=i)
     annotation=DictionaryObject({NameObject('/Type'):NameObject('/Annot'),NameObject('/Subtype'):NameObject('/Link'),NameObject('/Rect'):ArrayObject([FloatObject(x) for x in [38,105,300,132]]),NameObject('/A'):DictionaryObject({NameObject('/S'):NameObject('/URI'),NameObject('/URI'):TextStringObject('https://example.org/')})})
     writer.pages[1 if count>1 else 0][NameObject('/Annots')]=ArrayObject([writer._add_object(annotation)])
     if malicious_actions:
-        writer.add_js("globalThis.__PDFBOOK_ACTION_EXECUTED__ = true;")
+        writer.root_object[NameObject('/OpenAction')]=DictionaryObject({NameObject('/S'):NameObject('/JavaScript'),NameObject('/JS'):TextStringObject('globalThis.__PDFBOOK_ACTION_EXECUTED__ = true;')})
         annotation['/A'][NameObject('/URI')]=TextStringObject('javascript:globalThis.__PDFBOOK_LINK_EXECUTED__=true')
     path.parent.mkdir(parents=True,exist_ok=True)
     with path.open('wb') as f:writer.write(f)
@@ -44,4 +44,7 @@ if __name__=='__main__':
     make_mixed(ROOT/'images'/'mixed-formats.pdf')
     (ROOT/'images/broken.pdf').write_bytes(b'not a PDF')
     (ROOT/'images/mit leerzeichen.pdf').write_bytes((ROOT/'images/one-page.pdf').read_bytes())
-    print('Created seven bounded PDF test fixtures')
+    books=ROOT/'downloads/books';books.mkdir(parents=True,exist_ok=True)  # further PDF directory (1.1.0)
+    for target in [books/'heft.pdf',books/'mit leerzeichen.pdf',ROOT/'downloads/top.pdf']:target.write_bytes((ROOT/'images/one-page.pdf').read_bytes())
+    (books/'broken.pdf').write_bytes(b'not a PDF')
+    print('Created eleven bounded PDF test fixtures')

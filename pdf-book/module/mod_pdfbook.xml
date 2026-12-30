@@ -2,15 +2,15 @@
 <extension type="module" client="site" method="upgrade">
   <name>PDF Book</name>
   <author>Joomex contributors</author>
-  <version>1.0.0</version>
-  <creationDate>2026-11-14</creationDate>
+  <version>1.1.1</version>
+  <creationDate>2026-12-16</creationDate>
   <description>Eigenständiges PDF-Flipbook für Joomla 6 mit Navigation, Zoom und optionaler Blätteranimation.</description>
   <license>GPL-3.0-or-later; PDF.js: Apache-2.0</license>
   <namespace path="src">Joomex\Module\Pdfbook</namespace>
   <files><folder module="mod_pdfbook">services</folder><folder>src</folder><folder>tmpl</folder><filename>mod_pdfbook.xml</filename><filename>LICENSE.txt</filename><filename>THIRD-PARTY-NOTICES.md</filename></files>
   <media destination="mod_pdfbook" folder="media"><folder>css</folder><folder>js</folder><folder>vendor</folder></media>
   <config><fields name="params"><fieldset name="basic" label="PDF-Flipbook">
-    <field name="pdf" type="media" types="documents" preview="false" label="PDF-Datei" description="Öffentliche PDF unter images/, z. B. images/broschuere.pdf (auch /images/… möglich). Maximal 32 MB. Geschützte Dokumente gehören nicht in den öffentlichen Medienordner." required="true" filter="string" />
+    <field name="pdf" type="media" types="documents" preview="false" label="PDF-Datei" description="Auswählen oder den ganzen Pfad ab dem Joomla-Hauptverzeichnis eintragen, z. B. images/broschuere.pdf oder downloads/hefte/heft.pdf (auch mit / am Anfang). Jedes öffentliche Verzeichnis ist erlaubt, Systemverzeichnisse wie administrator oder media sind gesperrt. Maximal 32 MB. Geschützte Dokumente gehören nicht in öffentliche Verzeichnisse." required="true" filter="string" />
     <field name="book_title" type="text" label="Buchtitel" default="PDF-Flipbook" filter="string" />
     <field name="display" type="list" label="Darstellung" default="inline"><option value="inline">Eingebettet</option><option value="cover">Schaltfläche mit Dialog</option></field>
     <field name="page_mode" type="list" label="Seitenansicht" default="auto"><option value="auto">Automatisch</option><option value="single">Einzelseite</option><option value="double">Doppelseite</option></field>
@@ -24,9 +24,9 @@
     <field name="shadow_density" type="number" label="Schatten: Dichte in Prozent (0–60)" description="0 = kein Schatten. Standard 22." default="22" min="0" max="60" step="1" filter="integer" showon="renderer:webgl" />
     <field name="shadow_softness" type="number" label="Schatten: Weichheit (0–100)" description="0 = harte Kante, 100 = sehr weicher Rand. Standard 50." default="50" min="0" max="100" step="5" filter="integer" showon="renderer:webgl" />
     <field name="shadow_width" type="number" label="Schatten: Breite (0–100)" description="Wie weit der Schatten neben das angehobene Blatt fällt. Standard 50." default="50" min="0" max="100" step="5" filter="integer" showon="renderer:webgl" />
-    <field name="sound" type="radio" label="Blättergeräusch" description="Leises Umblättergeräusch beim Seitenwechsel (zwei kurze Aufnahmen, zusammen etwa 5 KB, vom eigenen Server; erst geladen, wenn der Ton eingeschaltet ist). Browser erlauben Ton erst nach dem ersten Klick, Tippen oder Tastendruck im Buch; ein lautlos gestelltes Handy bleibt stumm." default="0" class="btn-group btn-group-yesno"><option value="1">JON</option><option value="0">JOFF</option></field>
+    <field name="sound" type="radio" label="Blättergeräusch" description="Voreinstellung beim Laden der Seite; Besucher können das Geräusch mit dem Lautsprecher-Knopf in der Navigationsleiste ein- und ausschalten. Leises Umblättergeräusch beim Seitenwechsel (zwei kurze Aufnahmen, zusammen etwa 5 KB, vom eigenen Server; erst geladen, wenn der Ton eingeschaltet ist). Browser erlauben Ton erst nach dem ersten Klick, Tippen oder Tastendruck im Buch; ein lautlos gestelltes Handy bleibt stumm." default="0" class="btn-group btn-group-yesno"><option value="1">JON</option><option value="0">JOFF</option></field>
     <field name="show_heading" type="radio" label="Titelzeile anzeigen" description="Titel und Seitenanzeige über dem Buch. Titelzeile und Navigationsleiste aus = Kinomodus." default="1" class="btn-group btn-group-yesno"><option value="1">JSHOW</option><option value="0">JHIDE</option></field>
-    <field name="show_toolbar" type="radio" label="Navigationsleiste anzeigen" description="Ohne Leiste wird per Klick, Wischen und Pfeiltasten geblättert; Seitenübersicht, Zoom, Vollbild und PDF-Öffnen entfallen dann." default="1" class="btn-group btn-group-yesno"><option value="1">JSHOW</option><option value="0">JHIDE</option></field>
+    <field name="show_toolbar" type="radio" label="Navigationsleiste anzeigen" description="Ohne Leiste wird per Klick, Wischen und Pfeiltasten geblättert; Seitenübersicht, Zoom, Vollbild, Geräusch-Knopf und PDF-Öffnen entfallen dann." default="1" class="btn-group btn-group-yesno"><option value="1">JSHOW</option><option value="0">JHIDE</option></field>
     <field name="autoplay" type="radio" label="Automatisch blättern beim Laden" default="0" class="btn-group btn-group-yesno"><option value="1">JYES</option><option value="0">JNO</option></field>
     <field name="autoplay_interval" type="number" label="Automatisch blättern: Intervall in Sekunden" description="1 bis 60, Standard 3. Gilt auch für den Knopf in der Navigationsleiste." default="3" min="1" max="60" step="1" filter="integer" />
     <field name="autoplay_loop" type="radio" label="Automatisch blättern: am Ende von vorne" default="0" class="btn-group btn-group-yesno"><option value="1">JYES</option><option value="0">JNO</option></field>
