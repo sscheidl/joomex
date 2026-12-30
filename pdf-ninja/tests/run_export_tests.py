@@ -1415,6 +1415,54 @@ def t_ocr_redaction_check():
             f'{", ".join(expectations)}')
 
 
+def t_edit_roundtrip() -> str:
+    """Editing design, Phase 0 (docs/EDITING_DESIGN.md, docs/EDITING_PHASE0.md): the page content editor of the engine
+    takes every page of the fixture apart and writes it back without an edit. The test fixes what was measured, the
+    known loss included, and checks the result with Poppler."""
+    require('pdftotext', 'pdftoppm')
+    source = FX / 'edit-roundtrip.pdf'
+    output = WORK / 'edit-roundtrip-out.pdf'
+    report = tool('edit-roundtrip', source, output)
+    pages = report['pages']
+    summary = report['summary']
+    assert len(pages) == 7 and summary['failed'] == 0 and summary['unstableDecomposition'] == 0, summary
+    assert not any('exception' in p for p in pages), pages
+    # R3: the page with optional content is refused and stays as it is; no other page is refused.
+    assert [p['page'] for p in pages if 'refused' in p] == [4], pages
+    assert [p['page'] for p in pages if p['optionalContent']] == [4], pages
+    # R4 and R2 are recognized.
+    assert [p['page'] for p in pages if p['tagged']] == [5], pages
+    assert [p['page'] for p in pages if p.get('invisibleTextElements')] == [6], pages
+    # The rebuilt pages are equal to the original for the engine's own renderer ...
+    for number in (1, 2, 5, 6, 7):
+        page = pages[number - 1]
+        assert page['visualEqual'] and page['textEqual'] and not page['builderErrors'], page
+    # ... except the tiling pattern with more than 512 tiles (risk E3): it is dropped, and the check sees it.
+    lost = pages[2]
+    assert not lost['visualEqual'] and lost['visual']['differentPixels'] > 1000, lost
+    assert any('iling pattern' in e for e in lost['processErrors']), lost
+    # Independent tool: the text and the pixels of the rebuilt pages, as Poppler sees them.
+    for number in (1, 2, 5, 6, 7):
+        assert text(source, number).split() == text(output, number).split(), f'text of page {number} (pdftotext)'
+    for number in (1, 5, 6, 7):
+        mean, strong = diff_outside(render(source, number, 72, 'rt-before'), render(output, number, 72, 'rt-after'), [], 0)
+        assert strong == 0 and mean < 0.5, f'page {number} differs for Poppler: mean {mean:.3f}, strong {strong:.5f}'
+    mean, strong = diff_outside(render(source, 3, 72, 'rt-before'), render(output, 3, 72, 'rt-after'), [], 0)
+    assert strong > 0.05, 'Poppler does not show the loss of the large tiling pattern'
+    # Risk E7, found by this test: the engine anchors the tiles of a pattern at the filled path, not at the origin of
+    # the pattern space. Its own renderer draws the original the same way, so the engine's check calls page 2 equal,
+    # while the rebuilt page (tiles as paths) is shifted for a conforming viewer. Fixed here so a change is noticed.
+    mean, strong = diff_outside(render(source, 2, 72, 'rt-before'), render(output, 2, 72, 'rt-after'), [], 0)
+    assert strong > 0.05, 'the small tiling pattern is no longer shifted for Poppler (E7 changed)'
+    # Known consequences of the rewrite, fixed here so a change of the engine is noticed (risks E1, E2).
+    raw = decompressed(output)
+    assert b'EDIT_LAYER_HIDDEN' in raw and raw.count(b'/OC /L1 BDC') == 1, 'the refused page was changed'
+    assert b'/MCID' not in raw, 'marked content of the tagged page is written back now (E1 changed)'
+    return (f'{summary["rebuilt"]} pages rebuilt, {summary["visualEqual"]} equal, 1 refused (optional content), '
+            f'1 with a lost tiling pattern (detected), 1 with a shifted tiling pattern (seen by Poppler only); size {report["sizeInput"]:.0f} -> {report["sizeOutput"]:.0f} bytes '
+            f'({report["sizeRewrittenUnchanged"]:.0f} when only rewritten)')
+
+
 def main() -> int:
     global TOOL, WORK, FX, MANIFEST, ONLY
     # Details may contain any Unicode character (subscripts, arrows); a Windows console code page must not end the run.
@@ -1471,6 +1519,7 @@ def main() -> int:
     record('S03', 'review A1-C3: originals protected after a save', t_s03)
     record('S02', 'damaged, encrypted, signed, oversized', t_s02)
     record('P01', '60-page scan', t_p01)
+    record('E01', 'editing design, Phase 0: round trip of the page content editor without edits', t_edit_roundtrip)
 
     environment = {'platform': platform.platform(), 'python': platform.python_version(),
                    'tools': {t: bool(shutil.which(t)) for t in ('pdftotext', 'pdfimages', 'pdftoppm', 'pdfinfo', 'qpdf')}}

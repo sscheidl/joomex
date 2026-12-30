@@ -1,5 +1,18 @@
 # Changelog
 
+## Unreleased
+
+Editing design for 1.4.0, Phase 0 (measurement only; the application is unchanged):
+
+* Test tool: `edit-roundtrip` (every page taken apart by the engine's page content editor and written back without
+  an edit, compared with the original) and `fallback-fonts` (substitute fonts of the system and their embedding
+  permission). Fixture `edit-roundtrip.pdf`, export test E01.
+* `docs/EDITING_PHASE0.md`: results on the synthetic fixture. Confirmed: marked content is not written back, form
+  XObjects are flattened, tiling patterns with more than 512 tiles are dropped. New: tiling patterns are shifted and
+  the engine's own comparison does not see it (risk E7 in `docs/EDITING_DESIGN.md`). Embedded fonts and everyday PDFs
+  are not measured yet.
+* `docs/CODEX_REVIEW_1_3_0_EDITING.md`: review order for 1.3.0 as released and for the design with Phase 0.
+
 ## 1.3.0 – 2026-12-16
 
 Release of the test builds 1.3.0-rc.1 and rc.2 (details below), requested by the owner on 2026-12-16:

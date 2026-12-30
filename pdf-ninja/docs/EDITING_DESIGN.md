@@ -4,6 +4,9 @@ Status: **draft; owner's answers to the open questions of 2026-12-16 included (�
 are from reading the sources of PDF4QT 1.7.1.0 as built by PDF Ninja (`Pdf4QtLibCore`, source archive of
 1.3.0-rc.2); they are **NOT MEASURED** unless marked otherwise. Phase 0 measures them.
 
+**Phase 0, first part (2026-12-31):** `docs/EDITING_PHASE0.md` – E1, E2 and E3 confirmed on a synthetic fixture, new
+risk E7; embedded fonts and the owner's everyday PDFs are not measured yet.
+
 ## 1. Scope (owner's decisions of 2026-12-16)
 
 * **Documents:** ordinary digital PDFs as one receives them (exports from Word, LibreOffice and similar programs,
@@ -43,6 +46,7 @@ as it did for redaction.
 | E4 | The XObject dictionary of the original page is carried over. | A deleted image would stay in the file. → prune undrawn XObjects (`pruneUndrawnXObjects` exists). |
 | E5 | Fallback glyphs come from Windows system fonts; the engine does not look at the font's embedding permission (no `fsType` check in `pdfeditorfallbackfont.cpp`). A character missing in every substitute font becomes an empty glyph with an error message. | Rule R7. |
 | E6 | A text object is whatever the producer put into one `BT … ET`: a word, a line fragment or a whole paragraph. | Editing works per text object; a sentence across lines can be two objects. No reflow. |
+| E7 | **Measured in Phase 0:** the engine anchors the tiles of a tiling pattern at the filled path, not at the pattern origin, and draws the original the same way. | The rebuilt page (tiles as paths) is shifted for other viewers while the engine's own comparison calls it equal: the visual check of §6 cannot see it. → pages that paint with a tiling pattern are not editable until this is solved (proposed rule R8, `docs/EDITING_PHASE0.md` §3). |
 
 ## 3. Data model
 

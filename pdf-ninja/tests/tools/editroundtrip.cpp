@@ -1,0 +1,522 @@
+// PDF Ninja - measurements for the editing design (docs/EDITING_DESIGN.md, Phase 0). Test tool only, not shipped.
+// SPDX-License-Identifier: MIT
+#include "editroundtrip.h"
+
+#include "pdfengine.h"
+
+#include "pdfcms.h"
+#include "pdfconstants.h"
+#include "pdfdocument.h"
+#include "pdfdocumentbuilder.h"
+#include "pdfdocumentwriter.h"
+#include "pdfexception.h"
+#include "pdffont.h"
+#include "pdfoptionalcontent.h"
+#include "pdfpage.h"
+#include "pdfpagecontenteditorcontentstreambuilder.h"
+#include "pdfpagecontenteditorprocessor.h"
+#include "pdfstreamfilters.h"
+
+#include <QBuffer>
+#include <QFile>
+#include <QFileInfo>
+#include <QFont>
+#include <QImage>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QRawFont>
+#include <QTextStream>
+
+#include <cmath>
+#include <set>
+
+namespace pdfninja
+{
+
+namespace
+{
+
+/// Resolution of the visual check (design, section 6).
+constexpr double checkDpi = 150.0;
+/// A pixel counts as different when one channel differs by more than this (antialiasing of re-encoded paths).
+constexpr int channelTolerance = 32;
+
+int failWith(const QString& message)
+{
+    QTextStream(stderr) << message << Qt::endl;
+    return 2;
+}
+
+void print(const QJsonObject& object)
+{
+    QTextStream(stdout) << QJsonDocument(object).toJson(QJsonDocument::Compact) << Qt::endl;
+}
+
+/// What the content processors need besides the document.
+struct EngineCaches
+{
+    explicit EngineCaches(const pdf::PDFDocument* document) :
+        mutableDocument(const_cast<pdf::PDFDocument*>(document)),   // as in PageDrawContext: never changed
+        fontCache(pdf::DEFAULT_FONT_CACHE_LIMIT, pdf::DEFAULT_REALIZED_FONT_CACHE_LIMIT),
+        optionalContent(document, pdf::OCUsage::View, nullptr),
+        cmsManager(nullptr)
+    {
+        pdf::PDFModifiedDocument modified(mutableDocument, &optionalContent);
+        fontCache.setDocument(modified);
+        iccProfileCache.setDocument(modified);
+        cmsManager.setDocument(mutableDocument);
+    }
+
+    pdf::PDFDocument* mutableDocument;
+    pdf::PDFFontCache fontCache;
+    pdf::PDFICCProfileCache iccProfileCache;
+    pdf::PDFOptionalContentActivity optionalContent;
+    pdf::PDFCMSManager cmsManager;
+};
+
+/// Rule R3: does the content of the page (its resources and those of its form XObjects) refer to optional content?
+bool usesOptionalContent(const pdf::PDFDocument* document, const pdf::PDFObject& resourcesObject,
+                         std::set<pdf::PDFObjectReference>& visited, int depth)
+{
+    const pdf::PDFDictionary* resources = document->getDictionaryFromObject(resourcesObject);
+    if (!resources || depth > 16)
+    {
+        return false;
+    }
+    if (const pdf::PDFDictionary* properties = document->getDictionaryFromObject(resources->get("Properties")))
+    {
+        for (size_t i = 0; i < properties->getCount(); ++i)
+        {
+            if (const pdf::PDFDictionary* entry = document->getDictionaryFromObject(properties->getValue(i)))
+            {
+                const pdf::PDFObject& type = document->getObject(entry->get("Type"));
+                if (type.isName() && (type.getString() == "OCG" || type.getString() == "OCMD"))
+                {
+                    return true;
+                }
+            }
+        }
+    }
+    if (const pdf::PDFDictionary* xobjects = document->getDictionaryFromObject(resources->get("XObject")))
+    {
+        for (size_t i = 0; i < xobjects->getCount(); ++i)
+        {
+            const pdf::PDFObject& value = xobjects->getValue(i);
+            if (value.isReference() && !visited.insert(value.getReference()).second)
+            {
+                continue;
+            }
+            const pdf::PDFObject& object = document->getObject(value);
+            if (!object.isStream())
+            {
+                continue;
+            }
+            const pdf::PDFDictionary* dictionary = object.getStream()->getDictionary();
+            if (dictionary->hasKey("OC") ||
+                (dictionary->hasKey("Resources") && usesOptionalContent(document, dictionary->get("Resources"), visited, depth + 1)))
+            {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
+bool isInvisibleMode(pdf::TextRenderingMode mode)
+{
+    return mode == pdf::TextRenderingMode::Invisible || mode == pdf::TextRenderingMode::Clip;
+}
+
+/// Rule R2: a text element with invisible text (rendering mode 3 or 7), at its start or after a state change.
+bool hasInvisibleText(const pdf::PDFEditedPageContentElementText* text)
+{
+    if (isInvisibleMode(text->getState().getTextRenderingMode()))
+    {
+        return true;
+    }
+    for (const pdf::PDFEditedPageContentElementText::Item& item : text->getItems())
+    {
+        if (item.isUpdateGraphicState && isInvisibleMode(item.state.getTextRenderingMode()))
+        {
+            return true;
+        }
+    }
+    return false;
+}
+
+struct Decomposition
+{
+    pdf::PDFEditedPageContent content;
+    QStringList errors;
+    QStringList signature;  ///< one line per element: type, bounding box, text markup
+};
+
+QString describe(const pdf::PDFRenderError& error)
+{
+    return error.message;
+}
+
+Decomposition decompose(const pdf::PDFDocument* document, EngineCaches& caches, size_t pageIndex)
+{
+    Decomposition result;
+    const pdf::PDFPage* page = document->getCatalog()->getPage(pageIndex);
+    const pdf::PDFCMSPointer cms = caches.cmsManager.getCurrentCMS();
+    pdf::PDFPageContentEditorProcessor processor(page, document, &caches.fontCache, &caches.iccProfileCache, cms.data(),
+                                                 &caches.optionalContent, QTransform(), pdf::PDFMeshQualitySettings());
+    for (const pdf::PDFRenderError& error : processor.processContents())
+    {
+        const QString text = describe(error);
+        if (!text.isEmpty() && !result.errors.contains(text))
+        {
+            result.errors.append(text);
+        }
+    }
+    result.content = processor.takeEditedPageContent();
+    for (size_t i = 0; i < result.content.getElementCount(); ++i)
+    {
+        const pdf::PDFEditedPageContentElement* element = result.content.getElement(i);
+        const QRectF box = element->getTransform().mapRect(element->getBoundingBox());
+        QString line = QStringLiteral("%1 %2 %3 %4 %5")
+                           .arg(int(element->getType()))
+                           .arg(box.left(), 0, 'f', 2)
+                           .arg(box.top(), 0, 'f', 2)
+                           .arg(box.right(), 0, 'f', 2)
+                           .arg(box.bottom(), 0, 'f', 2);
+        if (const pdf::PDFEditedPageContentElementText* text = element->asText())
+        {
+            line += QLatin1Char(' ') + text->getItemsAsText();
+        }
+        result.signature.append(line);
+    }
+    return result;
+}
+
+/// Writes the elements back and replaces /Contents and the regenerated resource categories of the page (the way
+/// the editor of the engine does it). Returns the errors of the content stream builder.
+QStringList rebuildPage(const pdf::PDFDocument* document, EngineCaches& caches, const pdf::PDFPage* page,
+                        const pdf::PDFEditedPageContent& content, pdf::PDFDocumentBuilder& builder)
+{
+    pdf::PDFPageContentEditorContentStreamBuilder stream(caches.mutableDocument);
+    stream.setFontDictionary(content.getFontDictionary());
+    stream.setXObjectDictionary(content.getXObjectDictionary());
+    stream.setGraphicStateDictionary(content.getGraphicStateDictionary());
+    stream.setShadingDictionary(content.getShadingDictionary());
+    for (size_t i = 0; i < content.getElementCount(); ++i)
+    {
+        stream.writeEditedElement(content.getElement(i));
+    }
+    const QStringList errors = stream.getErrors();
+
+    pdf::PDFDictionaryBuilder fonts = stream.getFontDictionary();
+    pdf::PDFDictionaryBuilder xobjects = stream.getXObjectDictionary();
+    pdf::PDFDictionaryBuilder graphicStates = stream.getGraphicStateDictionary();
+    pdf::PDFDictionaryBuilder shadings = stream.getShadingDictionary();
+    builder.replaceObjectsByReferences(fonts);
+    builder.replaceObjectsByReferences(xobjects);
+    builder.replaceObjectsByReferences(graphicStates);
+    builder.replaceObjectsByReferences(shadings);
+
+    QByteArray compressed = pdf::PDFFlateDecodeFilter::compress(stream.getOutputContent());
+    pdf::PDFDictionaryBuilder contentDictionary;
+    contentDictionary.setEntry(pdf::PDFInplaceOrMemoryString("Length"), pdf::PDFObject::createInteger(compressed.size()));
+    contentDictionary.setEntry(pdf::PDFInplaceOrMemoryString("Filter"), pdf::PDFObject::createName("FlateDecode"));
+    const pdf::PDFObjectReference contentReference =
+        builder.addObject(pdf::PDFObject::createStream(pdf::PDFStream(std::move(contentDictionary), std::move(compressed))));
+
+    // The resources of the page (possibly inherited) stay, only the regenerated categories are replaced.
+    pdf::PDFDictionaryBuilder resources;
+    if (const pdf::PDFDictionary* current = document->getDictionaryFromObject(page->getResources()))
+    {
+        resources = pdf::PDFDictionaryBuilder(*current);
+    }
+    auto setCategory = [&resources](const char* key, const pdf::PDFDictionaryBuilder& dictionary)
+    {
+        if (!dictionary.isEmpty())
+        {
+            resources.setEntry(pdf::PDFInplaceOrMemoryString(key), pdf::PDFObject::createDictionary(dictionary));
+        }
+    };
+    setCategory("Font", fonts);
+    setCategory("XObject", xobjects);
+    setCategory("ExtGState", graphicStates);
+    setCategory("Shading", shadings);
+
+    const pdf::PDFObject pageObject = builder.getObjectByReference(page->getPageReference());
+    if (pageObject.isDictionary())
+    {
+        pdf::PDFDictionaryBuilder pageDictionary(*pageObject.getDictionary());
+        pageDictionary.setEntry(pdf::PDFInplaceOrMemoryString("Resources"), pdf::PDFObject::createDictionary(std::move(resources)));
+        pageDictionary.setEntry(pdf::PDFInplaceOrMemoryString("Contents"), pdf::PDFObject::createReference(contentReference));
+        builder.setObject(page->getPageReference(), pdf::PDFObject::createDictionary(std::move(pageDictionary)));
+    }
+    return errors;
+}
+
+QImage renderForCheck(PageDrawContext& context, const PageGeometry& geometry, int pageIndex, QStringList* errors)
+{
+    const QSizeF points = geometry.displaySizePoints(geometry.baseQuarter);
+    const QSize size(qMax(1, int(std::lround(points.width() * checkDpi / 72.0))),
+                     qMax(1, int(std::lround(points.height() * checkDpi / 72.0))));
+    return context.render(pageIndex, geometry, geometry.baseQuarter, size, errors);
+}
+
+QJsonObject compareImages(const QImage& a, const QImage& b)
+{
+    if (a.isNull() || b.isNull() || a.size() != b.size())
+    {
+        return QJsonObject{ { "comparable", false } };
+    }
+    qint64 different = 0;
+    qint64 sum = 0;
+    int maximum = 0;
+    for (int y = 0; y < a.height(); ++y)
+    {
+        const QRgb* lineA = reinterpret_cast<const QRgb*>(a.constScanLine(y));
+        const QRgb* lineB = reinterpret_cast<const QRgb*>(b.constScanLine(y));
+        for (int x = 0; x < a.width(); ++x)
+        {
+            const int d = qMax(qAbs(qRed(lineA[x]) - qRed(lineB[x])),
+                               qMax(qAbs(qGreen(lineA[x]) - qGreen(lineB[x])), qAbs(qBlue(lineA[x]) - qBlue(lineB[x]))));
+            maximum = qMax(maximum, d);
+            sum += d;
+            different += d > channelTolerance ? 1 : 0;
+        }
+    }
+    const qint64 pixels = qint64(a.width()) * a.height();
+    return QJsonObject{ { "comparable", true },
+                        { "pixels", double(pixels) },
+                        { "differentPixels", double(different) },
+                        { "maxDifference", maximum },
+                        { "meanDifference", pixels ? double(sum) / double(pixels) : 0.0 } };
+}
+
+QByteArray writeToMemory(const pdf::PDFDocument& document, QString* error)
+{
+    QBuffer buffer;
+    buffer.open(QIODevice::WriteOnly);
+    pdf::PDFDocumentWriter writer(nullptr);
+    const pdf::PDFOperationResult result = writer.write(&buffer, &document);
+    if (!result)
+    {
+        *error = result.getErrorMessage();
+        return QByteArray();
+    }
+    return buffer.data();
+}
+
+} // namespace
+
+int runEditRoundtrip(const QStringList& arguments)
+{
+    if (arguments.size() != 4)
+    {
+        return failWith(QStringLiteral("usage: pdf-ninja-testtool edit-roundtrip <in.pdf> <out.pdf>"));
+    }
+    LoadResult loaded = loadPdfFile(arguments[2], [](QString*) { return false; });
+    if (loaded.status != LoadResult::Status::Ok)
+    {
+        return failWith(arguments[2] + QStringLiteral(": ") + loaded.errorMessage);
+    }
+    const SourceDocument& source = loaded.source;
+    if (source.encrypted)
+    {
+        // Rule R6.
+        print(QJsonObject{ { "refused", QStringLiteral("encrypted") }, { "pages", int(source.pages.size()) } });
+        return 0;
+    }
+    const pdf::PDFDocument* document = source.document.get();
+    EngineCaches caches(document);
+    pdf::PDFDocumentBuilder builder(document);
+
+    const size_t pageCount = document->getCatalog()->getPageCount();
+    std::vector<QJsonObject> reports(pageCount);
+    std::vector<bool> rebuilt(pageCount, false);
+    for (size_t index = 0; index < pageCount; ++index)
+    {
+        QJsonObject& report = reports[index];
+        report.insert("page", int(index) + 1);
+        const pdf::PDFPage* page = document->getCatalog()->getPage(index);
+        std::set<pdf::PDFObjectReference> visited;
+        const bool optional = usesOptionalContent(document, page->getResources(), visited, 0);
+        const pdf::PDFDictionary* pageDictionary =
+            document->getDictionaryFromObject(pdf::PDFObject::createReference(page->getPageReference()));
+        report.insert("optionalContent", optional);
+        report.insert("tagged", pageDictionary && pageDictionary->hasKey("StructParents"));
+        try
+        {
+            const Decomposition first = decompose(document, caches, index);
+            const Decomposition second = decompose(document, caches, index);
+            int counts[4] = { 0, 0, 0, 0 };
+            int invisible = 0;
+            for (size_t i = 0; i < first.content.getElementCount(); ++i)
+            {
+                const pdf::PDFEditedPageContentElement* element = first.content.getElement(i);
+                ++counts[qBound(0, int(element->getType()), 3)];
+                invisible += element->asText() && hasInvisibleText(element->asText()) ? 1 : 0;
+            }
+            report.insert("elements", QJsonObject{ { "path", counts[int(pdf::PDFEditedPageContentElement::Type::Path)] },
+                                                   { "text", counts[int(pdf::PDFEditedPageContentElement::Type::Text)] },
+                                                   { "image", counts[int(pdf::PDFEditedPageContentElement::Type::Image)] },
+                                                   { "shading", counts[int(pdf::PDFEditedPageContentElement::Type::Shading)] } });
+            report.insert("invisibleTextElements", invisible);
+            report.insert("stableDecomposition", first.signature == second.signature);
+            report.insert("processErrors", QJsonArray::fromStringList(first.errors));
+            if (optional)
+            {
+                report.insert("refused", QStringLiteral("optional content (R3)"));
+                continue;
+            }
+            report.insert("builderErrors", QJsonArray::fromStringList(rebuildPage(document, caches, page, first.content, builder)));
+            rebuilt[index] = true;
+        }
+        catch (const pdf::PDFException& exception)
+        {
+            report.insert("exception", exception.getMessage());
+        }
+        catch (const std::exception& exception)
+        {
+            report.insert("exception", QString::fromLocal8Bit(exception.what()));
+        }
+    }
+
+    QString error;
+    const QByteArray rewritten = writeToMemory(*document, &error);    // the writer alone, as the size baseline
+    const pdf::PDFDocument result = builder.build();
+    const QByteArray output = error.isEmpty() ? writeToMemory(result, &error) : QByteArray();
+    if (!error.isEmpty())
+    {
+        return failWith(QStringLiteral("cannot write the document: ") + error);
+    }
+    QFile file(arguments[3]);
+    if (!file.open(QIODevice::WriteOnly) || file.write(output) != output.size())
+    {
+        return failWith(QStringLiteral("cannot write ") + arguments[3]);
+    }
+    file.close();
+
+    LoadResult reopened = loadPdfFile(arguments[3], [](QString*) { return false; });
+    if (reopened.status != LoadResult::Status::Ok)
+    {
+        return failWith(QStringLiteral("the written file cannot be opened: ") + reopened.errorMessage);
+    }
+    const bool samePages = reopened.source.pages.size() == source.pages.size();
+    PageDrawContext before(source.document);
+    PageDrawContext after(reopened.source.document);
+    int pagesRebuilt = 0;
+    int pagesEqual = 0;
+    int pagesTextEqual = 0;
+    int pagesRefused = 0;
+    int pagesWithBuilderErrors = 0;
+    int pagesUnstable = 0;
+    int pagesFailed = 0;
+    QJsonArray pages;
+    for (size_t index = 0; index < pageCount; ++index)
+    {
+        QJsonObject& report = reports[index];
+        pagesRefused += report.contains("refused") ? 1 : 0;
+        pagesFailed += report.contains("exception") ? 1 : 0;
+        pagesUnstable += report.contains("stableDecomposition") && !report.value("stableDecomposition").toBool() ? 1 : 0;
+        if (rebuilt[index] && samePages)
+        {
+            ++pagesRebuilt;
+            pagesWithBuilderErrors += report.value("builderErrors").toArray().isEmpty() ? 0 : 1;
+            QStringList renderErrors;
+            const QImage a = renderForCheck(before, source.pages[index], int(index), nullptr);
+            const QImage b = renderForCheck(after, reopened.source.pages[index], int(index), &renderErrors);
+            const QJsonObject visual = compareImages(a, b);
+            const bool textEqual = before.extractText(int(index)) == after.extractText(int(index));
+            const bool equal = visual.value("comparable").toBool() && visual.value("differentPixels").toDouble() == 0.0;
+            report.insert("visual", visual);
+            report.insert("visualEqual", equal);
+            report.insert("textEqual", textEqual);
+            report.insert("renderErrorsAfter", QJsonArray::fromStringList(renderErrors));
+            pagesEqual += equal ? 1 : 0;
+            pagesTextEqual += textEqual ? 1 : 0;
+        }
+        pages.append(report);
+    }
+    print(QJsonObject{ { "pages", pages },
+                       { "checkDpi", checkDpi },
+                       { "channelTolerance", channelTolerance },
+                       { "sizeInput", double(QFileInfo(arguments[2]).size()) },
+                       { "sizeRewrittenUnchanged", double(rewritten.size()) },
+                       { "sizeOutput", double(output.size()) },
+                       { "summary", QJsonObject{ { "pages", int(pageCount) },
+                                                 { "refused", pagesRefused },
+                                                 { "failed", pagesFailed },
+                                                 { "rebuilt", pagesRebuilt },
+                                                 { "visualEqual", pagesEqual },
+                                                 { "textEqual", pagesTextEqual },
+                                                 { "withBuilderErrors", pagesWithBuilderErrors },
+                                                 { "unstableDecomposition", pagesUnstable } } } });
+    return 0;
+}
+
+int runFallbackFonts(const QStringList& arguments)
+{
+    if (arguments.size() != 3)
+    {
+        return failWith(QStringLiteral("usage: pdf-ninja-testtool fallback-fonts <characters>"));
+    }
+    const QList<uint> codePoints = arguments[2].toUcs4();
+
+    // The requests of PDFEditorFallbackFontManager: a font like the one of the document (here: only the style
+    // hint, as for a font the system does not have), then its cascade.
+    struct Request
+    {
+        QString name;
+        QFont font;
+    };
+    QList<Request> requests;
+    auto withHint = [](QFont::StyleHint hint)
+    {
+        QFont font;
+        font.setStyleHint(hint);
+        return font;
+    };
+    requests.append({ QStringLiteral("like a sans serif font"), withHint(QFont::SansSerif) });
+    requests.append({ QStringLiteral("like a serif font"), withHint(QFont::Serif) });
+    requests.append({ QStringLiteral("like a fixed pitch font"), withHint(QFont::Monospace) });
+    requests.append({ QStringLiteral("cascade: default font"), QFont() });
+    requests.append({ QStringLiteral("cascade: Segoe UI Symbol"), QFont(QStringLiteral("Segoe UI Symbol")) });
+    requests.append({ QStringLiteral("cascade: Segoe UI Emoji"), QFont(QStringLiteral("Segoe UI Emoji")) });
+
+    QJsonArray fonts;
+    for (Request& request : requests)
+    {
+        request.font.setPixelSize(1000);
+        const QRawFont raw = QRawFont::fromFont(request.font);
+        QJsonObject entry{ { "request", request.name }, { "valid", raw.isValid() } };
+        if (raw.isValid())
+        {
+            entry.insert("family", raw.familyName());
+            entry.insert("style", raw.styleName());
+            // OpenType OS/2 table: version (2 bytes), xAvgCharWidth, usWeightClass, usWidthClass, fsType at offset 8.
+            const QByteArray os2 = raw.fontTable("OS/2");
+            if (os2.size() >= 10)
+            {
+                const int fsType = (quint8(os2[8]) << 8) | quint8(os2[9]);
+                entry.insert("fsType", fsType);
+                // Rule R7: not "Restricted License embedding" (bit 1), not "Bitmap embedding only" (bit 9).
+                entry.insert("embeddingPermitted", (fsType & 0x0002) == 0 && (fsType & 0x0200) == 0);
+            }
+            else
+            {
+                entry.insert("fsType", QJsonValue());
+                entry.insert("embeddingPermitted", false);
+            }
+            QJsonObject has;
+            for (uint codePoint : codePoints)
+            {
+                has.insert(QStringLiteral("U+%1").arg(codePoint, 4, 16, QLatin1Char('0')).toUpper(), raw.supportsCharacter(codePoint));
+            }
+            entry.insert("characters", has);
+        }
+        fonts.append(entry);
+    }
+    print(QJsonObject{ { "fonts", fonts } });
+    return 0;
+}
+
+} // namespace pdfninja

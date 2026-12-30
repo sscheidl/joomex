@@ -771,6 +771,67 @@ A1_FIXTURES = (a1_links, a1_destinations, a1_fields, a1_comments, a1_structure, 
                a1_object_streams, a1_metadata, a1_javascript, a1_page_data)
 
 
+def make_edit_roundtrip(out: Path, manifest: dict) -> None:
+    """Editing design, Phase 0 (docs/EDITING_DESIGN.md): one page per kind of content the page content editor of the
+    engine has to take apart and write back. 1: text in a standard font, vectors, a clip path, an image, a form
+    XObject; 2: a tiling pattern with few tiles; 3: a tiling pattern with more than 512 tiles (risk E3); 4: optional
+    content (rule R3: refused); 5: a tagged page with marked content (rule R4); 6: an image with invisible text over
+    it, like a scan with an OCR layer (rule R2); 7: an axial shading and a transparent shape."""
+    pdf = PDF()
+    catalog, pages_ref = pdf.reserve(), pdf.reserve()
+    font = helvetica(pdf)
+    bold = pdf.add(b'<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>')
+    pixels = bytes(v for y in range(16) for x in range(16) for v in ((x * 16) % 256, (y * 16) % 256, 128))
+    image = pdf.add(PDF.stream(b'/Type /XObject /Subtype /Image /Width 16 /Height 16 /ColorSpace /DeviceRGB /BitsPerComponent 8', pixels))
+    form = pdf.add(PDF.stream(b'/Type /XObject /Subtype /Form /BBox [0 0 300 40] /Resources << /Font << /F1 %d 0 R >> >>' % font,
+                              b'BT /F1 12 Tf 5 15 Td (EDIT_FORM_TEXT) Tj ET 0 0 1 RG 2 w 0 0 300 40 re S'))
+
+    def tiling(step: int) -> int:
+        return pdf.add(PDF.stream(f'/Type /Pattern /PatternType 1 /PaintType 1 /TilingType 1 /BBox [0 0 {step} {step}] '
+                                  f'/XStep {step} /YStep {step} /Resources << >>'.encode(),
+                                  f'0.2 0.5 0.8 rg 0 0 {step / 2} {step / 2} re f'.encode()))
+
+    shading = pdf.add(b'<< /ShadingType 2 /ColorSpace /DeviceRGB /Coords [72 0 400 0] '
+                      b'/Function << /FunctionType 2 /Domain [0 1] /C0 [1 0.9 0.2] /C1 [0.1 0.3 0.8] /N 1 >> /Extend [true true] >>')
+    half = pdf.add(b'<< /Type /ExtGState /ca 0.5 /CA 0.5 >>')
+    layer = pdf.add(b'<< /Type /OCG /Name (EDIT_HIDDEN_LAYER) >>')
+    fonts = f'/Font << /F1 {font} 0 R /F2 {bold} 0 R >>'
+    pattern_page = 'BT /F1 14 Tf 72 760 Td (EDIT_PATTERN_{}) Tj ET\n/Pattern cs /P1 scn 72 300 400 400 re f\n'
+    bodies = [
+        ('BT /F1 14 Tf 72 760 Td (EDIT_TEXT_ONE) Tj 0 -24 Td /F2 14 Tf (EDIT_TEXT_BOLD) Tj ET\n'
+         'BT /F1 11 Tf 72 700 Td [(EDIT_KERNED) -250 (WORDS)] TJ ET\n'
+         '1 0 0 rg 300 300 120 80 re f 0 0 0 RG 3 w [6 3] 0 d 72 260 m 500 220 l S [] 0 d\n'
+         '0 0.6 0 rg 100 150 m 160 230 220 70 280 150 c f\n'
+         'q 72 440 100 100 re W n 0.9 0.9 0.2 rg 60 430 200 60 re f Q\n'
+         'q 96 0 0 96 400 560 cm /Im1 Do Q\n'
+         'q 1 0 0 1 72 600 cm /Fx Do Q\n',
+         f'{fonts} /XObject << /Im1 {image} 0 R /Fx {form} 0 R >>', ''),
+        (pattern_page.format('FEW'), f'{fonts} /Pattern << /P1 {tiling(40)} 0 R >>', ''),
+        (pattern_page.format('MANY'), f'{fonts} /Pattern << /P1 {tiling(8)} 0 R >>', ''),
+        ('BT /F1 14 Tf 72 760 Td (EDIT_LAYER_VISIBLE) Tj ET\n/OC /L1 BDC BT /F1 14 Tf 72 700 Td (EDIT_LAYER_HIDDEN) Tj ET EMC\n',
+         f'{fonts} /Properties << /L1 {layer} 0 R >>', ''),
+        ('/P << /MCID 0 >> BDC BT /F1 14 Tf 72 760 Td (EDIT_TAGGED_PARAGRAPH) Tj ET EMC\n', fonts, ' /StructParents 0'),
+        ('q 451 0 0 451 72 300 cm /Im1 Do Q\nBT 3 Tr /F1 20 Tf 80 500 Td (EDIT_INVISIBLE_LAYER) Tj ET\n',
+         f'{fonts} /XObject << /Im1 {image} 0 R >>', ''),
+        ('BT /F1 14 Tf 72 760 Td (EDIT_SHADING) Tj ET\nq 72 500 328 150 re W n /Sh1 sh Q\n'
+         '0 0 1 rg 100 200 200 150 re f /G1 gs 1 0 0 rg 200 150 200 150 re f\n',
+         f'{fonts} /Shading << /Sh1 {shading} 0 R >> /ExtGState << /G1 {half} 0 R >>', ''),
+    ]
+    refs = [pdf.reserve() for _ in bodies]
+    for ref, (body, resources, extra) in zip(refs, bodies):
+        content = pdf.add(PDF.stream(b'', body.encode()))
+        pdf.set(ref, f'<< /Type /Page /Parent {pages_ref} 0 R /MediaBox [0 0 {A4[0]} {A4[1]}] /Resources << {resources} >> '
+                     f'/Contents {content} 0 R{extra} >>'.encode())
+    page_tree(pdf, refs, pages_ref)
+    element = pdf.reserve()
+    struct = pdf.add(f'<< /Type /StructTreeRoot /K [{element} 0 R] /ParentTree << /Nums [0 [{element} 0 R]] >> >>'.encode())
+    pdf.set(element, f'<< /Type /StructElem /S /P /P {struct} 0 R /Pg {refs[4]} 0 R /K 0 >>'.encode())
+    pdf.set(catalog, f'<< /Type /Catalog /Pages {pages_ref} 0 R /MarkInfo << /Marked true >> /StructTreeRoot {struct} 0 R '
+                     f'/OCProperties << /OCGs [{layer} 0 R] /D << /OFF [{layer} 0 R] >> >> >>'.encode())
+    (out / 'edit-roundtrip.pdf').write_bytes(pdf.serialize(catalog))
+    manifest['edit-roundtrip.pdf'] = {'pages': [{'markers': {}} for _ in bodies], 'secrets': []}
+
+
 def make_signed(out: Path, manifest: dict) -> None:
     """A document with a signature dictionary (/ByteRange); the signature itself is not valid - only for detection."""
     pdf = PDF()
@@ -811,6 +872,7 @@ def main() -> int:
         make(out, manifest)
     make_signed(out, manifest)
     make_broken(out, manifest)
+    make_edit_roundtrip(out, manifest)
     make_scans(out, 'scan-60.pdf', 60, ocr=True, manifest=manifest)
     (out / 'fixtures.json').write_text(json.dumps(manifest, indent=1))
     return 0
