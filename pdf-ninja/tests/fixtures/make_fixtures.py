@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import json
 import random
+import struct
 import sys
 import zlib
 from pathlib import Path
@@ -771,12 +772,84 @@ A1_FIXTURES = (a1_links, a1_destinations, a1_fields, a1_comments, a1_structure, 
                a1_object_streams, a1_metadata, a1_javascript, a1_page_data)
 
 
+EDIT_FONT_CHARS = ' 0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ_abcdefghijklmnopqrstuvwxyz'
+
+
+def synthetic_truetype(chars: str = EDIT_FONT_CHARS) -> tuple[bytes, dict[str, int]]:
+    """A small TrueType font made here (no font file in the repository): glyph 0 is .notdef, then one glyph per
+    character of \\p chars in the given (ascending) order. Every glyph is one rectangle whose size depends on the
+    character, the space is empty; all advances are 600/1000 em. Returns the font and the glyph index of each
+    character. Tables: cmap (Windows Unicode, format 4), glyf, head, hhea, hmtx, loca, maxp, name, post."""
+    assert list(chars) == sorted(chars)
+    gids = {c: i + 1 for i, c in enumerate(chars)}
+    boxes = [(50, 0, 550, 700)] + [None if c == ' ' else (60, 0, 60 + 200 + (ord(c) % 5) * 60, 250 + (ord(c) % 7) * 70) for c in chars]
+    glyf, loca = b'', [0]
+    for box in boxes:
+        if box:
+            x0, y0, x1, y1 = box
+            points = [(x0, y0), (x0, y1), (x1, y1), (x1, y0)]
+            data = struct.pack('>hhhhh', 1, x0, y0, x1, y1) + struct.pack('>HH', 3, 0) + bytes([1, 1, 1, 1])
+            previous = (0, 0)
+            xs, ys = b'', b''
+            for point in points:
+                xs += struct.pack('>h', point[0] - previous[0])
+                ys += struct.pack('>h', point[1] - previous[1])
+                previous = point
+            data += xs + ys
+            glyf += data + b'\0' * (-len(data) % 4)
+        loca.append(len(glyf))
+    count = len(boxes)
+    present = [b for b in boxes if b]
+    bbox = (min(b[0] for b in present), 0, max(b[2] for b in present), max(b[3] for b in present))
+    head = struct.pack('>IIIIHHQQhhhhHHhhh', 0x00010000, 0x00010000, 0, 0x5F0F3CF5, 0x000B, 1000, 0, 0, *bbox, 0, 8, 2, 0, 0)
+    hhea = struct.pack('>IhhhHhhhhhhhhhhhH', 0x00010000, 800, -200, 0, 600, 50, 50, bbox[2], 1, 0, 0, 0, 0, 0, 0, 0, count)
+    maxp = struct.pack('>IHHHHHHHHHHHHHH', 0x00010000, count, 4, 1, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0)
+    hmtx = b''.join(struct.pack('>Hh', 600, b[0] if b else 0) for b in boxes)
+    loca_table = b''.join(struct.pack('>H', offset // 2) for offset in loca)
+    post = struct.pack('>IIhhIIIII', 0x00030000, 0, -100, 50, 1, 0, 0, 0, 0)
+    name = struct.pack('>HHH', 0, 0, 6)
+    runs: list[list[int]] = []
+    for c in chars:
+        code = ord(c)
+        if runs and runs[-1][1] == code - 1:
+            runs[-1][1] = code
+        else:
+            runs.append([code, code, gids[c]])
+    segments = [(start, end, (gid - start) % 65536) for start, end, gid in runs] + [(0xFFFF, 0xFFFF, 1)]
+    n = len(segments)
+    search = 2 * (1 << (n.bit_length() - 1))
+    subtable = (struct.pack('>HHHH', n * 2, search, n.bit_length() - 1, n * 2 - search)
+                + b''.join(struct.pack('>H', e) for _, e, _ in segments) + b'\0\0'
+                + b''.join(struct.pack('>H', st) for st, _, _ in segments)
+                + b''.join(struct.pack('>H', d) for _, _, d in segments) + b'\0\0' * n)
+    cmap = struct.pack('>HHHHI', 0, 1, 3, 1, 12) + struct.pack('>HHH', 4, len(subtable) + 6, 0) + subtable
+    tables = {b'cmap': cmap, b'glyf': glyf, b'head': head, b'hhea': hhea, b'hmtx': hmtx, b'loca': loca_table,
+              b'maxp': maxp, b'name': name, b'post': post}
+
+    def checksum(data: bytes) -> int:
+        data += b'\0' * (-len(data) % 4)
+        return sum(struct.unpack(f'>{len(data) // 4}I', data)) & 0xFFFFFFFF
+
+    k = len(tables)
+    search = 16 * (1 << (k.bit_length() - 1))
+    directory = struct.pack('>IHHHH', 0x00010000, k, search, k.bit_length() - 1, k * 16 - search)
+    offset = 12 + 16 * k
+    body = b''
+    for tag in sorted(tables):
+        data = tables[tag]
+        directory += tag + struct.pack('>III', checksum(data), offset + len(body), len(data))
+        body += data + b'\0' * (-len(data) % 4)
+    return directory + body, gids
+
+
 def make_edit_roundtrip(out: Path, manifest: dict) -> None:
     """Editing design, Phase 0 (docs/EDITING_DESIGN.md): one page per kind of content the page content editor of the
     engine has to take apart and write back. 1: text in a standard font, vectors, a clip path, an image, a form
     XObject; 2: a tiling pattern with few tiles; 3: a tiling pattern with more than 512 tiles (risk E3); 4: optional
     content (rule R3: refused); 5: a tagged page with marked content (rule R4); 6: an image with invisible text over
-    it, like a scan with an OCR layer (rule R2); 7: an axial shading and a transparent shape."""
+    it, like a scan with an OCR layer (rule R2); 7: an axial shading and a transparent shape; 8: an embedded TrueType
+    font as a simple font (WinAnsiEncoding), as word processors write it; 9: the same font program as a composite font
+    (Type 0, Identity-H, /ToUnicode)."""
     pdf = PDF()
     catalog, pages_ref = pdf.reserve(), pdf.reserve()
     font = helvetica(pdf)
@@ -796,6 +869,29 @@ def make_edit_roundtrip(out: Path, manifest: dict) -> None:
     half = pdf.add(b'<< /Type /ExtGState /ca 0.5 /CA 0.5 >>')
     layer = pdf.add(b'<< /Type /OCG /Name (EDIT_HIDDEN_LAYER) >>')
     fonts = f'/Font << /F1 {font} 0 R /F2 {bold} 0 R >>'
+    program, gids = synthetic_truetype()
+    font_file = pdf.add(PDF.stream(f'/Length1 {len(program)}'.encode(), program))
+
+    def descriptor(name: str, flags: int) -> int:
+        return pdf.add(f'<< /Type /FontDescriptor /FontName /{name} /Flags {flags} /FontBBox [50 0 550 700] /ItalicAngle 0 '
+                       f'/Ascent 800 /Descent -200 /CapHeight 700 /StemV 80 /FontFile2 {font_file} 0 R >>'.encode())
+
+    simple = pdf.add(f'<< /Type /Font /Subtype /TrueType /BaseFont /AAAAAA+NinjaTest /FirstChar 32 /LastChar 122 '
+                     f'/Widths [{" ".join(["600"] * 91)}] /Encoding /WinAnsiEncoding '
+                     f'/FontDescriptor {descriptor("AAAAAA+NinjaTest", 32)} 0 R >>'.encode())
+    to_unicode = ('/CIDInit /ProcSet findresource begin 12 dict begin begincmap /CMapName /NinjaTest def /CMapType 2 def\n'
+                  '1 begincodespacerange <0000> <FFFF> endcodespacerange\n'
+                  f'{len(gids)} beginbfchar\n' + ''.join(f'<{g:04X}> <{ord(c):04X}>\n' for c, g in gids.items())
+                  + 'endbfchar endcmap CMapName currentdict /CMap defineresource pop end end\n')
+    descendant = pdf.add(f'<< /Type /Font /Subtype /CIDFontType2 /BaseFont /AAAAAB+NinjaTest /CIDToGIDMap /Identity /DW 600 '
+                         f'/CIDSystemInfo << /Registry (Adobe) /Ordering (Identity) /Supplement 0 >> '
+                         f'/FontDescriptor {descriptor("AAAAAB+NinjaTest", 4)} 0 R >>'.encode())
+    composite = pdf.add(f'<< /Type /Font /Subtype /Type0 /BaseFont /AAAAAB+NinjaTest /Encoding /Identity-H '
+                        f'/DescendantFonts [{descendant} 0 R] /ToUnicode {pdf.add(PDF.stream(b"", to_unicode.encode()))} 0 R >>'.encode())
+
+    def cid_text(text: str) -> str:
+        return '<' + ''.join(f'{gids[c]:04X}' for c in text) + '>'
+
     pattern_page = 'BT /F1 14 Tf 72 760 Td (EDIT_PATTERN_{}) Tj ET\n/Pattern cs /P1 scn 72 300 400 400 re f\n'
     bodies = [
         ('BT /F1 14 Tf 72 760 Td (EDIT_TEXT_ONE) Tj 0 -24 Td /F2 14 Tf (EDIT_TEXT_BOLD) Tj ET\n'
@@ -816,6 +912,10 @@ def make_edit_roundtrip(out: Path, manifest: dict) -> None:
         ('BT /F1 14 Tf 72 760 Td (EDIT_SHADING) Tj ET\nq 72 500 328 150 re W n /Sh1 sh Q\n'
          '0 0 1 rg 100 200 200 150 re f /G1 gs 1 0 0 rg 200 150 200 150 re f\n',
          f'{fonts} /Shading << /Sh1 {shading} 0 R >> /ExtGState << /G1 {half} 0 R >>', ''),
+        ('BT /T1 14 Tf 72 760 Td (EDIT_SIMPLE_FONT Wort 123) Tj 0 -24 Td [(Kerned) -300 (words)] TJ ET\n',
+         f'/Font << /T1 {simple} 0 R >>', ''),
+        (f'BT /T2 14 Tf 72 760 Td {cid_text("EDIT_CID_FONT Wort 456")} Tj 0 -24 Td {cid_text("second line")} Tj ET\n',
+         f'/Font << /T2 {composite} 0 R >>', ''),
     ]
     refs = [pdf.reserve() for _ in bodies]
     for ref, (body, resources, extra) in zip(refs, bodies):

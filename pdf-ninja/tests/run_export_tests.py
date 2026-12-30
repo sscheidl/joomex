@@ -737,7 +737,7 @@ def a1_case(fixture: str, tag: str):
 def t_m07c():
     """Optional content in a normal export from two files (no redaction): the engine drops /OCProperties when it
     assembles several documents; hidden layers must stay hidden."""
-    require('pdftotext', 'pdftoppm')
+    require('pdftotext', 'pdftoppm', 'pdffonts', 'qpdf')
     result, out = export('m07c', ['a1-optional-content.pdf', 'scan.pdf'], [{'source': 0, 'page': 1}, {'source': 1, 'page': 0}])
     assert result['ok'], result
     page1 = text(out, 1)
@@ -747,7 +747,7 @@ def t_m07c():
 
 
 def t_ocr():
-    require('pdftotext', 'pdftoppm')
+    require('pdftotext', 'pdftoppm', 'pdffonts', 'qpdf')
     pdf = make_fixtures.PDF()
     catalog, page_tree = pdf.reserve(), pdf.reserve()
     font = make_fixtures.helvetica(pdf)
@@ -807,7 +807,7 @@ def scan_of(native: Path, dpi: int = 150) -> tuple[int, int, bytes]:
 def t_ocr_scan_with_text():
     """H1: a little digital text on a scan (page number, header, white character, stamp outside the crop box) does
     not keep the scan from being recognized; the recognized words over that text are dropped."""
-    require('pdftotext', 'pdftoppm')
+    require('pdftotext', 'pdftoppm', 'pdffonts', 'qpdf')
     pdf = make_fixtures.PDF()
     catalog, page_tree = pdf.reserve(), pdf.reserve()
     font = make_fixtures.helvetica(pdf)
@@ -926,7 +926,7 @@ def header(characters: int) -> str:
 def t_ocr_skipped_report():
     """M2: a scan page with 40 or more digital characters is not recognized, and the export reports it with the
     count; with the page forced, the scan text below the header becomes searchable, the header is not doubled."""
-    require('pdftotext', 'pdftoppm')
+    require('pdftotext', 'pdftoppm', 'pdffonts', 'qpdf')
     counts = [39, 40, 41]
     source = scan_page_fixture('ocr-header', [b'BT /F1 28 Tf 40 300 Td (Biologie der Zellen) Tj ET',
                                               b'BT /F1 28 Tf 40 240 Td (Mitochondrien und Ribosomen) Tj ET'],
@@ -1042,7 +1042,7 @@ FORMULA_LINES = [
 def t_ocr_science_profile():
     """Advanced OCR: the profile "science" writes subscripts and superscripts as Unicode characters into the text
     layer, they survive writing and extraction, the visible page stays unchanged and the check after writing passes."""
-    require('pdftotext', 'pdftoppm')
+    require('pdftotext', 'pdftoppm', 'pdffonts', 'qpdf')
     source = scan_page_fixture('ocr-science', FORMULA_LINES, [b''], dpi=300)
     pages = [{'source': 0, 'page': 0}]
     standard, standard_out = export('ocr-science-standard', [source.name], pages, ocr=True)
@@ -1069,7 +1069,7 @@ def t_ocr_replace_own_layer():
     """Advanced OCR: a page made searchable by PDF Ninja before keeps its layer unless the export asks to recognize it
     again; then the verified own layer is replaced (not added a second time), also in an anonymizing export, and the
     visible page stays unchanged."""
-    require('pdftotext', 'pdftoppm')
+    require('pdftotext', 'pdftoppm', 'pdffonts', 'qpdf')
     source = scan_page_fixture('ocr-replace', [b'BT /F1 28 Tf 40 300 Td (Obstgarten im Herbst) Tj ET'], [b''])
     pages = [{'source': 0, 'page': 0}]
     first, first_out = export('ocr-replace-first', [source.name], pages, ocr=True)
@@ -1284,7 +1284,7 @@ def t_ocr_forged_layer():
     VISIBLE text as a PDF Ninja layer must not make PDF Ninja remove that text: the page is left as it is and named in
     a warning, with and without "recognize again". A truly invisible foreign text layer with matching metadata cannot be
     told apart from an own layer and may be replaced; the visible page stays the same."""
-    require('pdftotext', 'pdftoppm')
+    require('pdftotext', 'pdftoppm', 'pdffonts', 'qpdf')
     visible = b'BT /F1 24 Tf 40 120 Td (STEMPEL GEPRUEFT) Tj ET'
     cases = {
         'no-tr': (visible, None, True),                                                       # mode 0: visible
@@ -1419,13 +1419,13 @@ def t_edit_roundtrip() -> str:
     """Editing design, Phase 0 (docs/EDITING_DESIGN.md, docs/EDITING_PHASE0.md): the page content editor of the engine
     takes every page of the fixture apart and writes it back without an edit. The test fixes what was measured, the
     known loss included, and checks the result with Poppler."""
-    require('pdftotext', 'pdftoppm')
+    require('pdftotext', 'pdftoppm', 'pdffonts', 'qpdf')
     source = FX / 'edit-roundtrip.pdf'
     output = WORK / 'edit-roundtrip-out.pdf'
     report = tool('edit-roundtrip', source, output)
     pages = report['pages']
     summary = report['summary']
-    assert len(pages) == 7 and summary['failed'] == 0 and summary['unstableDecomposition'] == 0, summary
+    assert len(pages) == 9 and summary['failed'] == 0 and summary['unstableDecomposition'] == 0, summary
     assert not any('exception' in p for p in pages), pages
     # R3: the page with optional content is refused and stays as it is; no other page is refused.
     assert [p['page'] for p in pages if 'refused' in p] == [4], pages
@@ -1434,7 +1434,7 @@ def t_edit_roundtrip() -> str:
     assert [p['page'] for p in pages if p['tagged']] == [5], pages
     assert [p['page'] for p in pages if p.get('invisibleTextElements')] == [6], pages
     # The rebuilt pages are equal to the original for the engine's own renderer ...
-    for number in (1, 2, 5, 6, 7):
+    for number in (1, 2, 5, 6, 7, 8, 9):
         page = pages[number - 1]
         assert page['visualEqual'] and page['textEqual'] and not page['builderErrors'], page
     # ... except the tiling pattern with more than 512 tiles (risk E3): it is dropped, and the check sees it.
@@ -1442,9 +1442,9 @@ def t_edit_roundtrip() -> str:
     assert not lost['visualEqual'] and lost['visual']['differentPixels'] > 1000, lost
     assert any('iling pattern' in e for e in lost['processErrors']), lost
     # Independent tool: the text and the pixels of the rebuilt pages, as Poppler sees them.
-    for number in (1, 2, 5, 6, 7):
+    for number in (1, 2, 5, 6, 7, 8, 9):
         assert text(source, number).split() == text(output, number).split(), f'text of page {number} (pdftotext)'
-    for number in (1, 5, 6, 7):
+    for number in (1, 5, 6, 7, 8, 9):
         mean, strong = diff_outside(render(source, number, 72, 'rt-before'), render(output, number, 72, 'rt-after'), [], 0)
         assert strong == 0 and mean < 0.5, f'page {number} differs for Poppler: mean {mean:.3f}, strong {strong:.5f}'
     mean, strong = diff_outside(render(source, 3, 72, 'rt-before'), render(output, 3, 72, 'rt-after'), [], 0)
@@ -1454,6 +1454,9 @@ def t_edit_roundtrip() -> str:
     # while the rebuilt page (tiles as paths) is shifted for a conforming viewer. Fixed here so a change is noticed.
     mean, strong = diff_outside(render(source, 2, 72, 'rt-before'), render(output, 2, 72, 'rt-after'), [], 0)
     assert strong > 0.05, 'the small tiling pattern is no longer shifted for Poppler (E7 changed)'
+    # Pages 8 and 9: the embedded font program is still the only one, and it is still embedded.
+    fonts = run(['pdffonts', output]).stdout.decode()
+    assert fonts.count('NinjaTest') == 2 and 'Type 3' not in fonts, fonts
     # Known consequences of the rewrite, fixed here so a change of the engine is noticed (risks E1, E2).
     raw = decompressed(output)
     assert b'EDIT_LAYER_HIDDEN' in raw and raw.count(b'/OC /L1 BDC') == 1, 'the refused page was changed'
