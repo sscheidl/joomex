@@ -1419,22 +1419,23 @@ def t_edit_roundtrip() -> str:
     """Editing design, Phase 0 (docs/EDITING_DESIGN.md, docs/EDITING_PHASE0.md): the page content editor of the engine
     takes every page of the fixture apart and writes it back without an edit. The test fixes what was measured, the
     known loss included, and checks the result with Poppler."""
-    require('pdftotext', 'pdftoppm', 'pdffonts', 'qpdf')
+    require('pdftotext', 'pdftoppm', 'pdffonts', 'pdfimages', 'qpdf')
     source = FX / 'edit-roundtrip.pdf'
     output = WORK / 'edit-roundtrip-out.pdf'
     report = tool('edit-roundtrip', source, output)
     pages = report['pages']
     summary = report['summary']
-    assert len(pages) == 9 and summary['failed'] == 0 and summary['unstableDecomposition'] == 0, summary
+    assert len(pages) == 11 and summary['failed'] == 0 and summary['unstableDecomposition'] == 0, summary
     assert not any('exception' in p for p in pages), pages
-    # R3: the page with optional content is refused and stays as it is; no other page is refused.
-    assert [p['page'] for p in pages if 'refused' in p] == [4], pages
+    # R3: the page with optional content is refused and stays as it is. Proposed rule R10 (risk E8): so is the page
+    # with a shape filled by a shading pattern, whose fill the editor of the engine would drop. No other page is.
+    assert [(p['page'], p['refused'][:7]) for p in pages if 'refused' in p] == [(4, 'optiona'), (11, 'shading')], pages
     assert [p['page'] for p in pages if p['optionalContent']] == [4], pages
     # R4 and R2 are recognized.
     assert [p['page'] for p in pages if p['tagged']] == [5], pages
     assert [p['page'] for p in pages if p.get('invisibleTextElements')] == [6], pages
     # The rebuilt pages are equal to the original for the engine's own renderer ...
-    for number in (1, 2, 5, 6, 7, 8, 9):
+    for number in (1, 2, 5, 6, 7, 8, 9, 10):
         page = pages[number - 1]
         assert page['visualEqual'] and page['textEqual'] and not page['builderErrors'], page
     # ... except the tiling pattern with more than 512 tiles (risk E3): it is dropped, and the check sees it.
@@ -1442,9 +1443,11 @@ def t_edit_roundtrip() -> str:
     assert not lost['visualEqual'] and lost['visual']['differentPixels'] > 1000, lost
     assert any('iling pattern' in e for e in lost['processErrors']), lost
     # Independent tool: the text and the pixels of the rebuilt pages, as Poppler sees them.
-    for number in (1, 2, 5, 6, 7, 8, 9):
+    for number in (1, 2, 5, 6, 7, 8, 9, 10):
         assert text(source, number).split() == text(output, number).split(), f'text of page {number} (pdftotext)'
-    for number in (1, 5, 6, 7, 8, 9):
+    # Page 10 (risk E9): thin filled rectangles stay rectangles ("re"); as line paths Poppler draws them thinner.
+    assert report['rectanglesAsRe'] >= 11, report['rectanglesAsRe']
+    for number in (1, 5, 6, 7, 8, 9, 10):
         mean, strong = diff_outside(render(source, number, 72, 'rt-before'), render(output, number, 72, 'rt-after'), [], 0)
         assert strong == 0 and mean < 0.5, f'page {number} differs for Poppler: mean {mean:.3f}, strong {strong:.5f}'
     mean, strong = diff_outside(render(source, 3, 72, 'rt-before'), render(output, 3, 72, 'rt-after'), [], 0)
@@ -1461,7 +1464,12 @@ def t_edit_roundtrip() -> str:
     raw = decompressed(output)
     assert b'EDIT_LAYER_HIDDEN' in raw and raw.count(b'/OC /L1 BDC') == 1, 'the refused page was changed'
     assert b'/MCID' not in raw, 'marked content of the tagged page is written back now (E1 changed)'
-    return (f'{summary["rebuilt"]} pages rebuilt, {summary["visualEqual"]} equal, 1 refused (optional content), '
+    assert b'EDIT_SHADING_PATTERN' in raw and raw.count(b'/P1 scn 72 500 328 150 re f') == 1, 'the refused page was changed'
+    # Risk E4: the image of pages 1, 6 and 10 is one object as before, and the file does not grow by copies.
+    images = run(['pdfimages', '-list', output]).stdout.decode().splitlines()[2:]
+    assert len(images) == 3 and len({line.split()[10] for line in images}) == 1, images
+    assert report['sizeOutput'] < 1.15 * report['sizeRewrittenUnchanged'], report
+    return (f'{summary["rebuilt"]} pages rebuilt, {summary["visualEqual"]} equal, 2 refused (optional content, shading pattern), '
             f'1 with a lost tiling pattern (detected), 1 with a shifted tiling pattern (seen by Poppler only); size {report["sizeInput"]:.0f} -> {report["sizeOutput"]:.0f} bytes '
             f'({report["sizeRewrittenUnchanged"]:.0f} when only rewritten)')
 

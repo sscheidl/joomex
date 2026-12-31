@@ -849,7 +849,8 @@ def make_edit_roundtrip(out: Path, manifest: dict) -> None:
     content (rule R3: refused); 5: a tagged page with marked content (rule R4); 6: an image with invisible text over
     it, like a scan with an OCR layer (rule R2); 7: an axial shading and a transparent shape; 8: an embedded TrueType
     font as a simple font (WinAnsiEncoding), as word processors write it; 9: the same font program as a composite font
-    (Type 0, Identity-H, /ToUnicode)."""
+    (Type 0, Identity-H, /ToUnicode); 10: a table drawn the way Word does it, with rules that are thin filled
+    rectangles (risk E9), and the image of page 1 again; 11: a shape filled with a shading pattern (risk E8: refused)."""
     pdf = PDF()
     catalog, pages_ref = pdf.reserve(), pdf.reserve()
     font = helvetica(pdf)
@@ -866,6 +867,7 @@ def make_edit_roundtrip(out: Path, manifest: dict) -> None:
 
     shading = pdf.add(b'<< /ShadingType 2 /ColorSpace /DeviceRGB /Coords [72 0 400 0] '
                       b'/Function << /FunctionType 2 /Domain [0 1] /C0 [1 0.9 0.2] /C1 [0.1 0.3 0.8] /N 1 >> /Extend [true true] >>')
+    shading_pattern = pdf.add(f'<< /Type /Pattern /PatternType 2 /Shading {shading} 0 R >>'.encode())
     half = pdf.add(b'<< /Type /ExtGState /ca 0.5 /CA 0.5 >>')
     layer = pdf.add(b'<< /Type /OCG /Name (EDIT_HIDDEN_LAYER) >>')
     fonts = f'/Font << /F1 {font} 0 R /F2 {bold} 0 R >>'
@@ -916,6 +918,13 @@ def make_edit_roundtrip(out: Path, manifest: dict) -> None:
          f'/Font << /T1 {simple} 0 R >>', ''),
         (f'BT /T2 14 Tf 72 760 Td {cid_text("EDIT_CID_FONT Wort 456")} Tj 0 -24 Td {cid_text("second line")} Tj ET\n',
          f'/Font << /T2 {composite} 0 R >>', ''),
+        ('BT /F1 14 Tf 72 760 Td (EDIT_TABLE_RULES) Tj ET\n0 g\n'
+         + ''.join(f'72 {700 - 24 * row} 400 0.48 re f*\n' for row in range(6))
+         + ''.join(f'{72 + 100 * column} 580 0.48 120.48 re f*\n' for column in range(5))
+         + 'q 96 0 0 96 400 400 cm /Im1 Do Q\n',
+         f'{fonts} /XObject << /Im1 {image} 0 R >>', ''),
+        ('BT /F1 14 Tf 72 760 Td (EDIT_SHADING_PATTERN) Tj ET\n/Pattern cs /P1 scn 72 500 328 150 re f\n',
+         f'{fonts} /Pattern << /P1 {shading_pattern} 0 R >>', ''),
     ]
     refs = [pdf.reserve() for _ in bodies]
     for ref, (body, resources, extra) in zip(refs, bodies):
