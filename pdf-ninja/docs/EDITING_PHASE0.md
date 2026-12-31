@@ -1,6 +1,6 @@
 # Editing, Phase 0: measurements of the engine's page content editor
 
-Status: **synthetic fixture MEASURED (embedded TrueType fonts included); nine files of the owner MEASURED, all of them scans with a PDF Ninja text layer (section 9); ordinary digital PDFs of the owner NOT MEASURED.** No go / no-go decision yet.
+Status: **synthetic fixture MEASURED (embedded TrueType fonts included); nine scans of the owner MEASURED (section 9); seventeen digital PDFs of the owner MEASURED (section 10).** No edit is measured. No go / no-go decision yet.
 This report belongs to `docs/EDITING_DESIGN.md` (section 8, Phase 0). Nothing of the editing is in the application.
 
 | | |
@@ -101,19 +101,20 @@ Consequences for the design:
 | E3 large tiling patterns dropped | **confirmed** at 2500 tiles; found by the processor error and by the visual check |
 | E4 deleted images stay in the resources | **confirmed in a stronger form (section 9):** even without an edit every image is in the written file twice – the original object and a copy under a new name; the file size doubles |
 | E5 fallback font without permission check | permission is `fsType` 8 for all fonts found here; the engine's missing check is NOT MEASURED |
-| E6 one text object per `BT … ET` | confirmed on the fixture (page 1: 3 text elements for the 2 text objects of the page and the one of the form) |
+| E6 one text object per `BT … ET` | confirmed on the fixture (page 1: 3 text elements for the 2 text objects of the page and the one of the form); Word exports have about 100 text elements per page (section 10.1) |
 | **E7 tiling patterns shifted, invisible to the engine's check** | **new, see section 3** |
+| **E8 shading-pattern fills dropped** | **new, see section 10.1:** a shape filled with a `/PatternType 2` pattern keeps only its outline; found by the visual check |
+| **E9 rectangles written as line paths** | **new, see section 10.1:** `re` becomes `m l l l l`; thin filled rectangles (table rules) are drawn thinner by Poppler; invisible to the engine's check |
+| **E10 soft masks and blend modes** | **new, see section 10.2:** rebuilt pages look different in Poppler; invisible to the engine's check |
+| **E11 running time of the visual check** | **new, see section 10.2:** minutes per page on pages with many gradients and transparency groups |
 
 ## 6. Not measured
 
-* **Real embedded fonts.** The synthetic TrueType font (rectangles as glyphs, no hinting, 64 glyphs) passes as a
-  simple and as a composite font. Not covered: real subset fonts of Word and LibreOffice (hinting programs, custom
-  encodings without `/ToUnicode`, symbolic fonts), CFF/OpenType and Type 1 font programs, vertical writing. The
-  owner's sample decides this.
-* Ordinary digital PDFs of the owner (letters, forms, worksheets from a word processor). The nine files of section 9
-  are scans.
+* **Fonts beyond section 10.** Measured there: the embedded and not embedded TrueType fonts of Word exports and the
+  fonts of InDesign exports. Not covered: LibreOffice exports, Type 3 fonts, vertical writing.
 * Any edit (move, delete, order, text change); the fallback font inside the builder; pruning of unused XObjects.
-* Soft masks, blend modes, overprint, inline images, Type 3 fonts, several content streams, `/UserUnit`, `/Rotate`.
+* Overprint, inline images, Type 3 fonts, several content streams, `/UserUnit`, `/Rotate`; the cause of E10.
+* Other viewers than Poppler (Adobe Reader, browsers) for E7, E9 and E10.
 * Stability of the element index across program runs, systems and engine versions.
 * Linux, the CI build, the school computer.
 
@@ -136,8 +137,9 @@ in another viewer (browser, Adobe Reader) covers E7.
   and constant transparency survive the round trip unchanged for two independent renderers.
 * Three kinds of pages must be refused or need work before Phase 1: optional content (R3), tiling patterns (E3 and
   E7), and – if the owner ever needs them – tagged PDFs, whose structure is left dangling (R4 allows it).
-* Embedded TrueType fonts survive the round trip in the synthetic case. The decision should still wait for
-  digital PDFs of the owner: the nine files measured so far are scans, which the design excludes.
+* Embedded TrueType fonts survive the round trip in the synthetic case and in the owner's Word exports (section 10).
+* Section 10.2 lists what the owner's digital files add: E8, E9, the tolerance of the visual check and – for the
+  text part – the number of text elements per page.
 * Before Phase 1 the duplicated images (E4, section 9) must be solved – pruning the old XObjects after the rebuild
   is part of `buildEditedPage` in the design and is now a precondition, not an optimization.
 
@@ -170,3 +172,83 @@ editor treats PDF Ninja's own output.
   words differently. Search finds the same words; copying a passage can give another order. Rule R2 drops the layer
   of an edited page anyway – this result says the layer cannot simply be kept instead.
 * Nothing here says how Word or LibreOffice exports behave.
+
+## 10. Seventeen digital files of the owner (MEASURED 2026-12-31, numbers only)
+
+Same folder, other content: 17 files, 582 pages – 12 exports of Microsoft Word (2016, 2019, LTSC, Office 365), 3
+of Adobe InDesign (Adobe PDF Library), 2 encrypted files. Read only; the copies were deleted after the measurement; no name and no content is recorded.
+Poppler compared at 72 and 100 dpi. To judge the differences, single pages were looked at as difference masks.
+
+### 10.1 Word exports: 12 files, 210 pages, 27.1 MB
+
+| | Result |
+|---|---|
+| Pages rebuilt / refused / failed | 210 / 0 / 0; no processor, builder or render error; same element list in both decompositions |
+| Elements | 20 707 text, 7 188 path, 524 image elements – on average **99 text elements per page** |
+| Fonts | embedded TrueType as simple fonts (no `/ToUnicode`) and as composite fonts, and TrueType fonts that are not embedded |
+| Text | engine: equal on 210 pages; `pdftotext` in reading order and in content order: equal on 210 pages |
+| Tagged pages | 210 of 210 – every page loses its marked content (E1, allowed by R4) |
+| Engine: pixels equal | **185 of 210** |
+| Poppler: pixels equal | 91 of 210 with a comparison that tolerates a shift of 2 pixels |
+| File size | 27.1 MB → 44.7 MB (27.6 MB when only rewritten): +62 %, per file between +11 % and +122 % |
+
+The 25 pages the engine's check reports:
+
+* **3 pages: a drawing shape loses its gradient fill (new risk E8).** The shape is filled with a shading pattern
+  (`/PatternType 2`, selected with `scn`). After the round trip only its outline is left – for the engine and for
+  Poppler. The check of section 6 finds it (8 000 to 10 000 different pixels).
+* **14 pages: one pixel row or column differs** (2 to 949 pixels), at the edge of an image or a rule. Not visible as
+  a change of content. The check as specified ("no pixel may differ") would stop the save on these pages; it needs a
+  tolerance for such lines, or the cause must be found.
+* **8 pages: single glyphs are drawn heavier** (arrows used as bullets, circled letters; 22 to 614 pixels). The
+  cause is not determined (NOT MEASURED: which font type, which operator).
+
+What only Poppler sees (the engine calls these pages equal):
+
+* **Rules become thinner (new risk E9).** Word draws table borders and frames as thin filled rectangles (`re f`).
+  The builder writes them as `m`/`l` paths; Poppler draws a rectangle of the `re` operator with at least one device
+  pixel, but not a path of the same shape. 99.8 % of all pixels that differ for Poppler lie on straight horizontal
+  or vertical rules (119 pages); at 400 dpi the rules are all there, thinner. Nothing is lost, but every page with a
+  table looks different in a Poppler-based viewer. Other viewers: NOT MEASURED.
+* Outside the rules 651 pixels differ on 35 pages (at most 114 on one page).
+
+### 10.2 InDesign exports and encrypted files
+
+| Files | Result |
+|---|---|
+| 2 encrypted (264 pages; changes not permitted) | refused as a whole (`"refused": "encrypted"`) |
+| 2 InDesign exports, 55 pages, 16.4 MB, embedded CFF fonts (Type 1C), images with soft masks | 55 / 0 / 0 rebuilt, no error; engine text equal on 55; engine pixels equal on 45; 16.4 MB → 38.9 MB (+137 %) |
+| 1 InDesign export, 53 pages, 8.8 MB, tagged, gradients | **no result after 40 minutes** (stopped) |
+
+* **Soft masks and blend modes (new risk E10).** The pages have luminosity soft masks and the blend modes
+  Multiply, Darken and HardLight. The engine draws already the *original* differently from Poppler (a dark box
+  around a picture that Poppler shows with a soft shadow). The rebuilt file looks like the engine's picture in
+  Poppler too: **44 of 55 pages differ for Poppler in more than 0.1 % of the pixels (up to 7 %), while the engine
+  calls 45 of 55 equal.** Which object is written wrongly is NOT MEASURED.
+* The 10 pages the engine reports differ in 1 to 172 pixels.
+* `pdftotext`: on 6 pages one character is missing after the round trip, a soft hyphen (U+00AD); one further page
+  differs in reading order only.
+* **Running time (new risk E11).** The engine's renderer needs 70 to 260 seconds for one page of the third file
+  (one of them: 192 `sh` operators, 62 transparency groups) – for the original as for the copy, so it is the rendering, not the
+  rebuild. Split into single pages (four runs in parallel, limit 100 seconds): 17 pages finished (15 of them in
+  0.2 seconds, 5 of the 17 not pixel-equal), 36 did not. The check of section 6 renders each edited page twice.
+  Whether the application's page view is as slow on such pages is NOT MEASURED.
+
+### 10.3 Consequences
+
+1. For Word exports the normal case works for **text, embedded and not embedded fonts and images**: no page lost
+   text, no builder error, text extraction unchanged in two tools. Embedded CFF fonts of the InDesign exports pass
+   as well.
+2. **E6 is the real limit of the text part.** With about 100 text objects per page a "sentence" is spread over many
+   elements. Changing a word inside one element is possible; changing or deleting a sentence means several elements,
+   and nothing reflows. This must be shown to the owner on a real page before Phase 2 is planned.
+3. Before Phase 1: keep `re` rectangles as rectangles (E9), keep shading-pattern fills or refuse such pages (E8),
+   prune the duplicated resources (E4 – here +62 % size without any edit), and give the visual check a defined
+   tolerance.
+4. Every edited page of a Word export loses its structure tags. R4 accepts this for the owner's own use; the
+   files are then no longer accessible PDFs.
+5. **Designed documents (InDesign: soft masks, blend modes, many gradients) are outside what this editor can do**
+   (E10, E11). Such pages must be refused by a rule, because the engine's own check does not notice the damage:
+   proposed rule R9 – refuse pages whose resources contain a soft mask or a blend mode other than Normal.
+6. Of 582 pages of everyday files, 265 could be measured: 230 are pixel-equal for the engine, fewer than half for
+   Poppler. The engine's comparison alone is not a sufficient guard (E7, E9, E10).
