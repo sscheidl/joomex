@@ -495,6 +495,7 @@ QJsonObject compareImages(const QImage& a, const QImage& b)
         return QJsonObject{ { "comparable", false } };
     }
     qint64 different = 0;
+    qint64 blocks = 0;
     qint64 sum = 0;
     int maximum = 0;
     for (int y = 0; y < a.height(); ++y)
@@ -510,10 +511,30 @@ QJsonObject compareImages(const QImage& a, const QImage& b)
             different += d > channelTolerance ? 1 : 0;
         }
     }
+    // Differences that are at least two pixels thick in both directions. A single row or column of pixels is what an
+    // edge gives that lies on a pixel centre and moves by a rounding of the builder; a changed glyph or a lost
+    // filling gives blocks.
+    auto differs = [&a, &b](int x, int y)
+    {
+        const QRgb p = a.pixel(x, y);
+        const QRgb q = b.pixel(x, y);
+        return qMax(qAbs(qRed(p) - qRed(q)), qMax(qAbs(qGreen(p) - qGreen(q)), qAbs(qBlue(p) - qBlue(q)))) > channelTolerance;
+    };
+    if (different > 0)
+    {
+        for (int y = 0; y + 1 < a.height(); ++y)
+        {
+            for (int x = 0; x + 1 < a.width(); ++x)
+            {
+                blocks += differs(x, y) && differs(x + 1, y) && differs(x, y + 1) && differs(x + 1, y + 1) ? 1 : 0;
+            }
+        }
+    }
     const qint64 pixels = qint64(a.width()) * a.height();
     return QJsonObject{ { "comparable", true },
                         { "pixels", double(pixels) },
                         { "differentPixels", double(different) },
+                        { "differentBlocks", double(blocks) },
                         { "maxDifference", maximum },
                         { "meanDifference", pixels ? double(sum) / double(pixels) : 0.0 } };
 }
@@ -650,6 +671,7 @@ int runEditRoundtrip(const QStringList& arguments)
     PageDrawContext after(reopened.source.document);
     int pagesRebuilt = 0;
     int pagesEqual = 0;
+    int pagesEqualTolerant = 0;
     int pagesTextEqual = 0;
     int pagesRefused = 0;
     int pagesWithBuilderErrors = 0;
@@ -673,10 +695,13 @@ int runEditRoundtrip(const QStringList& arguments)
             const bool textEqual = before.extractText(int(index)) == after.extractText(int(index));
             const bool equal = visual.value("comparable").toBool() && visual.value("differentPixels").toDouble() == 0.0;
             report.insert("visual", visual);
+            const bool equalTolerant = visual.value("comparable").toBool() && visual.value("differentBlocks").toDouble() == 0.0;
             report.insert("visualEqual", equal);
+            report.insert("visualEqualTolerant", equalTolerant);
             report.insert("textEqual", textEqual);
             report.insert("renderErrorsAfter", QJsonArray::fromStringList(renderErrors));
             pagesEqual += equal ? 1 : 0;
+            pagesEqualTolerant += equalTolerant ? 1 : 0;
             pagesTextEqual += textEqual ? 1 : 0;
         }
         pages.append(report);
@@ -695,6 +720,7 @@ int runEditRoundtrip(const QStringList& arguments)
                                                  { "failed", pagesFailed },
                                                  { "rebuilt", pagesRebuilt },
                                                  { "visualEqual", pagesEqual },
+                                                 { "visualEqualTolerant", pagesEqualTolerant },
                                                  { "textEqual", pagesTextEqual },
                                                  { "withBuilderErrors", pagesWithBuilderErrors },
                                                  { "unstableDecomposition", pagesUnstable } } } });

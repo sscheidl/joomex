@@ -15,7 +15,10 @@ Editing design for 1.4.0, Phase 0 (measurement only; the application is unchange
   table rules thinner in Poppler, soft masks and blend modes, running time of the check). The test tool corrects
   three of the findings around the engine's builder (rectangles stay `re`, pages with a shading pattern are refused,
   unused and duplicated resources are removed); the Word exports measured again: 197 of 207 pages equal for Poppler
-  (before: 91 of 210), no growth of the files (before: +62 %). The fixture has 11 pages.
+  (before: 91 of 210), no growth of the files (before: +62 %). The pages that differed for the engine are explained
+  (section 10.5): 15 by rounding at clip edges (one pixel thin), 7 by a defect of the builder (new risk E12: the
+  line width of filled and stroked text is lost, the text gets heavier). The test tool counts differences of at least
+  2 × 2 pixels beside the strict count (200 of 207 pages equal). The fixture has 12 pages.
 * `docs/CODEX_REVIEW_1_3_0_EDITING.md`: review order for 1.3.0 as released and for the design with Phase 0.
 
 ## 1.3.0 – 2026-12-16

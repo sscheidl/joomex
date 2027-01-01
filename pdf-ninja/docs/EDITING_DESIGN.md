@@ -6,8 +6,9 @@ are from reading the sources of PDF4QT 1.7.1.0 as built by PDF Ninja (`Pdf4QtLib
 
 **Phase 0, first part (2026-12-31):** `docs/EDITING_PHASE0.md` – E1, E2 and E3 confirmed on a synthetic fixture, new
 risk E7; a generated embedded TrueType font passes. **Second part:** 26 files of the owner (sections 9 and 10 of
-the report): Word exports keep text, fonts and images; new risks E8 to E11 (gradient fills dropped, rules thinner,
-soft masks and blend modes, running time). The risks E8 to E11 are described in the report only.
+the report): Word exports keep text, fonts and images; new risks E8 to E12 (gradient fills dropped, rules thinner,
+soft masks and blend modes, running time, line width of stroked text lost). The risks E8 to E12 are described in the
+report only.
 
 ## 1. Scope (owner's decisions of 2026-12-16)
 

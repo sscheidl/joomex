@@ -850,7 +850,9 @@ def make_edit_roundtrip(out: Path, manifest: dict) -> None:
     it, like a scan with an OCR layer (rule R2); 7: an axial shading and a transparent shape; 8: an embedded TrueType
     font as a simple font (WinAnsiEncoding), as word processors write it; 9: the same font program as a composite font
     (Type 0, Identity-H, /ToUnicode); 10: a table drawn the way Word does it, with rules that are thin filled
-    rectangles (risk E9), and the image of page 1 again; 11: a shape filled with a shading pattern (risk E8: refused)."""
+    rectangles (risk E9), and the image of page 1 again; 11: a shape filled with a shading pattern (risk E8: refused);
+    12: text made bold the way Word does it for a font without a bold cut, filled and stroked with a line width set
+    inside the text object (risk E12)."""
     pdf = PDF()
     catalog, pages_ref = pdf.reserve(), pdf.reserve()
     font = helvetica(pdf)
@@ -925,6 +927,7 @@ def make_edit_roundtrip(out: Path, manifest: dict) -> None:
          f'{fonts} /XObject << /Im1 {image} 0 R >>', ''),
         ('BT /F1 14 Tf 72 760 Td (EDIT_SHADING_PATTERN) Tj ET\n/Pattern cs /P1 scn 72 500 328 150 re f\n',
          f'{fonts} /Pattern << /P1 {shading_pattern} 0 R >>', ''),
+        ('BT /F1 40 Tf 72 700 Td 2 Tr 0.1 w 0 g 0 G (EDIT_FAKE_BOLD) Tj ET\n', fonts, ''),
     ]
     refs = [pdf.reserve() for _ in bodies]
     for ref, (body, resources, extra) in zip(refs, bodies):
