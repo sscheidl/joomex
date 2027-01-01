@@ -41,7 +41,9 @@ Editing design for 1.4.0, Phase 0 (measurement only; the application is unchange
 * Test tool: `edit-roundtrip` applies R9 and R12 (`softMask`, `spotColour` per page); the fixture has 20 pages. Without
   the rules the new fixture pages show both defects in Poppler (8 to 12 % of the pixels) while the engine's own check
   calls them equal (report section 10.10).
-* `docs/CODEX_REVIEW_1_3_0_EDITING.md`: review order for 1.3.0 as released and for the design with Phase 0.
+* `docs/CODEX_REVIEW_1_3_0_EDITING.md`: review order for 1.3.0 as released and for the design with Phase 0. Lean version
+  since 2027-01-01 (owner's decision): review by reading the sources, no builds, no test suites, no GUI test, at most
+  ten synthetic files; covers the engine patches and the rules R9 and R12.
 
 ## 1.3.0 – 2026-12-16
 
