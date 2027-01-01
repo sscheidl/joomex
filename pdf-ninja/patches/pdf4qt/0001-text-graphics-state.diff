@@ -1,0 +1,181 @@
+diff --git a/Pdf4QtLibCore/sources/pdfpagecontenteditorcontentstreambuilder.cpp b/Pdf4QtLibCore/sources/pdfpagecontenteditorcontentstreambuilder.cpp
+index 48fffc1..a075d08 100644
+--- a/Pdf4QtLibCore/sources/pdfpagecontenteditorcontentstreambuilder.cpp
++++ b/Pdf4QtLibCore/sources/pdfpagecontenteditorcontentstreambuilder.cpp
+@@ -1189,6 +1189,96 @@ void PDFPageContentEditorContentStreamBuilder::writeTextCommand(QTextStream& str
+             stream << textRenderingMode << " Tr" << Qt::endl;
+         }
+     }
++    else if (tag == "lw" || tag == "lc" || tag == "lj" || tag == "ml" || tag == "ld" ||
++             tag == "as" || tag == "af" || tag == "bm" || tag == "op" || tag == "sj")
++    {
++        // PDF Ninja: parameters of the graphics state changed inside the text object, see
++        // createItemsAsText. They go through writeStateDifference like those of every other element.
++        // The text object is enclosed in q/Q by writeText, which also restores m_currentState, so
++        // the change does not leak to the elements that follow.
++        PDFPageContentProcessorState state = m_currentState;
++        bool ok = true;
++
++        auto number = [&attributes, &ok, &reportInvalidNumber](const char* name) -> double
++        {
++            bool isNumber = false;
++            const double value = attributes.value(QLatin1String(name)).toDouble(&isNumber);
++            if (!isNumber)
++            {
++                reportInvalidNumber(attributes.value(QLatin1String(name)).toString());
++                ok = false;
++            }
++            return value;
++        };
++
++        if (tag == "lw")
++        {
++            state.setLineWidth(qMax(number("v"), 0.0));
++        }
++        else if (tag == "lc")
++        {
++            state.setLineCapStyle(PDFPageContentProcessor::convertLineCapToPenCapStyle(PDFInteger(number("v"))));
++        }
++        else if (tag == "lj")
++        {
++            state.setLineJoinStyle(PDFPageContentProcessor::convertLineJoinToPenJoinStyle(PDFInteger(number("v"))));
++        }
++        else if (tag == "ml")
++        {
++            state.setMitterLimit(number("v"));
++        }
++        else if (tag == "ld")
++        {
++            std::vector<PDFReal> dashArray;
++            const QStringList dashes = attributes.value(QLatin1String("v")).toString().split(QLatin1Char(' '), Qt::SkipEmptyParts);
++            for (const QString& dash : dashes)
++            {
++                bool isNumber = false;
++                dashArray.push_back(dash.toDouble(&isNumber));
++                if (!isNumber)
++                {
++                    reportInvalidNumber(dash);
++                    ok = false;
++                }
++            }
++            state.setLineDashPattern(PDFLineDashPattern(dashArray, number("o")));
++        }
++        else if (tag == "as")
++        {
++            state.setAlphaStroking(qBound(0.0, number("v"), 1.0));
++        }
++        else if (tag == "af")
++        {
++            state.setAlphaFilling(qBound(0.0, number("v"), 1.0));
++        }
++        else if (tag == "bm")
++        {
++            const BlendMode blendMode = PDFBlendModeInfo::getBlendMode(attributes.value(QLatin1String("v")).toLatin1());
++            if (blendMode == BlendMode::Invalid)
++            {
++                addError(PDFTranslationContext::tr("Invalid blend mode '%1'.").arg(attributes.value(QLatin1String("v")).toString()));
++                ok = false;
++            }
++            state.setBlendMode(blendMode);
++        }
++        else if (tag == "op")
++        {
++            PDFOverprintMode overprintMode;
++            overprintMode.overprintStroking = number("s") != 0.0;
++            overprintMode.overprintFilling = number("f") != 0.0;
++            overprintMode.overprintMode = int(number("m"));
++            state.setOverprintMode(overprintMode);
++        }
++        else
++        {
++            state.setStrokeAdjustment(number("v") != 0.0);
++        }
++
++        if (ok)
++        {
++            writeStateDifference(stream, state);
++        }
++    }
+     else if (isCommand("ts"))
+     {
+         const QXmlStreamAttribute& attribute = attributes.front();
+diff --git a/Pdf4QtLibCore/sources/pdfpagecontenteditorprocessor.cpp b/Pdf4QtLibCore/sources/pdfpagecontenteditorprocessor.cpp
+index 5b92f20..9bf35ec 100644
+--- a/Pdf4QtLibCore/sources/pdfpagecontenteditorprocessor.cpp
++++ b/Pdf4QtLibCore/sources/pdfpagecontenteditorprocessor.cpp
+@@ -21,6 +21,7 @@
+ // SOFTWARE.
+ 
+ #include "pdfpagecontenteditorprocessor.h"
++#include "pdfblendfunction.h"
+ #include "pdfcolorconvertor.h"
+ #include "pdfcolorspaces.h"
+ #include "pdfdocument.h"
+@@ -1540,6 +1541,67 @@ QString PDFEditedPageContentElementText::createItemsAsText(const PDFPageContentP
+                 text += createColorCommand("stroke", newState.getStrokeColorSpace(), newState.getStrokeColor(), newState.getStrokeColorOriginal());
+             }
+ 
++            // PDF Ninja: parameters of the graphics state changed inside the text object. They were
++            // recorded as items but not serialized, so the builder lost them: text that is filled and
++            // stroked ("2 Tr 0.3 w") got the default line width, transparent text became opaque.
++            auto real = [](PDFReal value) { return QString::number(value, 'g', 12); };
++
++            if (flags.testFlag(PDFPageContentProcessorState::StateLineWidth))
++            {
++                text += QString("<lw v=\"%1\"/>").arg(real(newState.getLineWidth()));
++            }
++
++            if (flags.testFlag(PDFPageContentProcessorState::StateLineCapStyle))
++            {
++                text += QString("<lc v=\"%1\"/>").arg(PDFPageContentProcessor::convertPenCapStyleToLineCap(newState.getLineCapStyle()));
++            }
++
++            if (flags.testFlag(PDFPageContentProcessorState::StateLineJoinStyle))
++            {
++                text += QString("<lj v=\"%1\"/>").arg(PDFPageContentProcessor::convertPenJoinStyleToLineJoin(newState.getLineJoinStyle()));
++            }
++
++            if (flags.testFlag(PDFPageContentProcessorState::StateMitterLimit))
++            {
++                text += QString("<ml v=\"%1\"/>").arg(real(newState.getMitterLimit()));
++            }
++
++            if (flags.testFlag(PDFPageContentProcessorState::StateLineDashPattern))
++            {
++                QStringList dashArray;
++                for (PDFReal dash : newState.getLineDashPattern().getDashArray())
++                {
++                    dashArray << real(dash);
++                }
++                text += QString("<ld v=\"%1\" o=\"%2\"/>").arg(dashArray.join(' '), real(newState.getLineDashPattern().getDashOffset()));
++            }
++
++            if (flags.testFlag(PDFPageContentProcessorState::StateAlphaStroking))
++            {
++                text += QString("<as v=\"%1\"/>").arg(real(newState.getAlphaStroking()));
++            }
++
++            if (flags.testFlag(PDFPageContentProcessorState::StateAlphaFilling))
++            {
++                text += QString("<af v=\"%1\"/>").arg(real(newState.getAlphaFilling()));
++            }
++
++            if (flags.testFlag(PDFPageContentProcessorState::StateBlendMode))
++            {
++                text += QString("<bm v=\"%1\"/>").arg(PDFBlendModeInfo::getBlendModeName(newState.getBlendMode()).toHtmlEscaped());
++            }
++
++            if (flags.testFlag(PDFPageContentProcessorState::StateOverprint))
++            {
++                const PDFOverprintMode overprintMode = newState.getOverprintMode();
++                text += QString("<op s=\"%1\" f=\"%2\" m=\"%3\"/>").arg(int(overprintMode.overprintStroking)).arg(int(overprintMode.overprintFilling)).arg(overprintMode.overprintMode);
++            }
++
++            if (flags.testFlag(PDFPageContentProcessorState::StateStrokeAdjustment))
++            {
++                text += QString("<sj v=\"%1\"/>").arg(int(newState.getStrokeAdjustment()));
++            }
++
+             if (flags.testFlag(PDFPageContentProcessorState::StateTextRenderingMode))
+             {
+                 text += QString("<tr v=\"%1\"/>").arg(int(newState.getTextRenderingMode()));

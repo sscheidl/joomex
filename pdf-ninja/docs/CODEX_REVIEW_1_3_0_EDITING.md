@@ -7,7 +7,7 @@ One order for two objects (owner's decision of 2026-12-30: bundled, one review).
 | | |
 |---|---|
 | Object 1 | **PDF Ninja 1.3.0 as released**: tag `pdf-ninja-v1.3.0` (commit `75221f3`), range `pdf-ninja-v1.2.0..pdf-ninja-v1.3.0`, only `pdf-ninja/` and `.github/workflows/pdf-ninja-release.yml`. Released on 2026-12-30 **without an independent review** (owner's decision of 2026-12-16) and in use on the school computer. |
-| Object 2 | **Editing design and Phase 0**: pull request #81, branch `claude/pdf-ninja-1.4-editing`, commit `3bf39df` (or the later commit the owner names; record its SHA in the report; a later commit that changes only this order counts as the same state). `docs/EDITING_DESIGN.md`, `docs/EDITING_PHASE0.md`, `tests/tools/editroundtrip.*`, the fixture `edit-roundtrip.pdf` in `tests/fixtures/make_fixtures.py`, the export test E01, **and the first patch of the engine** (`patches/pdf4qt/0001-text-line-width.diff`, applied by `cmake/Pdf4QtCore.cmake`; section A6). No source file of the application changes in this pull request, but the patched engine is the library the EXE is linked with. |
+| Object 2 | **Editing design and Phase 0**: pull request #81, branch `claude/pdf-ninja-1.4-editing`, commit `3bf39df` (or the later commit the owner names; record its SHA in the report; a later commit that changes only this order counts as the same state). `docs/EDITING_DESIGN.md`, `docs/EDITING_PHASE0.md`, `tests/tools/editroundtrip.*`, the fixture `edit-roundtrip.pdf` in `tests/fixtures/make_fixtures.py`, the export test E01, **and the first two patches of the engine** (`patches/pdf4qt/0001-text-graphics-state.diff`, `0002-coordinate-precision.diff`, applied by `cmake/Pdf4QtCore.cmake`; section A6). No source file of the application changes in this pull request, but the patched engine is the library the EXE is linked with. |
 | Decisions it serves | (1) Whether 1.3.0 may stay the released version or needs a corrective release: every Critical or High finding in A1 means a 1.3.1. (2) Whether the owner can rely on the Phase 0 numbers for the go / no-go decision on 1.4.0 and whether the design may be implemented as written: every finding of Medium or higher in A3/A4 is corrected before Phase 1 starts. (3) Whether the engine patch and the way it is applied may stay in the build of the next release: every finding of Medium or higher in A6 is corrected before the pull request is merged. |
 | Goal | For 1.3.0: any way to lose or damage a file by *Save* writing over it, any other file that can now be overwritten, any content that the relaxed leak check lets through. For 1.4.0: any wrong or missing measurement, any risk of the engine's page content editor the design does not name, any rule that does not hold. |
 | Phase A | source review and own tests on synthetic files – any OS (Linux is fine) |
@@ -71,10 +71,20 @@ One order for two objects (owner's decision of 2026-12-30: bundled, one review).
   and unchanged stream objects reused (`rebuildPage`, `StreamPool`, E4), and the result goes through
   `PDFOptimizer`. It counts differences of at least 2 × 2 pixels beside the strict count (`differentBlocks`,
   `visualEqualTolerant`). The fixture has 12 pages.
-* **Engine patch (E12, report section 10.6, `docs/UPSTREAM.md`):** the page content editor dropped a line width set
-  inside a text object (`BT … 2 Tr 0.3 w … ET`); the rebuilt text was stroked with the default width.
-  `PDFEditedPageContentElementText::createItemsAsText` now serializes the width as `<lw v="…"/>` and
-  `PDFPageContentEditorContentStreamBuilder::writeTextCommand` writes it back as `w`. `cmake/Pdf4QtCore.cmake`
+* **Engine patches (`docs/UPSTREAM.md`, report sections 10.6 and 10.7):**
+  * `0001-text-graphics-state.diff` (E12): the page content editor dropped the parameters of the graphics state
+    that change inside a text object (`BT … 2 Tr 0.3 w … ET`: the rebuilt text was stroked with the default width;
+    a `gs` with an alpha: the text became opaque). `PDFEditedPageContentElementText::createItemsAsText` now
+    serializes line width, cap, join, miter limit, dash pattern, stroking and filling alpha, blend mode, overprint
+    and stroke adjustment as tags (`<lw>`, `<lc>`, `<lj>`, `<ml>`, `<ld>`, `<as>`, `<af>`, `<bm>`, `<op>`, `<sj>`),
+    and `PDFPageContentEditorContentStreamBuilder::writeTextCommand` writes them through `writeStateDifference`.
+    The test tool counts such changes (`graphicsStateChangesInText`) and refuses a page with a parameter the patch
+    does not cover (proposed rule R11).
+  * `0002-coordinate-precision.diff` (E13): matrices (`cm`, `Tm`) and path coordinates were written with six
+    decimals; the small shear Word writes for drawings (`-0.000000188`) became zero and Poppler, which adjusts
+    exactly horizontal and vertical strokes to the raster, drew the strokes differently. A new `formatCoordinate`
+    writes numbers below 1 with nine significant digits (at most 15 decimals, below 1e-10 zero).
+  * `cmake/Pdf4QtCore.cmake`
   copies the files a patch names to the build directory, applies `patches/pdf4qt/*.diff` with `git apply` and
   compiles the copies in place of the originals. `THIRD_PARTY_NOTICES.md` and the `SOURCE.txt` written by
   `scripts/make-source-archive.ps1` name the patches.
@@ -121,15 +131,15 @@ One order for two objects (owner's decision of 2026-12-30: bundled, one review).
    commit? Without the secret `JOOMEX_DENYLIST` only the generic publication checks run (this was the case for
    1.3.0) – is that visible enough?
 
-### A6 Engine patch and how it is applied (blocking for the merge)
+### A6 Engine patches and how they are applied (blocking for the merge)
 
 1. **Is the diagnosis right?** Read `createItemsAsText`, `performUpdateGraphicsState` and `writeText` /
    `writeTextCommand` at the pinned commit. Build without the patch (remove the file from `patches/pdf4qt`) and
    with it, and reproduce on your own synthetic files: text with `2 Tr` and a line width set inside the text
    object, before and after the render mode, several changes of the width in one text object, a width set before
    `BT` (must not be written twice or lost), render modes 1, 5 and 6, a width of 0.
-2. **Is the correction right and complete for the line width?** The value goes through `QString::arg(double)`
-   (six significant digits) and `formatNumber` – can a width change visibly by that? Is the width written in the
+2. **Is the correction right and complete for the line width?** The value goes through `QString::number(value, 'g', 12)`
+   and `formatNumber` (six decimals) – can a width change visibly by that? Is the width written in the
    right coordinate space for a text element with its own transformation (`element->getTransform()`, text matrix
    with a scale)? Does the `q … Q` around the text object really keep the width from the following elements, and
    does the following element get the width the original had at that point (the original has no `Q` after `ET`)?
@@ -137,23 +147,36 @@ One order for two objects (owner's decision of 2026-12-30: bundled, one review).
    tag other code may not know: every reader of that text in `Pdf4QtLibCore` (`grep "<tr"`; `pdfocrexport.cpp`
    writes such text), and the exports of PDF Ninja up to 1.3.0, which do not use these classes – confirm from the
    sources that no export path reaches `createItemsAsText` or `writeTextCommand`.
-4. **What the patch leaves out.** Line cap, line join, miter limit, dash pattern and `gs` set inside a text object
-   are dropped in the same place. Show with a synthetic file which of them changes the rebuilt page; say whether
-   the patch should cover them.
-5. **The mechanism** (`cmake/Pdf4QtCore.cmake`, block "Patches of PDF Ninja"): can a configuration succeed although
+4. **The other parameters and what the patch leaves out.** For each parameter the patch serializes (cap, join, miter
+   limit, dash pattern, stroking and filling alpha, blend mode, overprint with `/OP`, `/op` and `/OPM`, stroke
+   adjustment): a synthetic text object that changes it once, twice, and back to the value before `BT`; is the
+   rebuilt page equal in the engine and in a second renderer? `writeStateDifference` creates a new `/ExtGState`
+   entry for the `gs` parameters – is it in the resources of the rebuilt page, also after the pruning of the test
+   tool (`rebuildPage`)? Does a `gs` inside a text object that lies in a transparency group or a form behave the
+   same? For the parameters the patch does not cover (soft mask, rendering intent, flatness, smoothness,
+   alpha-is-shape, transfer functions, halftones): does the test tool refuse every such page (proposed rule R11,
+   `countStateChangesInText`, `isWrittenBackInText`) – find a change inside a text object it does not see.
+5. **Patch 0002, precision.** Is the diagnosis right (Poppler's stroke adjustment; reproduce with your own file and
+   name the Poppler version)? Is `formatCoordinate` correct at the borders (values just below 1, just above
+   1e-10, negative, NaN and infinity, `-0`), and can it write a number a PDF reader does not accept (exponent,
+   more digits than a reader keeps)? Which numbers still go through the six decimals (`formatNumber`: dash arrays,
+   widths, text spacing, colours; the clip and image paths) and can one of them change a page the same way? Does
+   the longer notation change the file size noticeably? The test tool recognizes fewer rectangles with it
+   (`rectanglesAsRe`) – why, and does a rule become thinner in Poppler again because of it (E9)?
+6. **The mechanism** (`cmake/Pdf4QtCore.cmake`, block "Patches of PDF Ninja"): can a configuration succeed although
    a patch was not applied or only partly applied (path outside the build directory, a repository around the build
    directory, a patch with a wrong path prefix, a second configuration over an old build directory, a checkout
    with LF instead of CRLF line ends, Linux, a path with spaces or non-ASCII characters)? Is the unpatched original
    compiled in any case as well, or twice? Do AUTOMOC and the include paths still resolve for a copied `.cpp`?
    Is the limit to `.cpp` files enforced? Is a changed patch file picked up by an incremental build?
-6. **Licence and corresponding source.** PDF4QT is MIT: is the modification named where it has to be
+7. **Licence and corresponding source.** PDF4QT is MIT: is the modification named where it has to be
    (`THIRD_PARTY_NOTICES.md` in the EXE, `SOURCE.txt`, `docs/UPSTREAM.md`)? Does the corresponding-source archive
    let a recipient rebuild the same engine (patch files inside `pdf-ninja/`, unmodified sources in `pdf4qt/`,
    `git` needed at configuration)? Does the build manifest or the EXE say which patches are in it – if not, is
    that a finding?
-7. **The test.** Can export test E01 fail for a build without the patch, and does it fail for the right reason
-   (page 12 of the fixture)? Is a single synthetic page with Helvetica at 40 pt enough, given that the owner's
-   files have the case with embedded symbol fonts at about 11 pt?
+8. **The test.** Can export test E01 fail for a build without each patch, and does it fail for the right reason
+   (pages 12 and 13 of the fixture for 0001, page 14 for 0002, page 15 for the refusal)? Is a synthetic page with
+   Helvetica at 40 pt enough, given that the owner's files have the case with embedded symbol fonts at about 11 pt?
 
 ### A3 Phase 0 tool: are the measurements right? (blocking for the 1.4.0 decision)
 
@@ -196,7 +219,7 @@ One order for two objects (owner's decision of 2026-12-30: bundled, one review).
    `/Rotate`, several content streams, a content stream that ends inside `q`. Claude's fixture has an embedded
    TrueType font only as a font generated by the script (rectangles as glyphs, pages 8 and 9); **real subset fonts,
    CFF and Type 1 font programs are not measured** – measure them with fonts you may generate or use freely.
-2. For each risk E1–E12: confirmed, wrong, or incomplete? Name risks the design misses. E7 shows that the engine's
+2. For each risk E1–E13: confirmed, wrong, or incomplete? Name risks the design misses. E7 shows that the engine's
    renderer cannot be the only judge of the visual check: find other content the engine draws differently from a
    conforming viewer (compare its rendering of your **original** files with Poppler or another renderer), because
    the round trip freezes every such difference into the page. Is the proposed rule R8 enough?
@@ -235,7 +258,7 @@ One order for two objects (owner's decision of 2026-12-30: bundled, one review).
 * Anything of a redacted page that the relaxed leak check no longer sees (A2.1).
 * A Phase 0 number that looks better than the engine really is (A3.1, A3.2, A3.3).
 * A build that silently contains the unpatched engine, or a patched engine that changes an export of 1.3.0
-  (A6.3, A6.5).
+  (A6.3, A6.6).
 * Statements of `EDITING_DESIGN.md`, `EDITING_PHASE0.md` and `CHANGELOG.md` that the reproduced results do not
   support.
 

@@ -30,6 +30,7 @@
 #include <QTextStream>
 
 #include <algorithm>
+#include <map>
 #include <cmath>
 #include <set>
 
@@ -480,6 +481,64 @@ QStringList rebuildPage(const pdf::PDFDocument* document, EngineCaches& caches, 
     return errors;
 }
 
+// Changes of the graphics state inside a text object, by parameter. The processor records each of them as an item of
+// the text element. The text form of the element (createItemsAsText) carries colours, the text state and - with
+// patches/pdf4qt/0001 - line width, cap, join, miter limit, dash pattern, alpha, blend mode, overprint and stroke
+// adjustment. The other parameters are not written back; isWrittenBackInText() tells them apart.
+bool isWrittenBackInText(const QString& name)
+{
+    static const QStringList written = { "lineWidth", "lineCap", "lineJoin", "miterLimit", "dashPattern", "alphaStroking",
+                                         "alphaFilling", "blendMode", "overprint", "strokeAdjustment" };
+    return written.contains(name);
+}
+
+void countStateChangesInText(const pdf::PDFEditedPageContentElementText* text, std::map<QString, int>& counts)
+{
+    using State = pdf::PDFPageContentProcessorState;
+    static const std::pair<State::StateFlag, const char*> names[] = {
+        { State::StateLineWidth, "lineWidth" },
+        { State::StateLineCapStyle, "lineCap" },
+        { State::StateLineJoinStyle, "lineJoin" },
+        { State::StateMitterLimit, "miterLimit" },
+        { State::StateLineDashPattern, "dashPattern" },
+        { State::StateAlphaStroking, "alphaStroking" },
+        { State::StateAlphaFilling, "alphaFilling" },
+        { State::StateBlendMode, "blendMode" },
+        { State::StateOverprint, "overprint" },
+        { State::StateSoftMask, "softMask" },
+        { State::StateRenderingIntent, "renderingIntent" },
+        { State::StateFlatness, "flatness" },
+        { State::StateSmoothness, "smoothness" },
+        { State::StateAlphaIsShape, "alphaIsShape" },
+        { State::StateStrokeAdjustment, "strokeAdjustment" },
+        { State::StateBlackPointCompensation, "blackPointCompensation" },
+        { State::StateBlackGenerationFunction, "blackGeneration" },
+        { State::StateUndercolorRemovalFunction, "undercolorRemoval" },
+        { State::StateTransferFunction, "transferFunction" },
+        { State::StateHalftone, "halftone" },
+        { State::StateHalftoneOrigin, "halftoneOrigin" },
+    };
+    State state = text->getState();
+    state.setStateFlags(State::StateFlags());
+    for (const pdf::PDFEditedPageContentElementText::Item& item : text->getItems())
+    {
+        if (!item.isUpdateGraphicState)
+        {
+            continue;
+        }
+        State changed = state;
+        changed.setStateFlags(State::StateFlags());
+        changed.setState(item.state);
+        const State::StateFlags flags = changed.getStateFlags();
+        for (const auto& [flag, name] : names)
+        {
+            counts[QString::fromLatin1(name)] += flags.testFlag(flag) ? 1 : 0;
+        }
+        state = changed;
+        state.setStateFlags(State::StateFlags());
+    }
+}
+
 QImage renderForCheck(PageDrawContext& context, const PageGeometry& geometry, int pageIndex, QStringList* errors)
 {
     const QSizeF points = geometry.displaySizePoints(geometry.baseQuarter);
@@ -559,7 +618,7 @@ int runEditRoundtrip(const QStringList& arguments)
 {
     if (arguments.size() != 4)
     {
-        return failWith(QStringLiteral("usage: pdf-ninja-testtool edit-roundtrip <in.pdf> <out.pdf>"));
+        return failWith(QStringLiteral("usage: pdf-ninja-testtool edit-roundtrip <in.pdf> <out.pdf>   (out \"-\": take apart only)"));
     }
     LoadResult loaded = loadPdfFile(arguments[2], [](QString*) { return false; });
     if (loaded.status != LoadResult::Status::Ok)
@@ -579,6 +638,10 @@ int runEditRoundtrip(const QStringList& arguments)
     StreamPool pool;
     RebuildStatistics statistics;
 
+    // Output "-": the pages are taken apart and counted, nothing is rebuilt, written or rendered. For files on which
+    // the visual check runs too long (risk E11).
+    const bool decomposeOnly = arguments[3] == QLatin1String("-");
+    std::map<QString, int> stateChangesInText;
     const size_t pageCount = document->getCatalog()->getPageCount();
     std::vector<QJsonObject> reports(pageCount);
     std::vector<bool> rebuilt(pageCount, false);
@@ -599,11 +662,25 @@ int runEditRoundtrip(const QStringList& arguments)
             const Decomposition second = decompose(document, caches, index);
             int counts[4] = { 0, 0, 0, 0 };
             int invisible = 0;
+            std::map<QString, int> pageStateChanges;
             for (size_t i = 0; i < first.content.getElementCount(); ++i)
             {
                 const pdf::PDFEditedPageContentElement* element = first.content.getElement(i);
                 ++counts[qBound(0, int(element->getType()), 3)];
                 invisible += element->asText() && hasInvisibleText(element->asText()) ? 1 : 0;
+                if (element->asText())
+                {
+                    countStateChangesInText(element->asText(), pageStateChanges);
+                }
+            }
+            QStringList lostInText;
+            for (const auto& [name, count] : pageStateChanges)
+            {
+                stateChangesInText[name] += count;
+                if (count > 0 && !isWrittenBackInText(name))
+                {
+                    lostInText.append(name);
+                }
             }
             report.insert("elements", QJsonObject{ { "path", counts[int(pdf::PDFEditedPageContentElement::Type::Path)] },
                                                    { "text", counts[int(pdf::PDFEditedPageContentElement::Type::Text)] },
@@ -612,9 +689,20 @@ int runEditRoundtrip(const QStringList& arguments)
             report.insert("invisibleTextElements", invisible);
             report.insert("stableDecomposition", first.signature == second.signature);
             report.insert("processErrors", QJsonArray::fromStringList(first.errors));
+            if (decomposeOnly)
+            {
+                continue;
+            }
             if (optional)
             {
                 report.insert("refused", QStringLiteral("optional content (R3)"));
+                continue;
+            }
+            if (!lostInText.isEmpty())
+            {
+                // Proposed rule R11: a parameter of the graphics state that changes inside a text object and that the
+                // editor of the engine cannot write back (soft mask, rendering intent, flatness, ...).
+                report.insert("refused", QStringLiteral("graphics state in text (R11): ") + lostInText.join(QStringLiteral(", ")));
                 continue;
             }
             std::set<pdf::PDFObjectReference> visitedPatterns;
@@ -635,6 +723,25 @@ int runEditRoundtrip(const QStringList& arguments)
         {
             report.insert("exception", QString::fromLocal8Bit(exception.what()));
         }
+    }
+
+    QJsonObject stateChanges;
+    for (const auto& [name, count] : stateChangesInText)
+    {
+        if (count > 0)
+        {
+            stateChanges.insert(name, count);
+        }
+    }
+    if (decomposeOnly)
+    {
+        QJsonArray pages;
+        for (const QJsonObject& report : reports)
+        {
+            pages.append(report);
+        }
+        print(QJsonObject{ { "pages", pages }, { "graphicsStateChangesInText", stateChanges } });
+        return 0;
     }
 
     QString error;
@@ -715,6 +822,7 @@ int runEditRoundtrip(const QStringList& arguments)
                        { "rectanglesAsRe", statistics.rectangles },
                        { "resourcesRemoved", statistics.resourcesRemoved },
                        { "objectsReused", statistics.objectsReused },
+                       { "graphicsStateChangesInText", stateChanges },
                        { "summary", QJsonObject{ { "pages", int(pageCount) },
                                                  { "refused", pagesRefused },
                                                  { "failed", pagesFailed },

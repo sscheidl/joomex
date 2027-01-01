@@ -852,7 +852,10 @@ def make_edit_roundtrip(out: Path, manifest: dict) -> None:
     (Type 0, Identity-H, /ToUnicode); 10: a table drawn the way Word does it, with rules that are thin filled
     rectangles (risk E9), and the image of page 1 again; 11: a shape filled with a shading pattern (risk E8: refused);
     12: text made bold the way Word does it for a font without a bold cut, filled and stroked with a line width set
-    inside the text object (risk E12)."""
+    inside the text object (risk E12); 13: the other parameters of the graphics state changed inside a text object
+    (dash pattern, cap, join, miter limit, alpha; risk E12); 14: a drawing as a form XObject under a matrix with the
+    small shear Word writes, with thin horizontal and vertical strokes (risk E13); 15: a rendering intent changed
+    inside a text object, which the editor cannot write back (proposed rule R11: refused)."""
     pdf = PDF()
     catalog, pages_ref = pdf.reserve(), pdf.reserve()
     font = helvetica(pdf)
@@ -871,6 +874,12 @@ def make_edit_roundtrip(out: Path, manifest: dict) -> None:
                       b'/Function << /FunctionType 2 /Domain [0 1] /C0 [1 0.9 0.2] /C1 [0.1 0.3 0.8] /N 1 >> /Extend [true true] >>')
     shading_pattern = pdf.add(f'<< /Type /Pattern /PatternType 2 /Shading {shading} 0 R >>'.encode())
     half = pdf.add(b'<< /Type /ExtGState /ca 0.5 /CA 0.5 >>')
+    light = pdf.add(b'<< /Type /ExtGState /ca 0.3 >>')
+    drawing = pdf.add(PDF.stream(b'/Type /XObject /Subtype /Form /BBox [0 0 282.96 196.7] /Matrix [0.25445 0 0 0.36605 0 0]',
+                                 b'0.39472 w 0 G 1 j\n' + b''.join(b'30 %.3f m 250 %.3f l S\n' % (y, y) for y in
+                                                                     (20.123, 41.377, 62.611, 83.859, 105.093, 126.341, 147.577, 168.829))
+                                 + b''.join(b'%.3f 10 m %.3f 190 l S\n' % (x, x) for x in
+                                            (40.131, 71.373, 102.617, 133.851, 165.099, 196.337, 227.583))))
     layer = pdf.add(b'<< /Type /OCG /Name (EDIT_HIDDEN_LAYER) >>')
     fonts = f'/Font << /F1 {font} 0 R /F2 {bold} 0 R >>'
     program, gids = synthetic_truetype()
@@ -928,6 +937,14 @@ def make_edit_roundtrip(out: Path, manifest: dict) -> None:
         ('BT /F1 14 Tf 72 760 Td (EDIT_SHADING_PATTERN) Tj ET\n/Pattern cs /P1 scn 72 500 328 150 re f\n',
          f'{fonts} /Pattern << /P1 {shading_pattern} 0 R >>', ''),
         ('BT /F1 40 Tf 72 700 Td 2 Tr 0.1 w 0 g 0 G (EDIT_FAKE_BOLD) Tj ET\n', fonts, ''),
+        ('BT /F1 60 Tf 72 700 Td 1 Tr 0 G 3 w [6 3] 2 d 1 J 1 j (EDIT_DASH) Tj\n'
+         '0 -90 Td [] 0 d 0 J 0 j 2 M 6 w (EDIT_MITER) Tj\n'
+         '0 -90 Td 0 Tr 0 0 1 rg /G2 gs (EDIT_ALPHA) Tj ET\n',
+         f'{fonts} /ExtGState << /G2 {light} 0 R >>', ''),
+        ('BT /F1 14 Tf 72 760 Td (EDIT_DRAWING_MATRIX) Tj ET\n'
+         'q 88.85 117.99 435.3 302.74 re W* n 6.0458 -0.000000188 -0.000000094 4.2047 88.85 117.99 cm /Dr Do Q\n',
+         f'{fonts} /XObject << /Dr {drawing} 0 R >>', ''),
+        ('BT /F1 14 Tf 72 760 Td (EDIT_INTENT_ONE) Tj /Saturation ri 0 -24 Td (EDIT_INTENT_TWO) Tj ET\n', fonts, ''),
     ]
     refs = [pdf.reserve() for _ in bodies]
     for ref, (body, resources, extra) in zip(refs, bodies):

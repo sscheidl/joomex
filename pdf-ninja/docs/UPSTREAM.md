@@ -50,10 +50,11 @@ does not apply, or that leaves a file unchanged, stops the configuration. Only `
 
 | Patch | Files | What it corrects | Fixed by |
 |---|---|---|---|
-| `0001-text-line-width.diff` | `pdfpagecontenteditorprocessor.cpp`, `pdfpagecontenteditorcontentstreambuilder.cpp` | Page content editor: a line width set inside a text object (`BT … 2 Tr 0.3 w … ET`, the bold of word processors for fonts without a bold cut) was not written back, so the rebuilt text was stroked with the default width of 1 and got heavier. The width is now serialized as `<lw v="…"/>` in the text of the element and written as `w` (risk E12, `docs/EDITING_PHASE0.md`, section 10.6). | export test E01, page 12 of `edit-roundtrip.pdf` |
+| `0001-text-graphics-state.diff` | `pdfpagecontenteditorprocessor.cpp`, `pdfpagecontenteditorcontentstreambuilder.cpp` | Page content editor: parameters of the graphics state changed **inside a text object** were recorded but not written back. Text that is filled and stroked (`BT … 2 Tr 0.3 w … ET`, the bold of word processors for fonts without a bold cut) was stroked with the default width of 1 and got heavier; transparent text became opaque. `createItemsAsText` now serializes line width, cap, join, miter limit, dash pattern, stroking and filling alpha, blend mode, overprint and stroke adjustment (`<lw>`, `<lc>`, `<lj>`, `<ml>`, `<ld>`, `<as>`, `<af>`, `<bm>`, `<op>`, `<sj>`), and `writeTextCommand` writes them through `writeStateDifference` (risk E12, `docs/EDITING_PHASE0.md`, sections 10.6 and 10.7). Not covered: soft mask, rendering intent, flatness, smoothness, transfer functions, halftones – the test tool refuses such pages (proposed rule R11). | export test E01, pages 12, 13 and 15 of `edit-roundtrip.pdf` |
+| `0002-coordinate-precision.diff` | `pdfpagecontenteditorcontentstreambuilder.cpp` | Page content editor: matrices (`cm`, `Tm`) and path coordinates were written with six decimals, so everything below 0.0000005 became zero. That removed the small shear of the matrices Word writes for drawings (`-0.000000188`); a viewer with stroke adjustment (Poppler) then treats the strokes as exactly horizontal or vertical and draws them differently. It also moved clip edges written in the unit space of an image. Numbers below 1 now get nine significant digits (at most 15 decimals, below 1e-10 zero); numbers from 1 on are written as before (risk E13, `docs/EDITING_PHASE0.md`, section 10.7). | export test E01, page 14 of `edit-roundtrip.pdf` |
 
-The classes of this patch are not used by the application up to 1.3.0 (the export does not take pages apart); the
-patch matters for the editing of 1.4.0. Not reported upstream yet.
+The classes of these patches are not used by the application up to 1.3.0 (the export does not take pages apart);
+the patches matter for the editing of 1.4.0. Not reported upstream yet.
 
 ## Analysed classes and functions (at the pinned commit)
 
