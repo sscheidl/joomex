@@ -7,8 +7,8 @@ One order for two objects (owner's decision of 2026-12-30: bundled, one review).
 | | |
 |---|---|
 | Object 1 | **PDF Ninja 1.3.0 as released**: tag `pdf-ninja-v1.3.0` (commit `75221f3`), range `pdf-ninja-v1.2.0..pdf-ninja-v1.3.0`, only `pdf-ninja/` and `.github/workflows/pdf-ninja-release.yml`. Released on 2026-12-30 **without an independent review** (owner's decision of 2026-12-16) and in use on the school computer. |
-| Object 2 | **Editing design and Phase 0**: pull request #81, branch `claude/pdf-ninja-1.4-editing`, commit `347f839` (or the later commit the owner names; record its SHA in the report; a later commit that changes only this order counts as the same state). `docs/EDITING_DESIGN.md`, `docs/EDITING_PHASE0.md`, `tests/tools/editroundtrip.*`, the fixture `edit-roundtrip.pdf` in `tests/fixtures/make_fixtures.py`, the export test E01. No code of the application changes in this pull request. |
-| Decisions it serves | (1) Whether 1.3.0 may stay the released version or needs a corrective release: every Critical or High finding in A1 means a 1.3.1. (2) Whether the owner can rely on the Phase 0 numbers for the go / no-go decision on 1.4.0 and whether the design may be implemented as written: every finding of Medium or higher in A3/A4 is corrected before Phase 1 starts. |
+| Object 2 | **Editing design and Phase 0**: pull request #81, branch `claude/pdf-ninja-1.4-editing`, commit `3bf39df` (or the later commit the owner names; record its SHA in the report; a later commit that changes only this order counts as the same state). `docs/EDITING_DESIGN.md`, `docs/EDITING_PHASE0.md`, `tests/tools/editroundtrip.*`, the fixture `edit-roundtrip.pdf` in `tests/fixtures/make_fixtures.py`, the export test E01, **and the first patch of the engine** (`patches/pdf4qt/0001-text-line-width.diff`, applied by `cmake/Pdf4QtCore.cmake`; section A6). No source file of the application changes in this pull request, but the patched engine is the library the EXE is linked with. |
+| Decisions it serves | (1) Whether 1.3.0 may stay the released version or needs a corrective release: every Critical or High finding in A1 means a 1.3.1. (2) Whether the owner can rely on the Phase 0 numbers for the go / no-go decision on 1.4.0 and whether the design may be implemented as written: every finding of Medium or higher in A3/A4 is corrected before Phase 1 starts. (3) Whether the engine patch and the way it is applied may stay in the build of the next release: every finding of Medium or higher in A6 is corrected before the pull request is merged. |
 | Goal | For 1.3.0: any way to lose or damage a file by *Save* writing over it, any other file that can now be overwritten, any content that the relaxed leak check lets through. For 1.4.0: any wrong or missing measurement, any risk of the engine's page content editor the design does not name, any rule that does not hold. |
 | Phase A | source review and own tests on synthetic files – any OS (Linux is fine) |
 | Phase B | the released EXE of 1.3.0 (GitHub release `pdf-ninja-v1.3.0`, check `SHA256SUMS.txt`) and the test tool of the CI run of #81 on a Windows PC |
@@ -23,8 +23,8 @@ One order for two objects (owner's decision of 2026-12-30: bundled, one review).
   Reproduce. Every statement is **MEASURED** (date, OS, tool versions, command) or **NOT MEASURED**; nothing not run
   is reported as passed.
 * Every finding: `file:line`, synthetic reproduction, severity, impact, minimal fix proposal (in the report only).
-* Budget: sections in priority order A1, A3, A4, A2, A5. If time runs out, stop at a section boundary and list the
-  rest under "Not tested". A1 and A3 must be finished in any case.
+* Budget: sections in priority order A1, A6, A3, A4, A2, A5. If time runs out, stop at a section boundary and list
+  the rest under "Not tested". A1, A6 and A3 must be finished in any case.
 * Severity levels as in `docs/CODEX_REVIEW_ADVANCED_OCR.md` (Critical / High / Medium / Low).
 
 ## 1. What changed
@@ -64,6 +64,20 @@ One order for two objects (owner's decision of 2026-12-30: bundled, one review).
   (tiling patterns are shifted by the round trip; the engine's own comparison calls the page equal, Poppler does
   not) and proposes a rule R8 (pages painting with a tiling pattern are not editable). Export test E01 fixes these
   results, the two known deviations included (pages 2 and 3 of the fixture).
+* Later commits of the pull request (report sections 9 and 10): 26 files of the owner measured (numbers only; the
+  files are not in the repository and not available to you). New risks E8 to E12. The test tool now works around
+  three findings outside the engine's builder: rectangles are written as `re` again (`rectanglesAsRe`, E9), pages
+  with a shading pattern are refused (`usesShadingPattern`, proposed R10, E8), unused resource entries are removed
+  and unchanged stream objects reused (`rebuildPage`, `StreamPool`, E4), and the result goes through
+  `PDFOptimizer`. It counts differences of at least 2 × 2 pixels beside the strict count (`differentBlocks`,
+  `visualEqualTolerant`). The fixture has 12 pages.
+* **Engine patch (E12, report section 10.6, `docs/UPSTREAM.md`):** the page content editor dropped a line width set
+  inside a text object (`BT … 2 Tr 0.3 w … ET`); the rebuilt text was stroked with the default width.
+  `PDFEditedPageContentElementText::createItemsAsText` now serializes the width as `<lw v="…"/>` and
+  `PDFPageContentEditorContentStreamBuilder::writeTextCommand` writes it back as `w`. `cmake/Pdf4QtCore.cmake`
+  copies the files a patch names to the build directory, applies `patches/pdf4qt/*.diff` with `git apply` and
+  compiles the copies in place of the originals. `THIRD_PARTY_NOTICES.md` and the `SOURCE.txt` written by
+  `scripts/make-source-archive.ps1` name the patches.
 
 ## Phase A – code review and own tests
 
@@ -107,6 +121,40 @@ One order for two objects (owner's decision of 2026-12-30: bundled, one review).
    commit? Without the secret `JOOMEX_DENYLIST` only the generic publication checks run (this was the case for
    1.3.0) – is that visible enough?
 
+### A6 Engine patch and how it is applied (blocking for the merge)
+
+1. **Is the diagnosis right?** Read `createItemsAsText`, `performUpdateGraphicsState` and `writeText` /
+   `writeTextCommand` at the pinned commit. Build without the patch (remove the file from `patches/pdf4qt`) and
+   with it, and reproduce on your own synthetic files: text with `2 Tr` and a line width set inside the text
+   object, before and after the render mode, several changes of the width in one text object, a width set before
+   `BT` (must not be written twice or lost), render modes 1, 5 and 6, a width of 0.
+2. **Is the correction right and complete for the line width?** The value goes through `QString::arg(double)`
+   (six significant digits) and `formatNumber` – can a width change visibly by that? Is the width written in the
+   right coordinate space for a text element with its own transformation (`element->getTransform()`, text matrix
+   with a scale)? Does the `q … Q` around the text object really keep the width from the following elements, and
+   does the following element get the width the original had at that point (the original has no `Q` after `ET`)?
+3. **Can the patch damage anything that worked?** The text form of an element (`getItemsAsText`) now contains a
+   tag other code may not know: every reader of that text in `Pdf4QtLibCore` (`grep "<tr"`; `pdfocrexport.cpp`
+   writes such text), and the exports of PDF Ninja up to 1.3.0, which do not use these classes – confirm from the
+   sources that no export path reaches `createItemsAsText` or `writeTextCommand`.
+4. **What the patch leaves out.** Line cap, line join, miter limit, dash pattern and `gs` set inside a text object
+   are dropped in the same place. Show with a synthetic file which of them changes the rebuilt page; say whether
+   the patch should cover them.
+5. **The mechanism** (`cmake/Pdf4QtCore.cmake`, block "Patches of PDF Ninja"): can a configuration succeed although
+   a patch was not applied or only partly applied (path outside the build directory, a repository around the build
+   directory, a patch with a wrong path prefix, a second configuration over an old build directory, a checkout
+   with LF instead of CRLF line ends, Linux, a path with spaces or non-ASCII characters)? Is the unpatched original
+   compiled in any case as well, or twice? Do AUTOMOC and the include paths still resolve for a copied `.cpp`?
+   Is the limit to `.cpp` files enforced? Is a changed patch file picked up by an incremental build?
+6. **Licence and corresponding source.** PDF4QT is MIT: is the modification named where it has to be
+   (`THIRD_PARTY_NOTICES.md` in the EXE, `SOURCE.txt`, `docs/UPSTREAM.md`)? Does the corresponding-source archive
+   let a recipient rebuild the same engine (patch files inside `pdf-ninja/`, unmodified sources in `pdf4qt/`,
+   `git` needed at configuration)? Does the build manifest or the EXE say which patches are in it – if not, is
+   that a finding?
+7. **The test.** Can export test E01 fail for a build without the patch, and does it fail for the right reason
+   (page 12 of the fixture)? Is a single synthetic page with Helvetica at 40 pt enough, given that the owner's
+   files have the case with embedded symbol fonts at about 11 pt?
+
 ### A3 Phase 0 tool: are the measurements right? (blocking for the 1.4.0 decision)
 
 1. `runEditRoundtrip()`: does the rebuilt page really contain the output of the content stream builder (not the
@@ -115,7 +163,10 @@ One order for two objects (owner's decision of 2026-12-30: bundled, one review).
    (compare `renderErrorsAfter`, the missing render errors of the original, pages of different size)?
 2. The visual check: is "one channel differs by more than 32 at 150 dpi" able to miss lost content (thin lines, small
    text, light colours, a missing 1 px rule, content outside the crop box, content under an opaque shape)? Propose a
-   better measure if it is not. Annotations are drawn in both renderings – can they hide a difference?
+   better measure if it is not. Annotations are drawn in both renderings – can they hide a difference? The tool now
+   also reports `visualEqualTolerant` (no block of 2 × 2 differing pixels; report section 10.5 explains it by
+   rounding at clip edges that lie on a pixel centre). Is that explanation right, and what does the rule let
+   through – construct lost or changed content that stays one pixel thin at 150 dpi.
 3. `usesOptionalContent()` (R3): find content with optional content it does not see (inline `/OC` in an image
    XObject, a form XObject, a pattern or a Type 3 font; `/Properties` inherited from the page tree; an OCMD; marked
    content with an inline property list; annotations with `/OC`). Each miss is a page that would lose hidden content
@@ -128,6 +179,12 @@ One order for two objects (owner's decision of 2026-12-30: bundled, one review).
 7. `runFallbackFonts()`: are the requests the ones `PDFEditorFallbackFontManager` makes (family from the font
    descriptor, weight, stretch, italic are not modelled)? Is `fsType` read correctly (table offset, byte order, bits
    1 and 9, fonts without an OS/2 table, TrueType collections)?
+8. The workarounds in `rebuildPage()` and `rectanglesAsRe()`: can the rewrite to `re` change a path (rectangles
+   that are not closed, not axis-parallel after a `cm`, followed by more segments, inside a clip or a form)? Can
+   the pruning of resources or the reuse of stream objects remove or exchange something the page still needs
+   (names with `#`, resources used only by a nested form or pattern, inherited resources, two different streams of
+   the same length)? Can `PDFOptimizer` drop objects that are still in use?
+9. `usesShadingPattern()` (proposed R10): misses and false alarms, as in item 3.
 
 ### A4 The design against the engine's sources and your own measurements
 
@@ -139,7 +196,7 @@ One order for two objects (owner's decision of 2026-12-30: bundled, one review).
    `/Rotate`, several content streams, a content stream that ends inside `q`. Claude's fixture has an embedded
    TrueType font only as a font generated by the script (rectangles as glyphs, pages 8 and 9); **real subset fonts,
    CFF and Type 1 font programs are not measured** – measure them with fonts you may generate or use freely.
-2. For each risk E1–E7: confirmed, wrong, or incomplete? Name risks the design misses. E7 shows that the engine's
+2. For each risk E1–E12: confirmed, wrong, or incomplete? Name risks the design misses. E7 shows that the engine's
    renderer cannot be the only judge of the visual check: find other content the engine draws differently from a
    conforming viewer (compare its rendering of your **original** files with Poppler or another renderer), because
    the round trip freezes every such difference into the page. Is the proposed rule R8 enough?
@@ -177,6 +234,8 @@ One order for two objects (owner's decision of 2026-12-30: bundled, one review).
 * Any way 1.3.0 destroys or replaces a file the user did not mean to replace (A1.1, A1.2).
 * Anything of a redacted page that the relaxed leak check no longer sees (A2.1).
 * A Phase 0 number that looks better than the engine really is (A3.1, A3.2, A3.3).
+* A build that silently contains the unpatched engine, or a patched engine that changes an export of 1.3.0
+  (A6.3, A6.5).
 * Statements of `EDITING_DESIGN.md`, `EDITING_PHASE0.md` and `CHANGELOG.md` that the reproduced results do not
   support.
 
@@ -185,9 +244,9 @@ One order for two objects (owner's decision of 2026-12-30: bundled, one review).
 ```
 # Codex review <date> – PDF Ninja 1.3.0 and the editing design (Phase 0)
 Commits: 1.3.0 <sha> · #81 <sha>  ·  OS/tools: <…>
-## Summary (one verdict per object)
+## Summary (one verdict per object, and one for the engine patch)
 ## Findings
-### <ID> <title> – <Critical|High|Medium|Low> – <1.3.0|Phase 0|Design>
+### <ID> <title> – <Critical|High|Medium|Low> – <1.3.0|Phase 0|Design|Engine patch>
 file:line · reproduction · impact · proposal
 ## Evidence
 ## Reproduced measurements (round trip, fallback fonts)
