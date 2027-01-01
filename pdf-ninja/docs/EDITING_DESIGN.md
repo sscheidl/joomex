@@ -11,6 +11,10 @@ soft masks and blend modes, running time, line width of stroked text lost). The 
 report only. E12 and E13 (small matrix entries rounded to zero) are corrected by patches of the engine
 (`patches/pdf4qt`, report sections 10.6 and 10.7).
 
+**Owner's decisions of 2027-01-01 (§9):** defects of the engine that can be identified on ordinary documents are
+corrected (E12, E13); for designed documents the engine is not corrected further – pages with a soft mask (R9)
+and pages with a spot colour (R12) are refused (§5).
+
 ## 1. Scope (owner's decisions of 2026-12-16)
 
 * **Documents:** ordinary digital PDFs as one receives them (exports from Word, LibreOffice and similar programs,
@@ -113,6 +117,30 @@ path: taken over unchanged, not rewritten.
   `SetText` against the document's font and the cascade, `QRawFont::fontTable("OS/2")`); if the engine's choice of
   substitute font cannot be steered from outside, a small patch of `pdfeditorfallbackfont.cpp`, kept like the
   existing vcpkg patches and listed in the corresponding source.
+* **R9 – pages with a soft mask in the graphics state cannot be edited** (E10; owner's decision of 2027-01-01).
+  The engine's editor does not write such a mask back: what it faded out is painted in full, and the engine's own
+  rendering does not show the difference (report section 10.8). A page is refused when an `/ExtGState` dictionary
+  that can be reached from its resources has an `/SMask` entry other than `/None`. "Reached" means: the resources
+  of the page, of its form XObjects and patterns at any depth, and of the transparency groups of the soft masks
+  themselves. The test reads the resources before the engine's editor runs. It does not look at the content, so a
+  mask that is defined and never set, or that fades nothing out, refuses the page as well (measured: 2 of the 4
+  pages of one flyer, report section 10.9) – the rule errs to the safe side. Not part of R9: the `/SMask` of an
+  image XObject (the image object is reused as it is) and blend modes (written back; pages with a blend mode and
+  without a soft mask came back equal in the measurement). The tool says so on that page, as for R3.
+* **R12 – pages with a spot colour cannot be edited** (E15; owner's decision of 2027-01-01). The engine's editor
+  writes every colour as a device colour; a `/Separation` colour came back as another colour, again unseen by the
+  engine's own rendering (report section 10.9). A page is refused when a colour space that can be reached from
+  its resources is of the family `/Separation` or `/DeviceN` – directly in a `/ColorSpace` dictionary, as the base
+  of an `/Indexed` space or as the underlying space of a `/Pattern` space; "reached" as in R9. The test reads the
+  resources, so a space that is defined and never used refuses the page as well. Not part of R12: the colour
+  space of an image XObject (the image object is reused as it is) and `/ICCBased` spaces (also written as device
+  colours; no visible change on the measured pages, print and colour-managed viewers NOT MEASURED – open).
+
+The numbers R8, R10 and R11 are proposals of the report (tiling patterns, shading patterns, graphics state in text
+that cannot be written back) and not decided. R9 and R12 are not implemented: the test tool applies R3 and the
+proposals R10 and R11, not these two. **Open:** E14 (a character written back with another code, report section
+10.8) has no rule of its own; on the measured files every page with it also had a soft mask, which is no
+guarantee for other files.
 
 ## 6. Checks before saving
 
@@ -122,6 +150,9 @@ In addition to today's checks (re-open, structure, leak check for masked pages, 
   union of the old and new bounding boxes of all edited elements (plus 2 px), the pixels must be equal within a
   small tolerance for antialiasing. A difference stops the save with the page number ("the page would change outside
   your edits"). This catches E3, lost optional content, missing fonts and builder errors in one place.
+  **Limit measured in Phase 0:** this check uses the engine's renderer, which draws the original with the same
+  gaps the editor has. It does not see E7, E9, E10, E14 and E15. That is why R9 and R12 are tests of the page's
+  resources before the editor runs and not results of this check.
 * **Builder errors** (`PDFPageContentEditorContentStreamBuilder` error list) stop the save.
 * **Text check:** for each `SetText`, the re-opened file's text of that element equals the requested text (as for
   the OCR verification).
@@ -157,3 +188,13 @@ image, rendering outside the edits unchanged).
 * **Q2 – tagged PDFs:** irrelevant, PDF Ninja is for the owner's own use → R4 (allowed, no question).
 * **Q3 – real-world sample for Phase 0:** letters, forms, worksheets.
 * Open: whether 1.4.0 gets its own pull request after 1.3.0 (proposed) – this draft is on the branch of 1.3.0 for now.
+
+### Owner's decisions of 2027-01-01 (after Phase 0)
+
+* A defect inside the engine is to be found and corrected rather than worked around by refusing pages → patches
+  `0001` and `0002` (E12, E13; `docs/UPSTREAM.md`).
+* An object that is not edited must come back as it was. The editor is not meant to compete with a full PDF
+  editor: where the engine cannot write a kind of content back, and correcting it would be out of proportion, the
+  page is refused and stays unchanged → R9 (soft masks) and R12 (spot colours). Such documents are edited with
+  another program.
+* The remaining differences on Word exports (single pixels at edges, below the 2 × 2 rule) are accepted.

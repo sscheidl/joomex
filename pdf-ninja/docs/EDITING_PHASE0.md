@@ -1,6 +1,6 @@
 # Editing, Phase 0: measurements of the engine's page content editor
 
-Status: **synthetic fixture MEASURED (embedded TrueType fonts included); nine scans of the owner MEASURED (section 9); seventeen digital PDFs of the owner MEASURED (section 10); E4, E8 and E9 corrected in the test tool and the Word exports MEASURED again (section 10.3); cause of the differences for the engine MEASURED (section 10.5, new risk E12); E12 corrected by a patch of the engine and MEASURED again (section 10.6); the remaining differences of the Word exports for Poppler traced to a second defect (E13) and corrected, E12 widened to the other parameters (section 10.7); cause of E10 MEASURED, not corrected (section 10.8, new risk E14); seven flyers and posters of the owner MEASURED (section 10.9, new risk E15).** No edit is measured. No go / no-go decision yet.
+Status: **synthetic fixture MEASURED (embedded TrueType fonts included); nine scans of the owner MEASURED (section 9); seventeen digital PDFs of the owner MEASURED (section 10); E4, E8 and E9 corrected in the test tool and the Word exports MEASURED again (section 10.3); cause of the differences for the engine MEASURED (section 10.5, new risk E12); E12 corrected by a patch of the engine and MEASURED again (section 10.6); the remaining differences of the Word exports for Poppler traced to a second defect (E13) and corrected, E12 widened to the other parameters (section 10.7); cause of E10 MEASURED, not corrected (section 10.8, new risk E14); seven flyers and posters of the owner MEASURED (section 10.9, new risk E15); rules R9 and R12 decided by the owner on 2027-01-01 (design §5).** No edit is measured. No go / no-go decision yet.
 This report belongs to `docs/EDITING_DESIGN.md` (section 8, Phase 0). Nothing of the editing is in the application.
 
 | | |
@@ -297,6 +297,7 @@ The engine is not changed. The test tool now does three things around the engine
    (E10, E11). Such pages must be refused by a rule, because the engine's own check does not notice the damage:
    proposed rule R9 – refuse pages whose resources contain a soft mask or a blend mode other than Normal
    (section 10.8: the soft mask is the measured cause; a blend mode alone was not seen to change a page).
+   **Decided on 2027-01-01 as R9 for soft masks only (design §5).**
 6. Of 582 pages of everyday files, 265 could be measured: 230 are pixel-equal for the engine, fewer than half for
    Poppler. The engine's comparison alone is not a sufficient guard (E7, E9, E10).
 
@@ -539,8 +540,9 @@ flyer of four pages (E11).
 **Soft masks (E10) on these files.** Two of the four InDesign pages set a luminosity soft mask with `gs`; the
 rebuilt pages do not have it. Here the loss changes nothing: the original with the masks set to `/None` by hand
 differs from the original in 0 pixels. Rule R9 would refuse these two pages although they come back unchanged –
-the rule errs to the safe side. No page of the seven files has a blend mode other than Normal, and no rebuilt
-page has a character code that the original does not have (E14).
+the rule errs to the safe side. No page of the seven files has a blend mode other than Normal. No rebuilt page
+shows shifted text; the four InDesign pages were searched for the code `0x7F` of E14 and have none, the other
+pages were not searched.
 
 **Replacement text (E1).** The InDesign flyer has 28 `/ActualText` entries (tab characters); the rebuilt file has
 none. `pdftotext` gives the same words on all nine pages, but without the tabs on two.
@@ -549,3 +551,7 @@ none. `pdftotext` gives the same words on all nine pages, but without the tabs o
 come back without a visible change, and one poster comes back with a wrong colour that the application's own
 check cannot see. A rule for it is proposed as R12 – refuse pages that set a colour in a `/Separation` or
 `/DeviceN` space. Whether `/ICCBased` colours need the same rule depends on the measurement that is missing.
+
+**Decision of the owner (2027-01-01).** R9 (soft masks) and R12 (spot colours) are rules of the design now
+(`docs/EDITING_DESIGN.md` §5); the engine is not corrected for E10, E14 and E15. The test tool does not apply
+the two rules yet.

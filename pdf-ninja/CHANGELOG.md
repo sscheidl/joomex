@@ -36,6 +36,9 @@ Editing design for 1.4.0, Phase 0 (measurement only; the application is unchange
 * Seven flyers and posters measured (report section 10.9): 20 pages refused for optional content, 8 of 9 rebuilt
   pages without a visible change, 1 with a spot colour that comes back as another colour – the editor writes every
   colour as a device colour (new risk E15, proposed rule R12).
+* Editing design: rules R9 (pages with a soft mask in the graphics state) and R12 (pages with a spot colour) are
+  decided by the owner – such pages are refused and stay unchanged; the engine is not corrected for them. Not
+  implemented in the test tool yet.
 * `docs/CODEX_REVIEW_1_3_0_EDITING.md`: review order for 1.3.0 as released and for the design with Phase 0.
 
 ## 1.3.0 – 2026-12-16
