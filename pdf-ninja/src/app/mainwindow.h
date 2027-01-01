@@ -122,6 +122,7 @@ private:
     void deleteSelection();
     void showAbout();
     void setToolActive(bool active);
+    void setObjectToolActive(bool active);
     QString suggestedName() const;
     void rememberOriginal(const QString& path);
 
@@ -158,6 +159,7 @@ private:
     QAction* m_undo = nullptr;
     QAction* m_redo = nullptr;
     QAction* m_anonymize = nullptr;
+    QAction* m_objects = nullptr;
     QAction* m_removeMask = nullptr;
     QAction* m_rotateLeft = nullptr;
     QAction* m_rotateRight = nullptr;

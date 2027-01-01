@@ -43,6 +43,7 @@ bool ExportJob::anonymizing() const
 ExportJob ExportJob::fromModel(const DocumentModel& model)
 {
     ExportJob job;
+    std::vector<std::shared_ptr<const EditedPage>> edits;
     for (const PageEntry& entry : model.pages())
     {
         Page page;
@@ -54,6 +55,7 @@ ExportJob ExportJob::fromModel(const DocumentModel& model)
         {
             page.masks.push_back(mask.rect);
         }
+        edits.push_back(entry.edited);
         job.pages.push_back(std::move(page));
 
         if (!job.documents.count(entry.source))
@@ -66,7 +68,62 @@ ExportJob ExportJob::fromModel(const DocumentModel& model)
             job.signatures[entry.source] = source->signatures;
         }
     }
+    job.applyEdits(edits);
     return job;
+}
+
+void ExportJob::applyEdits(const std::vector<std::shared_ptr<const EditedPage>>& edits)
+{
+    // All edits of a source go into one copy of it, so its bookmarks, forms and shared objects stay together. Only
+    // when a source page appears in two versions (a duplicated page) the further versions come from copies of their own.
+    std::map<std::pair<SourceId, int>, std::shared_ptr<const EditedPage>> versions;
+    std::map<SourceId, std::map<int, QByteArray>> contents;
+    std::map<std::shared_ptr<const EditedPage>, SourceId> copies;
+    SourceId nextCopy = -2;   // real sources have positive ids
+    for (size_t i = 0; i < pages.size(); ++i)
+    {
+        Page& page = pages[i];
+        const std::shared_ptr<const EditedPage> edited = i < edits.size() ? edits[i] : nullptr;
+        const auto [version, isFirst] = versions.emplace(std::make_pair(page.source, page.sourcePage), edited);
+        if (isFirst)
+        {
+            if (edited)
+            {
+                contents[page.source][page.sourcePage] = edited->stream;
+            }
+            continue;
+        }
+        if (version->second == edited)
+        {
+            continue;
+        }
+        const SourceId original = page.source;
+        auto copy = copies.find(edited);
+        if (!edited || copy == copies.end())
+        {
+            const SourceId id = nextCopy--;
+            documents[id] = documentWithContents(*documents.at(original),
+                                                 edited ? std::map<int, QByteArray>{ { page.sourcePage, edited->stream } }
+                                                        : std::map<int, QByteArray>(), true);
+            geometries[id] = geometries.at(original);
+            sourcePaths[id] = sourcePaths.at(original);
+            encrypted[id] = encrypted.at(original);
+            signatures[id] = signatures.at(original);
+            page.source = id;
+            if (edited)
+            {
+                copies[edited] = id;
+            }
+        }
+        else
+        {
+            page.source = copy->second;
+        }
+    }
+    for (const auto& [source, pageContents] : contents)
+    {
+        documents[source] = documentWithContents(*documents.at(source), pageContents);
+    }
 }
 
 static pdf::PageRotation toPageRotation(int quarter)
@@ -91,7 +148,7 @@ static pdf::PageRotation toPageRotation(int quarter)
 /// Streams and strings reachable from one page dictionary. The traversal does not follow /Parent and /P
 /// (page tree, form field tree, annotation back links) and stops at every other page or page tree node,
 /// so it collects what belongs to this page, not the whole document.
-struct PageContent
+struct MaskedPageContent
 {
     std::set<std::pair<qint64, qint64>> streamIds;      ///< object number, generation
     std::set<QByteArray> streamHashes;                  ///< SHA-256 of the raw and of the decoded data (>= 32 bytes)
@@ -254,9 +311,9 @@ static void collectStrings(const pdf::PDFObject& object, std::set<QByteArray>& s
     }
 }
 
-static PageContent collectPageContent(const pdf::PDFDocument& document, int pageIndex)
+static MaskedPageContent collectPageContent(const pdf::PDFDocument& document, int pageIndex)
 {
-    PageContent content;
+    MaskedPageContent content;
     const pdf::PDFObjectStorage& storage = document.getStorage();
     const pdf::PDFPage* page = document.getCatalog()->getPage(size_t(pageIndex));
     const pdf::PDFObjectReference start = page->getPageReference();
@@ -427,7 +484,7 @@ static ExportAnalysis analyzeExportUnguarded(const ExportJob& job)
     }
 
     // Content of every page, computed once per source page.
-    std::map<std::pair<SourceId, int>, PageContent> contents;
+    std::map<std::pair<SourceId, int>, MaskedPageContent> contents;
     for (const ExportJob::Page& page : job.pages)
     {
         const auto key = std::make_pair(page.source, page.sourcePage);
@@ -444,7 +501,7 @@ static ExportAnalysis analyzeExportUnguarded(const ExportJob& job)
         {
             continue;
         }
-        const PageContent& maskedContent = contents.at({ masked.source, masked.sourcePage });
+        const MaskedPageContent& maskedContent = contents.at({ masked.source, masked.sourcePage });
 
         std::vector<int> duplicates;
         std::vector<int> sharing;
@@ -461,7 +518,7 @@ static ExportAnalysis analyzeExportUnguarded(const ExportJob& job)
                 duplicates.push_back(j + 1);
                 continue;
             }
-            const PageContent& keptContent = contents.at({ kept.source, kept.sourcePage });
+            const MaskedPageContent& keptContent = contents.at({ kept.source, kept.sourcePage });
             bool contentShared = false;
             if (kept.source == masked.source)
             {
@@ -854,8 +911,8 @@ static pdf::PDFObject pruneXObjects(pdf::PDFDocumentBuilder& builder, const pdf:
 
 /// A retained page keeps only the XObjects it draws (review findings A1-C1, A1-C2): images or forms that are
 /// inherited from the page tree or listed but never drawn could hold content of a redacted page.
-static void pruneUndrawnXObjects(pdf::PDFDocumentBuilder& builder, pdf::PDFObjectReference pageReference,
-                                 std::set<pdf::PDFObjectReference>& visitedForms)
+void pruneUndrawnXObjects(pdf::PDFDocumentBuilder& builder, pdf::PDFObjectReference pageReference,
+                          std::set<pdf::PDFObjectReference>& visitedForms)
 {
     const pdf::PDFObjectStorage* storage = builder.getStorage();
     const pdf::PDFObject pageObject = builder.getObjectByReference(pageReference);
@@ -1116,7 +1173,7 @@ static QString checkForLeaks(const ExportJob& job, const pdf::PDFDocument& resul
         {
             continue;
         }
-        const PageContent content = collectPageContent(*job.documents.at(page.source), page.sourcePage);
+        const MaskedPageContent content = collectPageContent(*job.documents.at(page.source), page.sourcePage);
         maskedStreams.insert(content.streamHashes.begin(), content.streamHashes.end());
         maskedStrings.insert(content.strings.begin(), content.strings.end());
     }
@@ -1126,7 +1183,7 @@ static QString checkForLeaks(const ExportJob& job, const pdf::PDFDocument& resul
     // example the same image when an already redacted file is redacted again), not a leftover.
     for (size_t i = 0; i < job.pages.size() && i < result.getCatalog()->getPageCount(); ++i)
     {
-        const PageContent content = collectPageContent(result, int(i));
+        const MaskedPageContent content = collectPageContent(result, int(i));
         keptStreams.insert(content.streamHashes.begin(), content.streamHashes.end());
         if (job.pages[i].masks.empty())
         {

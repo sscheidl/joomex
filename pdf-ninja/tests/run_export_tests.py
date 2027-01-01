@@ -1546,6 +1546,94 @@ def t_edit_roundtrip() -> str:
             f'({report["sizeRewrittenUnchanged"]:.0f} when only rewritten)')
 
 
+
+def t_edit_objects() -> str:
+    """Editing objects, Phase 1 (docs/EDITING_DESIGN.md, rule R13): Poppler shows that an edit changes the edited object
+    and nothing else - pixels, character codes, text, resources."""
+    require('pdftotext', 'pdftoppm', 'pdfimages', 'qpdf')
+    name = 'edit-objects.pdf'
+    source = FX / name
+    page = tool('objects', source)['pages'][0]
+    kinds = [e['kind'] for e in page['elements']]
+    assert kinds == ['path', 'text', 'text', 'image', 'path', 'path', 'form', 'path', 'path', 'text'], page
+    assert [e['movable'] for e in page['elements']] == [True] * 7 + [False, True, True], page
+    boxes = [e['box'] for e in page['elements']]
+    assert [round(v) for v in boxes[3]] == [100, 500, 220, 620], boxes[3]     # the picture as its frame shows it
+    height = 842
+    before = render(source, 1, 72, 'eo')
+
+    def pixels(box: list, dx: int = 0, dy: int = 0) -> tuple:
+        return (int(box[0] + dx) - 2, int(height - box[3] - dy) - 2, int(box[2] + dx) + 3, int(height - box[1] - dy) + 3)
+
+    def edited(tag: str, edits: list) -> Path:
+        result, out = export(f'edit-objects-{tag}', [name], [{'source': 0, 'page': 0, 'edits': edits}, {'source': 0, 'page': 1}])
+        assert result['ok'], result
+        other = diff_outside(render(source, 2, 72, 'eo'), render(out, 2, 72, 'eo'), [], 0)
+        assert other == (0, 0), f'{tag}: the other page changed {other}'
+        return out
+
+    # Every movable object, one at a time, by whole pixels: outside its old and new place not one pixel differs, and at
+    # the new place it looks the same where the surroundings are the plain background.
+    # The texts go to empty places (so they can be compared there), the other objects across their neighbours.
+    dx = 31
+    for index, box in enumerate(boxes):
+        if index in (0, 7):
+            continue
+        move = {1: -80, 2: -80, 9: 40}.get(index, -250)
+        out = edited(f'move{index}', [{'element': index, 'dx': dx, 'dy': move}])
+        after = render(out, 1, 72, 'eo')
+        difference = diff_outside(before, after, [pixels(box), pixels(box, dx, move)], 0)
+        assert difference == (0, 0), f'object {index}: pixels elsewhere differ {difference}'
+        assert sorted(text(out, 1).split()) == sorted(text(source, 1).split()), f'object {index}: text'
+        raw = decompressed(out)
+        assert raw.count(b'(\\225 EDIT_BULLET)30 ( one)') == 1, f'object {index}: the character codes changed (E14)'
+        if index in (1, 2, 9):
+            x0, y0, x1, y1 = pixels(box)
+            for y in range(y0, y1):
+                a = before[2][(y * before[0] + x0) * 3:(y * before[0] + x1) * 3]
+                b = after[2][((y - move) * before[0] + x0 + dx) * 3:((y - move) * before[0] + x1 + dx) * 3]
+                assert a == b, f'object {index} looks different at its new place (row {y})'
+    # The pattern-filled object cannot be moved, but deleted.
+    result, _ = export('edit-objects-pattern', [name], [{'source': 0, 'page': 0, 'edits': [{'element': 7, 'dx': 5}]}])
+    assert result['_exit'] != 0 and not result.get('ok'), result
+    # Delete: the object is gone, also from the file, although page 2 shares the resources.
+    result, out = export('edit-objects-delete', [name], [{'source': 0, 'page': 0, 'edits': [
+        {'element': 1, 'delete': True}, {'element': 3, 'delete': True}, {'element': 7, 'delete': True}]}])
+    assert result['ok'], result
+    words = text(out, 1)
+    assert 'EDIT_BULLET' not in words and 'EDIT_INHERITS' in words and 'EDIT_LAST' in words, words
+    raw = decompressed(out)
+    assert b'EDIT_BULLET' not in raw, 'the deleted text is still in the file'
+    assert len(run(['pdfimages', '-list', out]).stdout.decode().splitlines()) == 2, 'the deleted picture is still in the file'
+    difference = diff_outside(before, render(out, 1, 72, 'eo'), [pixels(boxes[i]) for i in (1, 3, 7)], 0)
+    assert difference == (0, 0), difference
+    # Order: the bar behind everything is hidden by the background; the picture in front covers the bar.
+    out = edited('back', [{'element': 8, 'layer': -1}])
+    middle = lambda img, x, y: tuple(img[2][((height - y) * img[0] + x) * 3 + k] for k in range(3))
+    assert middle(before, 260, 535) == (0, 128, 128) or abs(middle(before, 260, 535)[1] - 127) <= 1, middle(before, 260, 535)
+    assert middle(render(out, 1, 72, 'eo'), 260, 535)[0] > 200, 'the bar is not behind the background'
+    out = edited('front', [{'element': 3, 'layer': 1}])
+    assert abs(middle(render(out, 1, 72, 'eo'), 150, 535)[2] - 128) <= 2 and middle(render(out, 1, 72, 'eo'), 150, 535)[0] > 20, 'the picture is not in front'
+    # One page twice, in two versions, and once more as it was.
+    result, out = export('edit-objects-versions', [name], [{'source': 0, 'page': 0, 'edits': [{'element': 1, 'delete': True}]},
+                                                           {'source': 0, 'page': 0, 'edits': [{'element': 2, 'delete': True}]},
+                                                           {'source': 0, 'page': 0}])
+    assert result['ok'], result
+    seen = [('EDIT_BULLET' in text(out, n), 'EDIT_INHERITS' in text(out, n)) for n in (1, 2, 3)]
+    assert seen == [(False, True), (True, False), (True, True)], seen
+    # R2: an edited page loses its invisible text; the page as it was keeps it.
+    result, out = export('edit-objects-layer', [name], [{'source': 0, 'page': 1, 'edits': [{'element': 0, 'dx': 20, 'dy': 20}]}])
+    assert result['ok'] and 'EDIT_HIDDEN_LAYER' in text(source, 2), result
+    assert 'EDIT_HIDDEN_LAYER' not in text(out) and 'EDIT_PAGE_TWO' in text(out), text(out)
+    # Edits first, then redaction: the moved text is under the mask and gone, the rest of the page is an image.
+    result, out = export('edit-objects-mask', [name], [{'source': 0, 'page': 0, 'edits': [{'element': 1, 'dx': 0, 'dy': -460}],
+                                                        'masks': [[60, 290, 300, 325]]}])
+    assert result['ok'] and text(out).strip() == '' and b'EDIT_BULLET' not in decompressed(out), result
+    image = render(out, 1, 72, 'eo')
+    assert middle(image, 100, 305) == (255, 255, 255), 'the mask does not cover the moved text'
+    return '8 objects moved one at a time, 0 different pixels elsewhere; codes, text and the other page unchanged; delete, order, versions, mask'
+
+
 def main() -> int:
     global TOOL, WORK, FX, MANIFEST, ONLY
     # Details may contain any Unicode character (subscripts, arrows); a Windows console code page must not end the run.
@@ -1602,6 +1690,7 @@ def main() -> int:
     record('S03', 'review A1-C3: originals protected after a save', t_s03)
     record('S02', 'damaged, encrypted, signed, oversized', t_s02)
     record('P01', '60-page scan', t_p01)
+    record('E02', 'editing objects: an edit changes the edited object and nothing else', t_edit_objects)
     record('E01', 'editing design, Phase 0: round trip of the page content editor without edits', t_edit_roundtrip)
 
     environment = {'platform': platform.platform(), 'python': platform.python_version(),

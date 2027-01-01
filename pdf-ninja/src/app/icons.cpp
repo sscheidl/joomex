@@ -20,6 +20,7 @@ enum class Kind
     RotateClockwise,
     RotateCounterClockwise,
     Ocr,
+    Objects,
 };
 
 QColor iconColor(QIcon::Mode mode)
@@ -73,6 +74,20 @@ public:
         if (m_kind == Kind::Ocr)
         {
             paintOcr(painter, s, stroke);
+        }
+        else if (m_kind == Kind::Objects)
+        {
+            painter->setPen(QPen(color, stroke, Qt::DashLine, Qt::FlatCap, Qt::MiterJoin));
+            painter->drawRect(QRectF(s * 0.12, s * 0.14, s * 0.58, s * 0.5));
+            QPainterPath pointer;
+            pointer.moveTo(s * 0.5, s * 0.42);
+            pointer.lineTo(s * 0.5, s * 0.92);
+            pointer.lineTo(s * 0.63, s * 0.79);
+            pointer.lineTo(s * 0.84, s * 0.79);
+            pointer.closeSubpath();
+            painter->setPen(Qt::NoPen);
+            painter->setBrush(color);
+            painter->drawPath(pointer);
         }
         else
         {
@@ -153,6 +168,11 @@ private:
 QIcon rotateIcon(bool clockwise)
 {
     return QIcon(new DrawnIconEngine(clockwise ? Kind::RotateClockwise : Kind::RotateCounterClockwise));
+}
+
+QIcon objectsIcon()
+{
+    return QIcon(new DrawnIconEngine(Kind::Objects));
 }
 
 QIcon ocrIcon()

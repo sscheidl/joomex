@@ -52,12 +52,13 @@ void RenderService::clear()
     ++m_generation;
     m_pool.clear();
     m_contexts.clear();
+    m_editContexts.clear();
     m_geometries.clear();
     m_cache.clear();
     m_pending.clear();
 }
 
-QImage RenderService::image(const RenderKey& key, bool highPriority)
+QImage RenderService::image(const RenderKey& key, bool highPriority, const std::shared_ptr<const EditedPage>& edited)
 {
     if (const QImage* cached = m_cache.object(key))
     {
@@ -80,11 +81,24 @@ QImage RenderService::image(const RenderKey& key, bool highPriority)
 
     m_pending.insert(key);
     std::shared_ptr<PageDrawContext> context = m_contexts[key.source];
+    if (edited)
+    {
+        auto& own = m_editContexts[key.edit];
+        if (!own)
+        {
+            own = std::make_shared<PageDrawContext>(edited->document);
+        }
+        context = own;
+        while (m_editContexts.size() > 6)
+        {
+            m_editContexts.erase(m_editContexts.begin());   // running jobs keep theirs
+        }
+    }
     const PageGeometry geometry = geometries[size_t(key.page)];
     const quint64 generation = m_generation;
     std::shared_ptr<WantedView> wanted = m_wantedView;
     QPointer<RenderService> self(this);
-    m_pool.start([self, context, geometry, key, generation, highPriority, wanted]()
+    m_pool.start([self, context, geometry, key, generation, highPriority, wanted, edited]()
                  {
                      bool render = true;
                      if (highPriority)
@@ -100,11 +114,11 @@ QImage RenderService::image(const RenderKey& key, bool highPriority)
                      }
                      if (self)
                      {
-                         QMetaObject::invokeMethod(self, [self, generation, key, image, render]()
+                         QMetaObject::invokeMethod(self, [self, generation, key, image, render, edited]()
                                                    {
                                                        if (self)
                                                        {
-                                                           self->finished(generation, key, image, !render);
+                                                           self->finished(generation, key, image, !render, edited);
                                                        }
                                                    }, Qt::QueuedConnection);
                      }
@@ -113,13 +127,13 @@ QImage RenderService::image(const RenderKey& key, bool highPriority)
     return QImage();
 }
 
-QImage RenderService::anyCachedImage(SourceId source, int page, int quarter) const
+QImage RenderService::anyCachedImage(SourceId source, int page, int quarter, quint64 edit) const
 {
     QImage best;
     const QList<RenderKey> keys = m_cache.keys();
     for (const RenderKey& k : keys)
     {
-        if (k.source == source && k.page == page && k.quarter == quarter)
+        if (k.source == source && k.page == page && k.quarter == quarter && k.edit == edit)
         {
             const QImage* img = m_cache.object(k);
             if (img && img->width() > best.width())
@@ -131,7 +145,8 @@ QImage RenderService::anyCachedImage(SourceId source, int page, int quarter) con
     return best;
 }
 
-void RenderService::finished(quint64 generation, RenderKey key, QImage rendered, bool skipped)
+void RenderService::finished(quint64 generation, RenderKey key, QImage rendered, bool skipped,
+                             std::shared_ptr<const EditedPage> edited)
 {
     if (generation != m_generation)
     {
@@ -148,7 +163,7 @@ void RenderService::finished(quint64 generation, RenderKey key, QImage rendered,
         }
         if (wantedAgain)
         {
-            this->image(key, true);
+            this->image(key, true, edited);
         }
         return;
     }

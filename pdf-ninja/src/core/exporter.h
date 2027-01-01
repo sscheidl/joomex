@@ -14,7 +14,14 @@
 #include <functional>
 #include <map>
 #include <memory>
+#include <set>
 #include <vector>
+
+namespace pdf
+{
+class PDFDocumentBuilder;
+struct PDFObjectReference;
+}
 
 namespace pdfninja
 {
@@ -40,7 +47,14 @@ struct ExportJob
 
     bool anonymizing() const;
     static ExportJob fromModel(const DocumentModel& model);
+    /// Puts the edited versions of pages (one entry per page, null: not edited) into the documents of the job.
+    void applyEdits(const std::vector<std::shared_ptr<const EditedPage>>& edits);
 };
+
+/// Leaves out of a page's resources the XObjects its content does not draw, also inside its forms (\p visitedForms:
+/// forms already done). Nothing is removed when a content stream cannot be parsed.
+void pruneUndrawnXObjects(pdf::PDFDocumentBuilder& builder, pdf::PDFObjectReference pageReference,
+                          std::set<pdf::PDFObjectReference>& visitedForms);
 
 /// Findings before the export, shown to the user.
 struct ExportAnalysis

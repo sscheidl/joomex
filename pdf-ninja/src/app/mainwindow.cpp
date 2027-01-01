@@ -151,7 +151,12 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent)
                 }
             });
     connect(m_thumbnails->selectionModel(), &QItemSelectionModel::selectionChanged, this, &MainWindow::updateActions);
-    connect(m_view, &PageView::toolDeactivated, this, [this] { m_anonymize->setChecked(false); });
+    connect(m_view, &PageView::toolDeactivated, this, [this]
+            {
+                m_anonymize->setChecked(false);
+                m_objects->setChecked(false);
+            });
+    connect(m_view, &PageView::messageRequested, this, [this](const QString& text) { statusBar()->showMessage(text, 10000); });
     connect(m_view, &PageView::selectedMaskChanged, this, &MainWindow::updateActions);
     connect(m_view, &PageView::zoomChanged, this, [this](double zoom) { m_zoomButton->setText(QStringLiteral("%1 %").arg(qRound(zoom * 100))); });
     connect(m_view, &PageView::nextPageRequested, this, [this]
@@ -221,6 +226,9 @@ void MainWindow::createActions()
     m_anonymize = new QAction(QIcon::fromTheme(TI::EditSelectAll), QString(), this);
     m_anonymize->setCheckable(true);
     connect(m_anonymize, &QAction::toggled, this, &MainWindow::setToolActive);
+    m_objects = new QAction(objectsIcon(), QString(), this);
+    m_objects->setCheckable(true);
+    connect(m_objects, &QAction::toggled, this, &MainWindow::setObjectToolActive);
 
     m_removeMask = make(QIcon::fromTheme(TI::EditDelete), {}, [this] { m_view->deleteSelectedMask(); });
     m_rotateLeft = make(rotateIcon(false), { QKeySequence(Qt::CTRL | Qt::Key_L) }, [this] { rotateSelection(-1); });
@@ -276,6 +284,7 @@ void MainWindow::createMenusAndToolBar()
     m_editMenu->addAction(m_pastePages);
     m_editMenu->addAction(m_selectAll);
     m_editMenu->addSeparator();
+    m_editMenu->addAction(m_objects);
     m_editMenu->addAction(m_anonymize);
     m_editMenu->addAction(m_removeMask);
     m_editMenu->addSeparator();
@@ -321,10 +330,16 @@ void MainWindow::createMenusAndToolBar()
     iconOnly(m_rotateLeft);
     iconOnly(m_rotateRight);
     bar->addSeparator();
+    bar->addAction(m_objects);
     bar->addAction(m_anonymize);
-    if (QWidget* w = bar->widgetForAction(m_anonymize))
+    for (QAction* tool : { m_objects, m_anonymize })
     {
-        // The active redaction tool is marked with the accent color.
+        QWidget* w = bar->widgetForAction(tool);
+        if (!w)
+        {
+            continue;
+        }
+        // The active tool is marked with the accent color.
         const QColor accent = accentColor();
         w->setStyleSheet(QStringLiteral("QToolButton:checked { border: 1px solid %1; border-radius: 4px; "
                                         "background: rgba(%2, %3, %4, 40); }")
@@ -408,6 +423,10 @@ void MainWindow::retranslate()
     setActionTexts(m_copyPages, tr("&Copy pages"));
     setActionTexts(m_pastePages, tr("&Paste pages"), QString(), tr("Paste the copied pages after the current page"));
     setActionTexts(m_selectAll, tr("Select all pa&ges"));
+    m_objects->setText(tr("Edit &objects"));
+    m_objects->setIconText(tr("Objects"));
+    m_objects->setToolTip(tr("Objects: select, move, order and delete texts, drawings and pictures of the page. Esc ends the tool.\n"
+                             "Deleting is not redacting: to remove content for sure, use Redact."));
     m_anonymize->setText(tr("R&edact"));
     m_anonymize->setIconText(tr("Redact"));
     m_anonymize->setToolTip(tr("Redact: draw white rectangles. Esc ends the tool."));
@@ -477,6 +496,7 @@ void MainWindow::updateActions()
     m_undo->setToolTip(m_document.canUndo() ? tr("Undo: %1 (Ctrl+Z)").arg(m_document.undoText()) : tr("Undo (Ctrl+Z)"));
     m_redo->setToolTip(m_document.canRedo() ? tr("Redo: %1 (Ctrl+Y)").arg(m_document.redoText()) : tr("Redo (Ctrl+Y)"));
     m_anonymize->setEnabled(hasDocument && !m_busy);
+    m_objects->setEnabled(hasDocument && !m_busy);
     m_removeMask->setEnabled(m_view->selectedMask() != 0 && !m_busy);
     for (QAction* a : { m_rotateLeft, m_rotateRight, m_duplicate, m_delete })
     {
@@ -510,6 +530,11 @@ void MainWindow::updateStatus()
         m_statusMasks->setStyleSheet(QString());
         m_statusMasks->setText(tr("No redactions"));
     }
+    if (const int edited = m_document.editedPageCount())
+    {
+        m_statusMasks->setText(m_statusMasks->text() + QStringLiteral(" · ") +
+                               plural(edited, tr("1 page edited"), tr("%1 pages edited")));
+    }
 }
 
 void MainWindow::updateTitle()
@@ -519,8 +544,24 @@ void MainWindow::updateTitle()
     setWindowModified(m_document.isModified());
 }
 
+void MainWindow::setObjectToolActive(bool active)
+{
+    if (active)
+    {
+        m_anonymize->setChecked(false);
+        m_view->setFocus();
+        statusBar()->showMessage(tr("Click an object, drag it or use the arrow keys. Del deletes it, the right mouse button shows more. "
+                                    "Alt+click: the object below."), 10000);
+    }
+    m_view->setEditActive(active);   // after the hint: it may say that this page cannot be edited
+}
+
 void MainWindow::setToolActive(bool active)
 {
+    if (active)
+    {
+        m_objects->setChecked(false);
+    }
     m_view->setToolActive(active);
     if (active)
     {
@@ -614,6 +655,7 @@ bool MainWindow::openFile(const QString& path)
     m_currentPath = QFileInfo(path).absoluteFilePath();
     rememberOriginal(m_currentPath);
     m_anonymize->setChecked(false);
+    m_objects->setChecked(false);
     m_view->setZoomMode(PageView::ZoomMode::FitWidth);
     updateTitle();
     updateActions();
@@ -1021,6 +1063,7 @@ bool MainWindow::exportOnce(bool askForName, bool searchable, const QList<int>& 
         return false;
     }
     m_anonymize->setChecked(false);
+    m_objects->setChecked(false);
     const ExportJob job = ExportJob::fromModel(m_document);
     const ExportAnalysis analysis = analyzeExport(job);
     if (!analysis.blocking.isEmpty())
@@ -1383,6 +1426,7 @@ void MainWindow::closeDocument()
 void MainWindow::discardDocument()
 {
     m_anonymize->setChecked(false);
+    m_objects->setChecked(false);
     m_pageClipboard.clear();
     m_renderer.clear();
     m_document.clear();

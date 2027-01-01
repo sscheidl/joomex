@@ -663,8 +663,9 @@ source; not measured).
 Export test E01 fixes the twelve refusals with their reasons, the four flags, the counting, and that the refused
 pages keep their content. Locally: CTest 5 of 5, export suite 44 of 44.
 
-**Open after the review** (not corrected here): the rule for a character that is written back with another code
-(E14, finding A4-H1: a prerequisite of Phase 1); R11 looks only at the state recorded with text items (A3-M4);
+**Open after the review** (not corrected here; since then E14 has rule R13, design §4a, and Phase 1 does not use the
+engine's editor, so A3-M4 to A3-M6 and A6-M2 concern the measurement only): the rule for a character that is written
+back with another code (E14, finding A4-H1: a prerequisite of Phase 1); R11 looks only at the state recorded with text items (A3-M4);
 the removal of unused resources reads the written content with a tokenizer, not a parser (A3-M5); the stability
 of the decomposition is shown within one process only (A3-M6); the substitute font is chosen inside the engine, a
 check beforehand cannot steer it (A4-M1); the single-page document for the check of an edit is not specified

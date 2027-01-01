@@ -11,5 +11,7 @@ namespace pdfninja
 QIcon rotateIcon(bool clockwise);
 /// Scan corners around lines of text: text recognition (OCR).
 QIcon ocrIcon();
+/// A selected object with a mouse pointer: the tool for the objects of a page.
+QIcon objectsIcon();
 
 } // namespace pdfninja

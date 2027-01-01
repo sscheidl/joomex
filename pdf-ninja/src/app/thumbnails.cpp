@@ -56,6 +56,10 @@ QVariant PageListModel::data(const QModelIndex& index, int role) const
                 text += page.masks.size() == 1 ? tr(", 1 redaction")
                                                : tr(", %1 redactions").arg(page.masks.size());
             }
+            if (page.edited)
+            {
+                text += tr(", edited");
+            }
             if (const SourceDocument* source = m_document->source(page.source))
             {
                 text += tr(" (from %1, page %2)").arg(source->displayName).arg(page.sourcePage + 1);
@@ -190,11 +194,12 @@ void ThumbnailDelegate::paint(QPainter* painter, const QStyleOptionViewItem& opt
     // Page image (rendered for the device pixel ratio of the screen).
     painter->fillRect(imageRect, Qt::white);
     const qreal dpr = painter->device() ? painter->device()->devicePixelRatioF() : 1.0;
-    const RenderKey key{ page.source, page.sourcePage, quarter, (QSizeF(size) * dpr).toSize() };
-    QImage image = m_renderer->image(key, false);
+    const RenderKey key{ page.source, page.sourcePage, quarter, (QSizeF(size) * dpr).toSize(),
+                         page.edited ? page.edited->id : 0 };
+    QImage image = m_renderer->image(key, false, page.edited);
     if (image.isNull())
     {
-        image = m_renderer->anyCachedImage(page.source, page.sourcePage, quarter);
+        image = m_renderer->anyCachedImage(page.source, page.sourcePage, quarter, key.edit);
     }
     if (!image.isNull())
     {
