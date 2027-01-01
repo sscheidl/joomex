@@ -1,6 +1,6 @@
 # Editing, Phase 0: measurements of the engine's page content editor
 
-Status: **synthetic fixture MEASURED (embedded TrueType fonts included); nine scans of the owner MEASURED (section 9); seventeen digital PDFs of the owner MEASURED (section 10); E4, E8 and E9 corrected in the test tool and the Word exports MEASURED again (section 10.3); cause of the differences for the engine MEASURED (section 10.5, new risk E12); E12 corrected by a patch of the engine and MEASURED again (section 10.6); the remaining differences of the Word exports for Poppler traced to a second defect (E13) and corrected, E12 widened to the other parameters (section 10.7); cause of E10 MEASURED, not corrected (section 10.8, new risk E14).** No edit is measured. No go / no-go decision yet.
+Status: **synthetic fixture MEASURED (embedded TrueType fonts included); nine scans of the owner MEASURED (section 9); seventeen digital PDFs of the owner MEASURED (section 10); E4, E8 and E9 corrected in the test tool and the Word exports MEASURED again (section 10.3); cause of the differences for the engine MEASURED (section 10.5, new risk E12); E12 corrected by a patch of the engine and MEASURED again (section 10.6); the remaining differences of the Word exports for Poppler traced to a second defect (E13) and corrected, E12 widened to the other parameters (section 10.7); cause of E10 MEASURED, not corrected (section 10.8, new risk E14); seven flyers and posters of the owner MEASURED (section 10.9, new risk E15).** No edit is measured. No go / no-go decision yet.
 This report belongs to `docs/EDITING_DESIGN.md` (section 8, Phase 0). Nothing of the editing is in the application.
 
 | | |
@@ -115,6 +115,7 @@ Consequences for the design:
 | **E9 rectangles written as line paths** | **new, see section 10.1:** `re` becomes `m l l l l`; thin filled rectangles (table rules) are drawn thinner by Poppler; invisible to the engine's check |
 | **E10 soft masks of the graphics state lost** | **new, see section 10.2:** rebuilt pages look different in Poppler; invisible to the engine's check. **Cause measured in section 10.8:** the builder never writes `/SMask` of an `/ExtGState`; blend modes are written back. Not corrected |
 | **E14 character codes changed** | **new, see section 10.8:** text of a simple font is written back with another code for the same character (bullet `0x95` → `0x7F`), whose width in `/Widths` is 0; the text after it is shifted. Invisible to the engine's check. Not corrected |
+| **E15 colours of named colour spaces written as device colours** | **new, see section 10.9:** the builder writes no `cs`/`scn`; a colour set in an `/ICCBased` or `/Separation` space comes back as `rg`, `g` or `k`. No visible change for `/ICCBased` on the measured pages; a `/Separation` colour with a `/Lab` alternate comes back as another colour. Invisible to the engine's check. Not corrected |
 | **E11 running time of the visual check** | **new, see section 10.2:** minutes per page on pages with many gradients and transparency groups |
 | **E12 graphics state changed inside a text object lost** | **new, see section 10.5:** a line width set inside a text object is not written back; text that is filled and stroked (`2 Tr`) gets heavier; found by the visual check and by Poppler. The same holds for the other parameters (section 10.7). **Corrected by engine patch 0001 (sections 10.6, 10.7);** what the patch cannot write back is refused (proposed rule R11) |
 | **E13 small matrix entries rounded to zero** | **new, see section 10.7:** matrices and coordinates are written with six decimals; the small shear Word writes for drawings disappears and Poppler draws their straight strokes differently; invisible to the engine's check. **Corrected by engine patch 0002** |
@@ -499,3 +500,52 @@ page again from what it has understood, and the only check inside the applicatio
 which has the same gaps. Every new kind of document can show another one. For the owner's rule – an object must
 come back as it was – the safe answer is to refuse such pages (R9 for soft masks) rather than to correct the
 engine for designed documents.
+
+### 10.9 Seven flyers and posters of the owner (MEASURED 2027-01-01, numbers only)
+
+Seven files of the owner's school, 29 pages, 18 829 kB: posters, a programme leaflet and two brochures. Creators by
+the document information: CorelDRAW and PowerPoint (both written by the PDF context of macOS), InDesign (two
+versions) and Photoshop. Same method as section 10.8: rebuilt without an edit with both engine patches, rendered
+with Poppler at 100 dpi, channel tolerance 32.
+
+| | Pages | Result |
+|---|---|---|
+| Refused before the builder runs | 20 (one InDesign file) | optional content, rule R3; the file is written unchanged |
+| Rebuilt | 9 (six files) | no builder error, no unstable decomposition |
+| – engine's check | 9 | equal by the 2 × 2 rule: 9; strict: 8; text equal: 9 |
+| – Poppler, no different pixel | 4 | |
+| – Poppler, 22 to 1 670 different pixels | 4 | edges of single glyphs and of images; at most 11 blocks of 2 × 2 on a page; not visible |
+| – Poppler, 1.1 % of the pixels | 1 | **a light green area comes back dark green (E15)** |
+| Words for `pdftotext` equal | 9 | on 2 pages the tab characters between the words are lost (E1) |
+
+Size of the six rebuilt files: 17 124 → 17 185 kB. Running time: 1 to 4 s per file, 167 s for the InDesign
+flyer of four pages (E11).
+
+**New risk E15: colours of named colour spaces.**
+
+* Five of the six rebuilt files set colours in a named colour space: 415 commands `sc`, `scn`, `SC` or `SCN`
+  (123 on the four InDesign pages, 290 on three PowerPoint pages – the only such spaces of these files are
+  `/ICCBased` – and 2 on the CorelDRAW page in `/Separation` spaces). No rebuilt page has a `cs` or `scn`: the
+  builder writes every colour as a device colour.
+* For the `/ICCBased` colours Poppler shows no difference on these pages. What a colour-managed viewer or a
+  printer makes of it is NOT MEASURED.
+* One of the two `/Separation` colours (a spot colour with a `/Lab` alternate and a sampled tint function, used
+  for a fill; the other is `/All` on strokes and shows no difference) is written as
+  `0.525902 0.765255 0.228031 rg`. Poppler draws the original area as (189, 227, 136) and the rebuilt one as
+  (134, 195, 58): 24 301 blocks. Counter-test: with `/Cs1 cs 1 sc` put back by hand in the rebuilt content, 54
+  different pixels and no block remain. The engine's own check calls the page equal, so its renderer uses the
+  same conversion for the original. Which step of that conversion is wrong is NOT MEASURED.
+
+**Soft masks (E10) on these files.** Two of the four InDesign pages set a luminosity soft mask with `gs`; the
+rebuilt pages do not have it. Here the loss changes nothing: the original with the masks set to `/None` by hand
+differs from the original in 0 pixels. Rule R9 would refuse these two pages although they come back unchanged –
+the rule errs to the safe side. No page of the seven files has a blend mode other than Normal, and no rebuilt
+page has a character code that the original does not have (E14).
+
+**Replacement text (E1).** The InDesign flyer has 28 `/ActualText` entries (tab characters); the rebuilt file has
+none. `pdftotext` gives the same words on all nine pages, but without the tabs on two.
+
+**Assessment (not a decision).** Of the seven files one is not offered for editing at all (layers, R3), five
+come back without a visible change, and one poster comes back with a wrong colour that the application's own
+check cannot see. A rule for it is proposed as R12 – refuse pages that set a colour in a `/Separation` or
+`/DeviceN` space. Whether `/ICCBased` colours need the same rule depends on the measurement that is missing.
