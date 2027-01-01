@@ -54,6 +54,10 @@ if(_pdf4qt_patches)
     foreach(_patch IN LISTS _pdf4qt_patches)
         get_filename_component(_patch_name "${_patch}" NAME)
         list(APPEND PDF_NINJA_PDF4QT_PATCHES "${_patch_name}")
+        # The glob above notices a patch that is added or removed; this notices a patch whose content changes, so an
+        # existing build directory never keeps the engine of an earlier version of a patch (review of 2027-01-01,
+        # A6-M1).
+        set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${_patch}")
         file(READ "${_patch}" _patch_text)
         string(REPLACE "\r\n" "\n" _patch_text "${_patch_text}")
         file(WRITE "${_pdf4qt_patch_work}/${_patch_name}" "${_patch_text}")

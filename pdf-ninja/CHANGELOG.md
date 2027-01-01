@@ -4,6 +4,13 @@
 
 Editing design for 1.4.0, Phase 0 (measurement only; the application is unchanged):
 
+* After the independent review of 2027-01-01 (Codex, pull request #86; report section 10.11): the page scan of the
+  test tool is one walk over everything a page can reach, without a depth limit, and refuses a page it cannot
+  examine completely (findings A3-H2, A3-H3); a page with a builder or render error is no longer counted as equal
+  (A3-H1); rectangles are written as `re` only where filled or clipped (A6-M3); a changed patch file starts a new
+  configuration of the build (A6-M1). Fixture 25 pages: the five new ones went through the scan as it was. Open
+  points of the review are listed in the report.
+
 * Test tool: `edit-roundtrip` (every page taken apart by the engine's page content editor and written back without
   an edit, compared with the original) and `fallback-fonts` (substitute fonts of the system and their embedding
   permission). Fixture `edit-roundtrip.pdf`, export test E01.

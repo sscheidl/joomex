@@ -859,7 +859,11 @@ def make_edit_roundtrip(out: Path, manifest: dict) -> None:
     luminosity soft mask of the graphics state (risk E10, rule R9: refused); 17: a shape in a /Separation colour
     (risk E15, rule R12: refused); 18: the soft mask only in the resources of a form XObject (R9: refused); 19: a
     /DeviceN space only as the base of an /Indexed space (R12: refused); 20: what the two rules leave alone - an image
-    with a soft mask of its own, a graphics state with /SMask /None and a blend mode."""
+    with a soft mask of its own, a graphics state with /SMask /None and a blend mode. Pages 21 to 25 are refused only
+    by a scan that looks everywhere and refuses when in doubt (review of 2027-01-01, A3-H2 and A3-H3): 21: optional
+    content only inside a tiling pattern; 22: an annotation that belongs to a layer; 23: a /Separation space only in
+    the innermost of 20 nested form XObjects; 24: a graphics state whose /SMask refers to an object that does not
+    exist; 25: a /Separation space written in the dictionary of an inline image."""
     pdf = PDF()
     catalog, pages_ref = pdf.reserve(), pdf.reserve()
     font = helvetica(pdf)
@@ -903,6 +907,21 @@ def make_edit_roundtrip(out: Path, manifest: dict) -> None:
     unmasked = pdf.add(b'<< /Type /ExtGState /SMask /None >>')
     multiply = pdf.add(b'<< /Type /ExtGState /BM /Multiply >>')
     fonts = f'/Font << /F1 {font} 0 R /F2 {bold} 0 R >>'
+    # Pages 21 to 25: what only a complete scan finds.
+    layered_pattern = pdf.add(PDF.stream(f'/Type /Pattern /PatternType 1 /PaintType 1 /TilingType 1 /BBox [0 0 40 40] /XStep 40 /YStep 40 '
+                                         f'/Resources << /Properties << /L1 {layer} 0 R >> >>'.encode(),
+                                         b'0.2 0.5 0.8 rg 0 0 20 20 re f /OC /L1 BDC 1 0 0 rg 20 20 20 20 re f EMC'))
+    layered_annotation = pdf.add(f'<< /Type /Annot /Subtype /Square /Rect [100 300 300 400] /C [1 0 0] /OC {layer} 0 R >>'.encode())
+    plain_tint = '<< /FunctionType 2 /Domain [0 1] /C0 [1 1 1] /C1 [0.9 0.2 0.1] /N 1 >>'
+    nested = pdf.add(PDF.stream(f'/Type /XObject /Subtype /Form /BBox [0 0 300 200] '
+                                f'/Resources << /ColorSpace << /CsDeep [/Separation /NinjaDeep /DeviceRGB {plain_tint}] >> >>'.encode(),
+                                b'/CsDeep cs 1 scn 0 0 300 200 re f'))
+    for _ in range(19):
+        nested = pdf.add(PDF.stream(f'/Type /XObject /Subtype /Form /BBox [0 0 300 200] /Resources << /XObject << /Fn {nested} 0 R >> >>'.encode(),
+                                    b'/Fn Do'))
+    dangling = pdf.add(b'<< /Type /ExtGState /SMask 999999 0 R >>')
+    inline_image = (f'BI /W 2 /H 2 /BPC 8 /CS [/Separation /NinjaInline /DeviceRGB {plain_tint}] ID '.encode()
+                    + bytes((0, 85, 170, 255)) + b' EI')
     program, gids = synthetic_truetype()
     font_file = pdf.add(PDF.stream(f'/Length1 {len(program)}'.encode(), program))
 
@@ -979,10 +998,18 @@ def make_edit_roundtrip(out: Path, manifest: dict) -> None:
          'q /GN gs 0 0.5 1 rg 320 330 120 90 re f Q\n'
          'q /GB gs 1 0.4 0.4 rg 300 450 150 120 re f Q\n',
          f'{fonts} /XObject << /Im2 {faded_image} 0 R >> /ExtGState << /GN {unmasked} 0 R /GB {multiply} 0 R >>', ''),
+        ('BT /F1 14 Tf 72 760 Td (EDIT_LAYER_IN_PATTERN) Tj ET\n/Pattern cs /P1 scn 72 300 400 400 re f\n',
+         f'{fonts} /Pattern << /P1 {layered_pattern} 0 R >>', ''),
+        ('BT /F1 14 Tf 72 760 Td (EDIT_LAYER_ANNOTATION) Tj ET\n', fonts, f' /Annots [{layered_annotation} 0 R]'),
+        ('BT /F1 14 Tf 72 760 Td (EDIT_SPOT_DEEP) Tj ET\nq 1 0 0 1 100 400 cm /Fd Do Q\n',
+         f'{fonts} /XObject << /Fd {nested} 0 R >>', ''),
+        ('BT /F1 14 Tf 72 760 Td (EDIT_MASK_UNRESOLVED) Tj ET\nq /GD gs 0 0 1 rg 100 300 300 200 re f Q\n',
+         f'{fonts} /ExtGState << /GD {dangling} 0 R >>', ''),
+        (b'BT /F1 14 Tf 72 760 Td (EDIT_SPOT_INLINE) Tj ET\nq 100 0 0 100 100 400 cm ' + inline_image + b' Q\n', fonts, ''),
     ]
     refs = [pdf.reserve() for _ in bodies]
     for ref, (body, resources, extra) in zip(refs, bodies):
-        content = pdf.add(PDF.stream(b'', body.encode()))
+        content = pdf.add(PDF.stream(b'', body if isinstance(body, bytes) else body.encode()))
         pdf.set(ref, f'<< /Type /Page /Parent {pages_ref} 0 R /MediaBox [0 0 {A4[0]} {A4[1]}] /Resources << {resources} >> '
                      f'/Contents {content} 0 R{extra} >>'.encode())
     page_tree(pdf, refs, pages_ref)

@@ -46,7 +46,8 @@ The engine is built from the pinned commit with the patches in `patches/pdf4qt/*
 `cmake/Pdf4QtCore.cmake` copies every file a patch names to `<build>/pdf4qt_patched/`, applies the patches to the
 copies with `git apply` and compiles the copies in place of the originals; the checkout stays as it is. A patch that
 does not apply, or that leaves a file unchanged, stops the configuration. Only `.cpp` files of
-`Pdf4QtLibCore/sources` can be patched this way. The configuration prints the patches it applied.
+`Pdf4QtLibCore/sources` can be patched this way. The configuration prints the patches it applied. An added, removed or changed patch file starts a new
+configuration at the next build.
 
 | Patch | Files | What it corrects | Fixed by |
 |---|---|---|---|

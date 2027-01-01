@@ -1425,8 +1425,16 @@ def t_edit_roundtrip() -> str:
     report = tool('edit-roundtrip', source, output)
     pages = report['pages']
     summary = report['summary']
-    assert len(pages) == 20 and summary['failed'] == 0 and summary['unstableDecomposition'] == 0, summary
+    assert len(pages) == 25 and summary['failed'] == 0 and summary['unstableDecomposition'] == 0, summary
     assert not any('exception' in p for p in pages), pages
+    # Review of 2027-01-01, A3-H1: every page is refused, failed or compared, and only a compared page can be equal -
+    # one that was built without an error and rendered without an error before and after.
+    assert summary['refused'] + summary['failed'] + summary['compared'] == 25 and summary['rebuilt'] == summary['compared'], summary
+    assert summary['withBuilderErrors'] == 0 and summary['withRenderErrors'] == 0, summary
+    for page in pages:
+        assert page['status'] == ('refused' if 'refused' in page else 'compared'), page
+        if page['status'] == 'compared':
+            assert page['compared'] and not page['builderErrors'] and not page['renderErrorsBefore'] and not page['renderErrorsAfter'], page
     # R3: the page with optional content is refused and stays as it is. Proposed rule R10 (risk E8): so is the page
     # with a shape filled by a shading pattern, whose fill the editor of the engine would drop. Proposed rule R11: so
     # is the page that changes a parameter inside a text object which the editor cannot write back. R9 (risk E10): so
@@ -1434,14 +1442,24 @@ def t_edit_roundtrip() -> str:
     # (18). R12 (risk E15): so are the pages with a /Separation space (17) or a /DeviceN space as the base of an
     # /Indexed space (19). No other page is - not page 20 with an image that has a soft mask of its own, a graphics
     # state with /SMask /None and a blend mode, and not page 7 with a plain alpha.
+    # Review of 2027-01-01, A3-H2 and A3-H3: the scan looks everywhere the content of a page can reach and refuses
+    # when it cannot look. Pages 21 to 25 went through the scan as it was before (all five were rebuilt, four were
+    # called equal): optional content only inside a tiling pattern (21), an annotation of a layer (22), a /Separation
+    # space in the innermost of 20 nested forms (23), a soft mask that refers to a missing object (24), a /Separation
+    # space in the dictionary of an inline image (25).
     assert [(p['page'], p['refused'][:7]) for p in pages if 'refused' in p] == [
-        (4, 'optiona'), (11, 'shading'), (15, 'graphic'), (16, 'soft ma'), (17, 'spot co'), (18, 'soft ma'), (19, 'spot co')], pages
+        (4, 'optiona'), (11, 'shading'), (15, 'graphic'), (16, 'soft ma'), (17, 'spot co'), (18, 'soft ma'), (19, 'spot co'),
+        (21, 'optiona'), (22, 'optiona'), (23, 'spot co'), (24, 'not ful'), (25, 'spot co')], pages
     assert [p['page'] for p in pages if p['softMask']] == [16, 18], pages
-    assert [p['page'] for p in pages if p['spotColour']] == [17, 19], pages
+    assert [p['page'] for p in pages if p['spotColour']] == [17, 19, 23, 25], pages
+    assert [p['page'] for p in pages if p['shadingPattern']] == [11], pages
+    assert [(p['page'], p['scanIncomplete']) for p in pages if p['scanIncomplete']] == [
+        (24, ['unresolved reference: soft mask'])], pages
+    assert all(p['refusedBy'][0] == p['refused'] for p in pages if 'refused' in p), pages
     assert pages[14]['refused'].endswith('renderingIntent'), pages[14]
     assert report['graphicsStateChangesInText'] == {'alphaFilling': 1, 'dashPattern': 2, 'lineCap': 2, 'lineJoin': 2,
                                                     'lineWidth': 3, 'miterLimit': 1, 'renderingIntent': 1}, report
-    assert [p['page'] for p in pages if p['optionalContent']] == [4], pages
+    assert [p['page'] for p in pages if p['optionalContent']] == [4, 21, 22], pages
     # R4 and R2 are recognized.
     assert [p['page'] for p in pages if p['tagged']] == [5], pages
     assert [p['page'] for p in pages if p.get('invisibleTextElements')] == [6], pages
@@ -1480,7 +1498,7 @@ def t_edit_roundtrip() -> str:
     assert fonts.count('NinjaTest') == 2 and 'Type 3' not in fonts, fonts
     # Known consequences of the rewrite, fixed here so a change of the engine is noticed (risks E1, E2).
     raw = decompressed(output)
-    assert b'EDIT_LAYER_HIDDEN' in raw and raw.count(b'/OC /L1 BDC') == 1, 'the refused page was changed'
+    assert b'EDIT_LAYER_HIDDEN' in raw and raw.count(b'/OC /L1 BDC') == 2, 'a refused page was changed'   # pages 4, 21
     assert b'/MCID' not in raw, 'marked content of the tagged page is written back now (E1 changed)'
     assert raw.count(b'2 Tr\n0.1 w\n') == 1, 'the line width of stroked text is not written back (E12, engine patch missing?)'
     assert raw.count(b'[ 6 3  ] 2 d\n1 J\n1 j\n') == 1 and raw.count(b'2 M\n6 w\n') == 1, 'stroke parameters of text are not written back (E12)'
@@ -1490,14 +1508,22 @@ def t_edit_roundtrip() -> str:
     for marker in (b'/GM gs 0 0 1 rg 100 300 300 200 re f', b'/Cs1 cs 1 scn 100 300 300 200 re f',
                    b'q 1 0 0 1 100 400 cm /Fm Do Q', b'/Cs2 cs 1 scn 100 300 300 200 re f'):
         assert raw.count(marker) == 1, f'the refused page was changed: {marker!r}'
-    assert raw.count(b'/Luminosity') == 1 and raw.count(b'/Separation') == 1 and raw.count(b'/DeviceN') == 1, 'a refused page lost its resources'
+    # /Separation: pages 17, 23 and 25.
+    assert raw.count(b'/Luminosity') == 1 and raw.count(b'/Separation') == 3 and raw.count(b'/DeviceN') == 1, 'a refused page lost its resources'
+    for marker in (b'EDIT_LAYER_IN_PATTERN', b'EDIT_LAYER_ANNOTATION', b'EDIT_SPOT_DEEP', b'EDIT_MASK_UNRESOLVED', b'EDIT_SPOT_INLINE',
+                   b'/NinjaDeep', b'/NinjaInline', b'/GD gs 0 0 1 rg 100 300 300 200 re f'):
+        assert raw.count(marker) == 1, f'a refused page was changed: {marker!r}'
+    # Page 24: the reference to the missing object reads as null, and the writer leaves a null entry out. That is the
+    # whole document being written anew, not the page being edited; the meaning is the same.
+    assert b'999999 0 R' not in raw, 'a reference to a missing object is written back now'
     assert raw.count(b'/BM /Multiply') >= 1, 'the blend mode of page 20 is not written back'
     # Risk E4: the image of pages 1, 6 and 10 is one object as before, and the file does not grow by copies.
-    images = [line for line in run(['pdfimages', '-list', output]).stdout.decode().splitlines()[2:] if line.split()[0] != '20']
+    images = [line for line in run(['pdfimages', '-list', output]).stdout.decode().splitlines()[2:]
+              if line.split()[0] not in ('20', '25')]
     assert len(images) == 3 and len({line.split()[10] for line in images}) == 1, images
     assert report['sizeOutput'] < 1.15 * report['sizeRewrittenUnchanged'], report
-    return (f'{summary["rebuilt"]} pages rebuilt, {summary["visualEqual"]} equal, 7 refused (optional content, shading pattern, graphics state in text, '
-            f'2 soft mask, 2 spot colour), '
+    return (f'{summary["compared"]} pages rebuilt and compared, {summary["visualEqual"]} equal, {summary["refused"]} refused '
+            f'(3 optional content, shading pattern, graphics state in text, 2 soft mask, 4 spot colour, 1 not fully examined), '
             f'1 with a lost tiling pattern (detected), 1 with a shifted tiling pattern (seen by Poppler only); size {report["sizeInput"]:.0f} -> {report["sizeOutput"]:.0f} bytes '
             f'({report["sizeRewrittenUnchanged"]:.0f} when only rewritten)')
 

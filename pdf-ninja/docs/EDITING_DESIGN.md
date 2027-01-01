@@ -139,10 +139,16 @@ path: taken over unchanged, not rewritten.
   colours; no visible change on the measured pages, print and colour-managed viewers NOT MEASURED – open).
 
 The numbers R8, R10 and R11 are proposals of the report (tiling patterns, shading patterns, graphics state in text
-that cannot be written back) and not decided. R9 and R12 are applied by the test tool (`scanResources`, report section 10.10),
-as are R3 and the proposals R10 and R11; nothing of it is in the application. **Open:** E14 (a character written back with another code, report section
+that cannot be written back) and not decided. R9 and R12 are applied by the test tool (`PageScan`, report sections 10.10 and 10.11),
+as are R3 and the proposals R10 and R11; nothing of it is in the application. Since the review of 2027-01-01 the
+scan refuses a page it cannot examine completely (an unresolved reference, an object of the wrong kind, a limit
+reached), and R3 also covers optional content inside patterns and Type 3 fonts, `/OC` in any content stream and
+annotations that belong to a layer. **Open:** E14 (a character written back with another code, report section
 10.8) has no rule of its own; on the measured files every page with it also had a soft mask, which is no
-guarantee for other files.
+guarantee for other files. The independent review of 2027-01-01 (finding A4-H1) names this the first prerequisite of
+Phase 1: an untouched run of text must keep its character codes and advances, and an edited run must not use a code
+whose glyph or width differs. Not designed yet; the owner's decision on a rule is open. The other open points of
+that review are listed at the end of report section 10.11.
 
 ## 6. Checks before saving
 

@@ -78,54 +78,6 @@ struct EngineCaches
     pdf::PDFCMSManager cmsManager;
 };
 
-/// Rule R3: does the content of the page (its resources and those of its form XObjects) refer to optional content?
-bool usesOptionalContent(const pdf::PDFDocument* document, const pdf::PDFObject& resourcesObject,
-                         std::set<pdf::PDFObjectReference>& visited, int depth)
-{
-    const pdf::PDFDictionary* resources = document->getDictionaryFromObject(resourcesObject);
-    if (!resources || depth > 16)
-    {
-        return false;
-    }
-    if (const pdf::PDFDictionary* properties = document->getDictionaryFromObject(resources->get("Properties")))
-    {
-        for (size_t i = 0; i < properties->getCount(); ++i)
-        {
-            if (const pdf::PDFDictionary* entry = document->getDictionaryFromObject(properties->getValue(i)))
-            {
-                const pdf::PDFObject& type = document->getObject(entry->get("Type"));
-                if (type.isName() && (type.getString() == "OCG" || type.getString() == "OCMD"))
-                {
-                    return true;
-                }
-            }
-        }
-    }
-    if (const pdf::PDFDictionary* xobjects = document->getDictionaryFromObject(resources->get("XObject")))
-    {
-        for (size_t i = 0; i < xobjects->getCount(); ++i)
-        {
-            const pdf::PDFObject& value = xobjects->getValue(i);
-            if (value.isReference() && !visited.insert(value.getReference()).second)
-            {
-                continue;
-            }
-            const pdf::PDFObject& object = document->getObject(value);
-            if (!object.isStream())
-            {
-                continue;
-            }
-            const pdf::PDFDictionary* dictionary = object.getStream()->getDictionary();
-            if (dictionary->hasKey("OC") ||
-                (dictionary->hasKey("Resources") && usesOptionalContent(document, dictionary->get("Resources"), visited, depth + 1)))
-            {
-                return true;
-            }
-        }
-    }
-    return false;
-}
-
 bool isInvisibleMode(pdf::TextRenderingMode mode)
 {
     return mode == pdf::TextRenderingMode::Invisible || mode == pdf::TextRenderingMode::Clip;
@@ -195,171 +147,420 @@ Decomposition decompose(const pdf::PDFDocument* document, EngineCaches& caches, 
     return result;
 }
 
-/// Proposed rule R10 (risk E8): does the page, or a form XObject or tiling pattern it uses, have a shading pattern
-/// (/PatternType 2) in its resources? The editor of the engine drops the fill of a path painted with one.
-bool usesShadingPattern(const pdf::PDFDocument* document, const pdf::PDFObject& resourcesObject,
-                        std::set<pdf::PDFObjectReference>& visited, int depth)
+/// What a page holds that the editor of the engine does not write back (design, section 5). The rules look at what
+/// the page can reach, not at what its content uses: a mask or a colour space that is defined and never set refuses
+/// the page as well.
+struct PageFindings
 {
-    const pdf::PDFDictionary* resources = document->getDictionaryFromObject(resourcesObject);
-    if (!resources || depth > 16)
+    bool optionalContent = false;  ///< rule R3 (risk E1): optional content
+    bool softMask = false;         ///< rule R9 (risk E10): an /ExtGState with an /SMask other than /None
+    bool spotColour = false;       ///< rule R12 (risk E15): a /Separation or /DeviceN colour space
+    bool shadingPattern = false;   ///< proposed rule R10 (risk E8): a pattern of /PatternType 2
+    /// What the scan could not examine (an unresolved reference, an object of the wrong kind, nesting too deep, too
+    /// many objects, a stream that cannot be decoded). A page with an entry here is refused: an incomplete scan
+    /// must not count as a clean one (review of 2027-01-01, A3-H3).
+    QStringList incomplete;
+};
+
+/// One walk over everything the content of a page can reach: its resources (inherited ones included, the engine
+/// resolves them), those of its form XObjects, tiling patterns and Type 3 fonts at any depth, the transparency
+/// groups of soft masks, the graphics states of shading patterns, and the content streams themselves. Every object
+/// is examined once, when it is first reached; there is no depth limit, only a limit of the number of objects.
+/// Not followed: the colour space and the soft mask of an image XObject (the image is written back as the object it
+/// was) and the appearance streams of annotations (annotations are carried over as objects).
+class PageScan
+{
+public:
+    PageScan(const pdf::PDFDocument* document, PageFindings& findings) : m_document(document), m_findings(findings) { }
+
+    void scanPage(const pdf::PDFPage* page)
     {
-        return false;
-    }
-    for (const char* category : { "Pattern", "XObject" })
-    {
-        const pdf::PDFDictionary* entries = document->getDictionaryFromObject(resources->get(category));
-        for (size_t i = 0; entries && i < entries->getCount(); ++i)
+        scanResources(page->getResources());
+        const pdf::PDFDictionary* dictionary =
+            m_document->getDictionaryFromObject(pdf::PDFObject::createReference(page->getPageReference()));
+        if (!dictionary)
         {
-            const pdf::PDFObject& value = entries->getValue(i);
-            if (value.isReference() && !visited.insert(value.getReference()).second)
+            note(QStringLiteral("the page object is not a dictionary"));
+            return;
+        }
+        scanGroup(dictionary->get("Group"));
+        const pdf::PDFObject& contents = resolve(dictionary->get("Contents"), "page content");
+        if (contents.isArray())
+        {
+            for (size_t i = 0; i < contents.getArray()->getCount(); ++i)
+            {
+                scanContent(contents.getArray()->getItem(i));
+            }
+        }
+        else if (!contents.isNull())
+        {
+            scanContent(dictionary->get("Contents"));
+        }
+        // An annotation is carried over as it is, its membership of a layer included. A page with such an annotation
+        // is refused all the same: the rule is "no optional content on an edited page".
+        const pdf::PDFObject& annotations = resolve(dictionary->get("Annots"), "annotations");
+        for (size_t i = 0; annotations.isArray() && i < annotations.getArray()->getCount(); ++i)
+        {
+            const pdf::PDFDictionary* annotation = dictionaryOf(annotations.getArray()->getItem(i), "annotation");
+            if (!annotation)
             {
                 continue;
             }
-            const pdf::PDFObject& object = document->getObject(value);
-            const pdf::PDFDictionary* dictionary = object.isStream() ? object.getStream()->getDictionary()
-                                                                     : document->getDictionaryFromObject(object);
-            if (!dictionary)
+            m_findings.optionalContent = m_findings.optionalContent || annotation->hasKey("OC");
+            const pdf::PDFDictionary* appearances = dictionaryOf(annotation->get("AP"), "annotation appearance");
+            for (size_t k = 0; appearances && k < appearances->getCount(); ++k)
             {
-                continue;
+                // /N, /R, /D: one stream, or one stream per appearance state.
+                const pdf::PDFObject& appearance = m_document->getObject(appearances->getValue(k));
+                if (appearance.isStream())
+                {
+                    m_findings.optionalContent = m_findings.optionalContent || appearance.getStream()->getDictionary()->hasKey("OC");
+                }
+                for (size_t n = 0; appearance.isDictionary() && n < appearance.getDictionary()->getCount(); ++n)
+                {
+                    const pdf::PDFObject& state = m_document->getObject(appearance.getDictionary()->getValue(n));
+                    m_findings.optionalContent = m_findings.optionalContent ||
+                                                 (state.isStream() && state.getStream()->getDictionary()->hasKey("OC"));
+                }
             }
-            const pdf::PDFObject& patternType = document->getObject(dictionary->get("PatternType"));
-            if ((patternType.isInt() && patternType.getInteger() == 2) ||
-                (dictionary->hasKey("Resources") && usesShadingPattern(document, dictionary->get("Resources"), visited, depth + 1)))
+        }
+    }
+
+private:
+    /// At most this many objects per page; more are not examined and the page is refused.
+    static constexpr int objectLimit = 100000;
+    /// Colour spaces nest through /Indexed and /Pattern; a deeper nesting is not examined and the page is refused.
+    static constexpr int colourSpaceDepthLimit = 8;
+
+    void note(const QString& text)
+    {
+        if (!m_findings.incomplete.contains(text) && m_findings.incomplete.size() < 20)
+        {
+            m_findings.incomplete.append(text);
+        }
+    }
+
+    /// The object \p value stands for. A reference to an object that does not exist reads as null in PDF; here it is
+    /// reported, because nothing can be said about what should have been there.
+    const pdf::PDFObject& resolve(const pdf::PDFObject& value, const char* what)
+    {
+        const pdf::PDFObject& object = m_document->getObject(value);
+        if (value.isReference() && object.isNull())
+        {
+            note(QStringLiteral("unresolved reference: %1").arg(QLatin1String(what)));
+        }
+        return object;
+    }
+
+    /// The dictionary of a dictionary or of a stream. Null for an absent entry; anything else is reported.
+    const pdf::PDFDictionary* dictionaryOf(const pdf::PDFObject& value, const char* what)
+    {
+        const pdf::PDFObject& object = resolve(value, what);
+        if (object.isStream())
+        {
+            return object.getStream()->getDictionary();
+        }
+        if (object.isDictionary())
+        {
+            return object.getDictionary();
+        }
+        if (!object.isNull())
+        {
+            note(QStringLiteral("not a dictionary: %1").arg(QLatin1String(what)));
+        }
+        return nullptr;
+    }
+
+    /// True when \p value is to be examined now: an object reached through a reference only the first time.
+    bool enter(const pdf::PDFObject& value)
+    {
+        if (value.isReference() && !m_visited.insert(value.getReference()).second)
+        {
+            return false;
+        }
+        if (++m_objects > objectLimit)
+        {
+            note(QStringLiteral("more than %1 objects").arg(objectLimit));
+            return false;
+        }
+        return true;
+    }
+
+    static bool isDelimiter(char c)
+    {
+        return c == ' ' || c == '\t' || c == '\r' || c == '\n' || c == '\f' || c == '\0' || c == '/' || c == '[' ||
+               c == ']' || c == '<' || c == '>' || c == '(' || c == ')' || c == '%';
+    }
+
+    static bool hasName(const QByteArray& content, const char* name)
+    {
+        const qsizetype length = qsizetype(qstrlen(name));
+        for (qsizetype at = content.indexOf(name); at >= 0; at = content.indexOf(name, at + 1))
+        {
+            if (at + length >= content.size() || isDelimiter(content[at + length]))
             {
                 return true;
             }
         }
-    }
-    return false;
-}
-
-/// The dictionary of an object that is a dictionary or a stream, through a reference as well.
-const pdf::PDFDictionary* dictionaryOf(const pdf::PDFDocument* document, const pdf::PDFObject& value)
-{
-    const pdf::PDFObject& object = document->getObject(value);
-    return object.isStream() ? object.getStream()->getDictionary() : document->getDictionaryFromObject(object);
-}
-
-/// Rule R12: is the colour space of the family /Separation or /DeviceN, directly, as the base of an /Indexed space
-/// or as the underlying space of a /Pattern space?
-bool isSpotColourSpace(const pdf::PDFDocument* document, const pdf::PDFObject& value, int depth)
-{
-    const pdf::PDFObject& space = document->getObject(value);
-    if (!space.isArray() || space.getArray()->getCount() == 0 || depth > 8)
-    {
         return false;
     }
-    const pdf::PDFArray* array = space.getArray();
-    const pdf::PDFObject& family = document->getObject(array->getItem(0));
-    if (!family.isName())
-    {
-        return false;
-    }
-    const QByteArray name = family.getString();
-    if (name == "Separation" || name == "DeviceN")
-    {
-        return true;
-    }
-    return (name == "Indexed" || name == "Pattern") && array->getCount() > 1 &&
-           isSpotColourSpace(document, array->getItem(1), depth + 1);
-}
 
-/// What the resources of a page hold that the editor of the engine does not write back (design, section 5).
-struct ResourceFindings
-{
-    bool softMask = false;    ///< rule R9 (risk E10): an /ExtGState with an /SMask other than /None
-    bool spotColour = false;  ///< rule R12 (risk E15): a /Separation or /DeviceN colour space
-};
-
-void scanResources(const pdf::PDFDocument* document, const pdf::PDFObject& resourcesObject,
-                   std::set<pdf::PDFObjectReference>& visited, int depth, ResourceFindings& findings);
-
-/// A graphics state parameter dictionary: rule R9. The transparency group of the mask has resources of its own.
-void scanGraphicState(const pdf::PDFDocument* document, const pdf::PDFDictionary* state,
-                      std::set<pdf::PDFObjectReference>& visited, int depth, ResourceFindings& findings)
-{
-    if (!state || !state->hasKey("SMask"))
+    /// A content stream: the names that can only be written there. "/OC" opens optional content whatever its
+    /// property list is (a named resource or not, typed or not); a /Separation or /DeviceN colour space can be
+    /// written in the dictionary of an inline image. The bytes are searched, not parsed: a hit inside a string or
+    /// inside image data refuses the page without need, which is the safe side.
+    void scanContent(const pdf::PDFObject& value)
     {
-        return;
+        if (enter(value))
+        {
+            scanContentEntered(value);
+        }
     }
-    const pdf::PDFObject& mask = document->getObject(state->get("SMask"));
-    if (mask.isNull() || (mask.isName() && mask.getString() == "None"))
+
+    /// The same for an object enter() has accepted already.
+    void scanContentEntered(const pdf::PDFObject& value)
     {
-        return;
+        const pdf::PDFObject& object = resolve(value, "content stream");
+        if (!object.isStream())
+        {
+            if (!object.isNull())
+            {
+                note(QStringLiteral("not a stream: content"));
+            }
+            return;
+        }
+        try
+        {
+            const QByteArray content = m_document->getDecodedStream(object.getStream());
+            m_findings.optionalContent = m_findings.optionalContent || hasName(content, "/OC");
+            m_findings.spotColour = m_findings.spotColour || hasName(content, "/Separation") || hasName(content, "/DeviceN");
+        }
+        catch (const pdf::PDFException& exception)
+        {
+            note(QStringLiteral("content stream cannot be decoded: %1").arg(exception.getMessage()));
+        }
     }
-    findings.softMask = true;
-    if (const pdf::PDFDictionary* maskDictionary = document->getDictionaryFromObject(mask))
+
+    /// Rule R12: the family /Separation or /DeviceN, directly, as the base of an /Indexed space or as the underlying
+    /// space of a /Pattern space.
+    void scanColourSpace(const pdf::PDFObject& value, int depth)
     {
-        const pdf::PDFObject& group = maskDictionary->get("G");
-        if (group.isReference() && !visited.insert(group.getReference()).second)
+        const pdf::PDFObject& space = resolve(value, "colour space");
+        if (!space.isArray() || space.getArray()->getCount() == 0)
+        {
+            return;   // a name: a device space, or /Pattern without an underlying space
+        }
+        if (depth > colourSpaceDepthLimit)
+        {
+            note(QStringLiteral("colour space nested deeper than %1").arg(colourSpaceDepthLimit));
+            return;
+        }
+        const pdf::PDFArray* array = space.getArray();
+        const pdf::PDFObject& family = resolve(array->getItem(0), "colour space family");
+        if (!family.isName())
+        {
+            note(QStringLiteral("colour space without a family name"));
+            return;
+        }
+        const QByteArray name = family.getString();
+        if (name == "Separation" || name == "DeviceN")
+        {
+            m_findings.spotColour = true;
+        }
+        else if ((name == "Indexed" || name == "Pattern") && array->getCount() > 1)
+        {
+            scanColourSpace(array->getItem(1), depth + 1);
+        }
+    }
+
+    /// A transparency group: its blending colour space.
+    void scanGroup(const pdf::PDFObject& value)
+    {
+        if (const pdf::PDFDictionary* group = dictionaryOf(value, "transparency group"))
+        {
+            scanColourSpace(group->get("CS"), 0);
+        }
+    }
+
+    /// A form: a form XObject, the group of a soft mask, a tiling pattern or a glyph of a Type 3 font. Its own
+    /// resources, its group and its content. A form without resources of its own uses those of its caller, which
+    /// are examined as the caller's.
+    void scanForm(const pdf::PDFObject& value, const pdf::PDFDictionary* dictionary)
+    {
+        scanGroup(dictionary->get("Group"));
+        scanResources(dictionary->get("Resources"));
+        scanContentEntered(value);
+    }
+
+    /// A graphics state parameter dictionary: rule R9, and the transparency group of the mask.
+    void scanGraphicState(const pdf::PDFObject& value)
+    {
+        if (!enter(value))
         {
             return;
         }
-        if (const pdf::PDFDictionary* groupDictionary = dictionaryOf(document, group))
+        const pdf::PDFDictionary* state = dictionaryOf(value, "graphics state");
+        if (!state || !state->hasKey("SMask"))
         {
-            scanResources(document, groupDictionary->get("Resources"), visited, depth + 1, findings);
+            return;
+        }
+        const pdf::PDFObject& mask = resolve(state->get("SMask"), "soft mask");
+        if (mask.isNull() || (mask.isName() && mask.getString() == "None"))
+        {
+            // No mask. A reference that leads nowhere was reported by resolve(): the page is refused for that.
+            return;
+        }
+        m_findings.softMask = true;
+        if (const pdf::PDFDictionary* maskDictionary = dictionaryOf(state->get("SMask"), "soft mask"))
+        {
+            const pdf::PDFObject& group = maskDictionary->get("G");
+            if (enter(group))
+            {
+                if (const pdf::PDFDictionary* groupDictionary = dictionaryOf(group, "group of a soft mask"))
+                {
+                    scanForm(group, groupDictionary);
+                }
+            }
         }
     }
-}
 
-/// Rules R9 and R12: the resources of the page, of its form XObjects, patterns and Type 3 fonts at any depth, and
-/// of the transparency groups of the soft masks. The rules look at what the resources hold, not at what the content
-/// uses: a mask or a colour space that is defined and never set refuses the page as well.
-void scanResources(const pdf::PDFDocument* document, const pdf::PDFObject& resourcesObject,
-                   std::set<pdf::PDFObjectReference>& visited, int depth, ResourceFindings& findings)
-{
-    const pdf::PDFDictionary* resources = document->getDictionaryFromObject(resourcesObject);
-    if (!resources || depth > 16)
+    void scanResources(const pdf::PDFObject& value)
     {
-        return;
-    }
-    const pdf::PDFDictionary* spaces = document->getDictionaryFromObject(resources->get("ColorSpace"));
-    for (size_t i = 0; spaces && i < spaces->getCount(); ++i)
-    {
-        findings.spotColour = findings.spotColour || isSpotColourSpace(document, spaces->getValue(i), 0);
-    }
-    const pdf::PDFDictionary* shadings = document->getDictionaryFromObject(resources->get("Shading"));
-    for (size_t i = 0; shadings && i < shadings->getCount(); ++i)
-    {
-        const pdf::PDFDictionary* shading = dictionaryOf(document, shadings->getValue(i));
-        findings.spotColour = findings.spotColour || (shading && isSpotColourSpace(document, shading->get("ColorSpace"), 0));
-    }
-    const pdf::PDFDictionary* states = document->getDictionaryFromObject(resources->get("ExtGState"));
-    for (size_t i = 0; states && i < states->getCount(); ++i)
-    {
-        scanGraphicState(document, document->getDictionaryFromObject(states->getValue(i)), visited, depth, findings);
-    }
-    for (const char* category : { "XObject", "Pattern", "Font" })
-    {
-        const pdf::PDFDictionary* entries = document->getDictionaryFromObject(resources->get(category));
-        for (size_t i = 0; entries && i < entries->getCount(); ++i)
+        if (!enter(value))
         {
-            const pdf::PDFObject& value = entries->getValue(i);
-            if (value.isReference() && !visited.insert(value.getReference()).second)
-            {
-                continue;
-            }
-            const pdf::PDFDictionary* dictionary = dictionaryOf(document, value);
-            if (!dictionary)
-            {
-                continue;
-            }
-            // A shading pattern has its shading and its graphics state in the pattern dictionary itself.
-            const pdf::PDFDictionary* shading = dictionaryOf(document, dictionary->get("Shading"));
-            findings.spotColour = findings.spotColour || (shading && isSpotColourSpace(document, shading->get("ColorSpace"), 0));
-            if (QByteArray(category) == "Pattern")
-            {
-                scanGraphicState(document, document->getDictionaryFromObject(dictionary->get("ExtGState")), visited, depth, findings);
-            }
-            scanResources(document, dictionary->get("Resources"), visited, depth + 1, findings);
+            return;
         }
+        const pdf::PDFDictionary* resources = dictionaryOf(value, "resources");
+        if (!resources)
+        {
+            return;
+        }
+        const auto each = [this, resources](const char* category, const auto& examine)
+        {
+            const pdf::PDFDictionary* entries = dictionaryOf(resources->get(category), category);
+            for (size_t i = 0; entries && i < entries->getCount(); ++i)
+            {
+                examine(entries->getValue(i));
+            }
+        };
+        each("ColorSpace", [this](const pdf::PDFObject& entry) { scanColourSpace(entry, 0); });
+        each("Shading", [this](const pdf::PDFObject& entry)
+        {
+            if (const pdf::PDFDictionary* shading = dictionaryOf(entry, "shading"))
+            {
+                scanColourSpace(shading->get("ColorSpace"), 0);
+            }
+        });
+        each("ExtGState", [this](const pdf::PDFObject& entry) { scanGraphicState(entry); });
+        each("Properties", [this](const pdf::PDFObject& entry)
+        {
+            // A property list of optional content: a group (/OCG) or a membership dictionary (/OCMD, with /OCGs,
+            // /P or /VE), also when its /Type is missing.
+            if (const pdf::PDFDictionary* properties = dictionaryOf(entry, "property list"))
+            {
+                const pdf::PDFObject& type = m_document->getObject(properties->get("Type"));
+                const bool typed = type.isName() && (type.getString() == "OCG" || type.getString() == "OCMD");
+                m_findings.optionalContent = m_findings.optionalContent || typed || properties->hasKey("OCGs") ||
+                                             properties->hasKey("VE");
+            }
+        });
+        each("XObject", [this](const pdf::PDFObject& entry)
+        {
+            if (!enter(entry))
+            {
+                return;
+            }
+            const pdf::PDFObject& object = resolve(entry, "XObject");
+            if (!object.isStream())
+            {
+                if (!object.isNull())
+                {
+                    note(QStringLiteral("not a stream: XObject"));
+                }
+                return;
+            }
+            const pdf::PDFDictionary* dictionary = object.getStream()->getDictionary();
+            m_findings.optionalContent = m_findings.optionalContent || dictionary->hasKey("OC");
+            const pdf::PDFObject& subtype = m_document->getObject(dictionary->get("Subtype"));
+            if (subtype.isName() && subtype.getString() == "Form")
+            {
+                scanForm(entry, dictionary);
+            }
+            else if (!subtype.isName() || subtype.getString() != "Image")
+            {
+                note(QStringLiteral("XObject that is neither a form nor an image"));
+            }
+        });
+        each("Pattern", [this](const pdf::PDFObject& entry)
+        {
+            if (!enter(entry))
+            {
+                return;
+            }
+            const pdf::PDFDictionary* pattern = dictionaryOf(entry, "pattern");
+            if (!pattern)
+            {
+                return;
+            }
+            const pdf::PDFObject& type = m_document->getObject(pattern->get("PatternType"));
+            if (type.isInt() && type.getInteger() == 2)
+            {
+                // A shading pattern has its shading and its graphics state in the pattern dictionary itself.
+                m_findings.shadingPattern = true;
+                if (const pdf::PDFDictionary* shading = dictionaryOf(pattern->get("Shading"), "shading of a pattern"))
+                {
+                    scanColourSpace(shading->get("ColorSpace"), 0);
+                }
+                scanGraphicState(pattern->get("ExtGState"));
+            }
+            else if (type.isInt() && type.getInteger() == 1)
+            {
+                scanForm(entry, pattern);
+            }
+            else
+            {
+                note(QStringLiteral("pattern of an unknown type"));
+            }
+        });
+        each("Font", [this](const pdf::PDFObject& entry)
+        {
+            if (!enter(entry))
+            {
+                return;
+            }
+            const pdf::PDFDictionary* font = dictionaryOf(entry, "font");
+            if (!font)
+            {
+                return;
+            }
+            const pdf::PDFObject& subtype = m_document->getObject(font->get("Subtype"));
+            if (!subtype.isName() || subtype.getString() != "Type3")
+            {
+                return;
+            }
+            // The glyphs of a Type 3 font are content streams with the resources of the font.
+            scanResources(font->get("Resources"));
+            const pdf::PDFDictionary* glyphs = dictionaryOf(font->get("CharProcs"), "glyphs of a Type 3 font");
+            for (size_t i = 0; glyphs && i < glyphs->getCount(); ++i)
+            {
+                scanContent(glyphs->getValue(i));
+            }
+        });
     }
-}
+
+    const pdf::PDFDocument* m_document;
+    PageFindings& m_findings;
+    std::set<pdf::PDFObjectReference> m_visited;
+    int m_objects = 0;
+};
 
 /// Risk E9: the builder of the engine writes a rectangle as "m l l l l". Poppler draws a thin filled rectangle of
 /// the "re" operator with at least one device pixel, but not a path of the same shape, so table rules get thinner.
 /// The content written by the builder has one operator per line and no literal strings or inline images, so the
 /// five lines of an axis-parallel closed rectangle are replaced by one "re" with the same corners in the same order.
+/// Only where the path is filled or used as a clip path (review of 2027-01-01, A6-M3): "re" closes its subpath and
+/// may start at another corner, which is the same area but not the same stroke (caps, joins, dash phase). Corner
+/// and size are written with ten decimals (five before), so a thin rectangle does not round to nothing.
 QByteArray rectanglesAsRe(const QByteArray& content, int* replaced)
 {
     const QList<QByteArray> lines = content.split('\n');
@@ -384,7 +585,7 @@ QByteArray rectanglesAsRe(const QByteArray& content, int* replaced)
     };
     auto number = [](double value)
     {
-        QByteArray text = QByteArray::number(value, 'f', 5);
+        QByteArray text = QByteArray::number(value, 'f', 10);
         while (text.contains('.') && (text.endsWith('0') || text.endsWith('.')))
         {
             const bool dot = text.endsWith('.');
@@ -406,8 +607,8 @@ QByteArray rectanglesAsRe(const QByteArray& content, int* replaced)
         const Point p3 = point(i + 3, "l");
         const Point p4 = point(i + 4, "l");
         const QByteArray next = i + 5 < lines.size() ? lines[i + 5].trimmed() : QByteArray();
-        const bool continues = next.endsWith(" l") || next.endsWith(" c") || next == "h";
-        if (p0.valid && p1.valid && p2.valid && p3.valid && p4.valid && !continues && p4.x == p0.x && p4.y == p0.y)
+        const bool filledOrClip = next == "f" || next == "f*" || next == "W" || next == "W*";
+        if (p0.valid && p1.valid && p2.valid && p3.valid && p4.valid && filledOrClip && p4.x == p0.x && p4.y == p0.y)
         {
             const bool horizontalFirst = p1.y == p0.y && p2.x == p1.x && p3.y == p2.y && p3.x == p0.x;
             const bool verticalFirst = p1.x == p0.x && p2.y == p1.y && p3.x == p2.x && p3.y == p0.y;
@@ -481,7 +682,7 @@ QStringList rebuildPage(const pdf::PDFDocument* document, EngineCaches& caches, 
     {
         stream.writeEditedElement(content.getElement(i));
     }
-    const QStringList errors = stream.getErrors();
+    QStringList errors = stream.getErrors();
 
     pdf::PDFDictionaryBuilder fonts = stream.getFontDictionary();
     pdf::PDFDictionaryBuilder xobjects = stream.getXObjectDictionary();
@@ -600,6 +801,10 @@ QStringList rebuildPage(const pdf::PDFDocument* document, EngineCaches& caches, 
         pageDictionary.setEntry(pdf::PDFInplaceOrMemoryString("Resources"), pdf::PDFObject::createDictionary(std::move(resources)));
         pageDictionary.setEntry(pdf::PDFInplaceOrMemoryString("Contents"), pdf::PDFObject::createReference(contentReference));
         builder.setObject(page->getPageReference(), pdf::PDFObject::createDictionary(std::move(pageDictionary)));
+    }
+    else
+    {
+        errors.append(QStringLiteral("the page object is not a dictionary; the new content was not installed"));
     }
     return errors;
 }
@@ -773,16 +978,37 @@ int runEditRoundtrip(const QStringList& arguments)
         QJsonObject& report = reports[index];
         report.insert("page", int(index) + 1);
         const pdf::PDFPage* page = document->getCatalog()->getPage(index);
-        std::set<pdf::PDFObjectReference> visited;
-        const bool optional = usesOptionalContent(document, page->getResources(), visited, 0);
         const pdf::PDFDictionary* pageDictionary =
             document->getDictionaryFromObject(pdf::PDFObject::createReference(page->getPageReference()));
-        report.insert("optionalContent", optional);
-        ResourceFindings findings;
-        std::set<pdf::PDFObjectReference> visitedResources;
-        scanResources(document, page->getResources(), visitedResources, 0, findings);
+        // The rules that look at what the page can reach are applied before the page is taken apart, so a page that
+        // is refused stays refused when the engine fails on it (review of 2027-01-01, A3-H2). Every rule that applies
+        // is listed; "refused" names the first.
+        PageFindings findings;
+        PageScan(document, findings).scanPage(page);
+        QStringList rules;
+        if (findings.optionalContent)
+        {
+            rules.append(QStringLiteral("optional content (R3)"));
+        }
+        if (findings.softMask)
+        {
+            // Rule R9 (risk E10): the editor of the engine does not write a soft mask of the graphics state back.
+            rules.append(QStringLiteral("soft mask (R9)"));
+        }
+        if (findings.spotColour)
+        {
+            // Rule R12 (risk E15): the editor of the engine writes every colour as a device colour.
+            rules.append(QStringLiteral("spot colour (R12)"));
+        }
+        if (!findings.incomplete.isEmpty())
+        {
+            rules.append(QStringLiteral("not fully examined: ") + findings.incomplete.join(QStringLiteral("; ")));
+        }
+        report.insert("optionalContent", findings.optionalContent);
         report.insert("softMask", findings.softMask);
         report.insert("spotColour", findings.spotColour);
+        report.insert("shadingPattern", findings.shadingPattern);
+        report.insert("scanIncomplete", QJsonArray::fromStringList(findings.incomplete));
         report.insert("tagged", pageDictionary && pageDictionary->hasKey("StructParents"));
         try
         {
@@ -817,38 +1043,23 @@ int runEditRoundtrip(const QStringList& arguments)
             report.insert("invisibleTextElements", invisible);
             report.insert("stableDecomposition", first.signature == second.signature);
             report.insert("processErrors", QJsonArray::fromStringList(first.errors));
-            if (decomposeOnly)
-            {
-                continue;
-            }
-            if (optional)
-            {
-                report.insert("refused", QStringLiteral("optional content (R3)"));
-                continue;
-            }
-            if (findings.softMask)
-            {
-                // Rule R9 (risk E10): the editor of the engine does not write a soft mask of the graphics state back.
-                report.insert("refused", QStringLiteral("soft mask (R9)"));
-                continue;
-            }
-            if (findings.spotColour)
-            {
-                // Rule R12 (risk E15): the editor of the engine writes every colour as a device colour.
-                report.insert("refused", QStringLiteral("spot colour (R12)"));
-                continue;
-            }
             if (!lostInText.isEmpty())
             {
                 // Proposed rule R11: a parameter of the graphics state that changes inside a text object and that the
                 // editor of the engine cannot write back (soft mask, rendering intent, flatness, ...).
-                report.insert("refused", QStringLiteral("graphics state in text (R11): ") + lostInText.join(QStringLiteral(", ")));
-                continue;
+                rules.append(QStringLiteral("graphics state in text (R11): ") + lostInText.join(QStringLiteral(", ")));
             }
-            std::set<pdf::PDFObjectReference> visitedPatterns;
-            if (usesShadingPattern(document, page->getResources(), visitedPatterns, 0))
+            if (findings.shadingPattern)
             {
-                report.insert("refused", QStringLiteral("shading pattern (R10)"));
+                rules.append(QStringLiteral("shading pattern (R10)"));
+            }
+            if (!rules.isEmpty())
+            {
+                report.insert("refused", rules.first());
+                report.insert("refusedBy", QJsonArray::fromStringList(rules));
+            }
+            if (decomposeOnly || !rules.isEmpty())
+            {
                 continue;
             }
             report.insert("builderErrors",
@@ -862,6 +1073,12 @@ int runEditRoundtrip(const QStringList& arguments)
         catch (const std::exception& exception)
         {
             report.insert("exception", QString::fromLocal8Bit(exception.what()));
+        }
+        if (!rules.isEmpty() && !report.contains("refused"))
+        {
+            // The engine failed on a page the rules refuse anyway.
+            report.insert("refused", rules.first());
+            report.insert("refusedBy", QJsonArray::fromStringList(rules));
         }
     }
 
@@ -913,44 +1130,68 @@ int runEditRoundtrip(const QStringList& arguments)
     {
         return failWith(QStringLiteral("the written file cannot be opened: ") + reopened.errorMessage);
     }
-    const bool samePages = reopened.source.pages.size() == source.pages.size();
+    if (reopened.source.pages.size() != source.pages.size())
+    {
+        return failWith(QStringLiteral("the written file has %1 pages, the original %2")
+                            .arg(reopened.source.pages.size()).arg(source.pages.size()));
+    }
     PageDrawContext before(source.document);
     PageDrawContext after(reopened.source.document);
+    // A page is counted once: refused (a rule), failed (the engine threw, the builder reported an error, a render
+    // reported an error or the two images cannot be compared) or compared. Only a compared page can be equal: a page
+    // that both renders leave incomplete in the same way is not "equal" (review of 2027-01-01, A3-H1).
     int pagesRebuilt = 0;
+    int pagesCompared = 0;
     int pagesEqual = 0;
     int pagesEqualTolerant = 0;
     int pagesTextEqual = 0;
     int pagesRefused = 0;
     int pagesWithBuilderErrors = 0;
+    int pagesWithRenderErrors = 0;
     int pagesUnstable = 0;
     int pagesFailed = 0;
     QJsonArray pages;
     for (size_t index = 0; index < pageCount; ++index)
     {
         QJsonObject& report = reports[index];
-        pagesRefused += report.contains("refused") ? 1 : 0;
-        pagesFailed += report.contains("exception") ? 1 : 0;
+        const bool refused = report.contains("refused");
+        bool failed = !refused && report.contains("exception");
+        pagesRefused += refused ? 1 : 0;
         pagesUnstable += report.contains("stableDecomposition") && !report.value("stableDecomposition").toBool() ? 1 : 0;
-        if (rebuilt[index] && samePages)
+        if (rebuilt[index])
         {
             ++pagesRebuilt;
-            pagesWithBuilderErrors += report.value("builderErrors").toArray().isEmpty() ? 0 : 1;
-            QStringList renderErrors;
-            const QImage a = renderForCheck(before, source.pages[index], int(index), nullptr);
-            const QImage b = renderForCheck(after, reopened.source.pages[index], int(index), &renderErrors);
+            const bool builderErrors = !report.value("builderErrors").toArray().isEmpty();
+            pagesWithBuilderErrors += builderErrors ? 1 : 0;
+            QStringList errorsBefore;
+            QStringList errorsAfter;
+            const QImage a = renderForCheck(before, source.pages[index], int(index), &errorsBefore);
+            const QImage b = renderForCheck(after, reopened.source.pages[index], int(index), &errorsAfter);
             const QJsonObject visual = compareImages(a, b);
+            const bool renderErrors = !errorsBefore.isEmpty() || !errorsAfter.isEmpty();
+            const bool sameGeometry = source.pages[index].displaySizePoints(source.pages[index].baseQuarter) ==
+                                      reopened.source.pages[index].displaySizePoints(reopened.source.pages[index].baseQuarter);
+            const bool compared = !builderErrors && !renderErrors && sameGeometry && visual.value("comparable").toBool();
             const bool textEqual = before.extractText(int(index)) == after.extractText(int(index));
-            const bool equal = visual.value("comparable").toBool() && visual.value("differentPixels").toDouble() == 0.0;
+            const bool equal = compared && visual.value("differentPixels").toDouble() == 0.0;
+            const bool equalTolerant = compared && visual.value("differentBlocks").toDouble() == 0.0;
             report.insert("visual", visual);
-            const bool equalTolerant = visual.value("comparable").toBool() && visual.value("differentBlocks").toDouble() == 0.0;
+            report.insert("compared", compared);
             report.insert("visualEqual", equal);
             report.insert("visualEqualTolerant", equalTolerant);
-            report.insert("textEqual", textEqual);
-            report.insert("renderErrorsAfter", QJsonArray::fromStringList(renderErrors));
+            report.insert("textEqual", compared && textEqual);
+            report.insert("renderErrorsBefore", QJsonArray::fromStringList(errorsBefore));
+            report.insert("renderErrorsAfter", QJsonArray::fromStringList(errorsAfter));
+            pagesWithRenderErrors += renderErrors ? 1 : 0;
+            pagesCompared += compared ? 1 : 0;
             pagesEqual += equal ? 1 : 0;
             pagesEqualTolerant += equalTolerant ? 1 : 0;
-            pagesTextEqual += textEqual ? 1 : 0;
+            pagesTextEqual += compared && textEqual ? 1 : 0;
+            failed = failed || !compared;
         }
+        report.insert("status", refused ? QStringLiteral("refused") : failed ? QStringLiteral("failed")
+                                                                            : QStringLiteral("compared"));
+        pagesFailed += failed ? 1 : 0;
         pages.append(report);
     }
     print(QJsonObject{ { "pages", pages },
@@ -967,6 +1208,8 @@ int runEditRoundtrip(const QStringList& arguments)
                                                  { "refused", pagesRefused },
                                                  { "failed", pagesFailed },
                                                  { "rebuilt", pagesRebuilt },
+                                                 { "compared", pagesCompared },
+                                                 { "withRenderErrors", pagesWithRenderErrors },
                                                  { "visualEqual", pagesEqual },
                                                  { "visualEqualTolerant", pagesEqualTolerant },
                                                  { "textEqual", pagesTextEqual },
