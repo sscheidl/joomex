@@ -1631,7 +1631,35 @@ def t_edit_objects() -> str:
     assert result['ok'] and text(out).strip() == '' and b'EDIT_BULLET' not in decompressed(out), result
     image = render(out, 1, 72, 'eo')
     assert middle(image, 100, 305) == (255, 255, 255), 'the mask does not cover the moved text'
-    return '8 objects moved one at a time, 0 different pixels elsewhere; codes, text and the other page unchanged; delete, order, versions, mask'
+    # R9 and R12 lifted for this method: a shape under a soft mask (16; 18: mask inside a form), in a /Separation colour
+    # (17) and an image in a /DeviceN space (19). Taken out and put back at its place the page stays the same; moved,
+    # the shape looks the same at the new place (the mask moves along) and the old place is empty.
+    other = FX / 'edit-roundtrip.pdf'
+    listed = tool('objects', other)['pages']
+    for number in (16, 17, 18, 19):
+        elements = listed[number - 1]['elements']
+        assert elements and not listed[number - 1]['error'], listed[number - 1]
+        index = len(elements) - 1
+        assert elements[index]['kind'] != 'text' and elements[index]['movable'], elements
+        original = render(other, number, 72, 'eo')
+        for tag, edits in (('place', [{'element': i, 'dx': 1e-7} for i in range(len(elements))]), ('moved', [{'element': index, 'dx': 40, 'dy': -90}])):
+            result, out = export(f'edit-objects-{number}-{tag}', ['edit-roundtrip.pdf'], [{'source': 0, 'page': number - 1, 'edits': edits}])
+            assert result['ok'], result
+            after = render(out, 1, 72, 'eo')
+            if tag == 'place':
+                assert diff_outside(original, after, [], 0) == (0, 0), f'page {number}: the page changed'
+                continue
+            x0, y0, x1, y1 = pixels(elements[index]['box'])
+            w = original[0]
+            inked = 0
+            for y in range(max(0, y0), min(y1, height - 90)):
+                a = original[2][(y * w + x0) * 3:(y * w + x1) * 3]
+                b = after[2][((y + 90) * w + x0 + 40) * 3:((y + 90) * w + x1 + 40) * 3]
+                assert a == b, f'page {number}: the shape looks different at its new place (row {y})'
+                inked += a.count(255) != len(a)
+            assert inked > 100, f'page {number}: nothing to compare'
+            assert diff_outside(original, after, [pixels(elements[index]['box']), pixels(elements[index]['box'], 40, -90)], 0) == (0, 0), number
+    return '8 objects moved one at a time, 0 different pixels elsewhere; codes, text and the other page unchanged; delete, order, versions, mask; soft masks and spot colours kept'
 
 
 def main() -> int:

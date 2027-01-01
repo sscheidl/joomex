@@ -252,8 +252,6 @@
  "The objects of this page cannot be edited: %1": "Die Objekte dieser Seite lassen sich nicht bearbeiten: %1",
  "the file is encrypted.": "Die Datei ist verschlüsselt.",
  "it has layers that can be switched on and off.": "Sie hat Ebenen, die sich ein- und ausblenden lassen.",
- "it uses soft masks (fading or shadows).": "Sie verwendet weiche Masken (Überblendungen oder Schatten).",
- "it uses spot colours.": "Sie verwendet Sonderfarben.",
  "it could not be examined completely.": "Sie ließ sich nicht vollständig prüfen.",
  "its content could not be read completely.": "Ihr Inhalt ließ sich nicht vollständig lesen.",
  "This object cannot be moved: it is filled with a pattern that is fixed to the page.": "Dieses Objekt lässt sich nicht verschieben: Es ist mit einem Muster gefüllt, das an der Seite feststeht.",

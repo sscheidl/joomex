@@ -9,8 +9,8 @@ through the objects. Every action is one undo step.
 
 * An edit changes the bytes of the edited object only (rule R13, `docs/EDITING_DESIGN.md` §4a); the page is not
   written again by the engine's editor, whose losses Phase 0 had measured. Every edit is checked before it is applied.
-* Not editable, with a message: pages with layers, soft masks or spot colours, encrypted files, pages that cannot be
-  read completely. Objects filled with a pattern can be deleted and ordered, not moved.
+* Not editable, with a message: pages with layers, encrypted files, pages that cannot be read completely. Pages with
+  soft masks or spot colours can be edited (the owner's decision, after a measurement without damage; design §4a). Objects filled with a pattern can be deleted and ordered, not moved.
 * An edited page loses its invisible text layer (run OCR again). Deleting is not redacting.
 * Not included: changing text, new text, resizing. A form XObject is one object, however much it holds.
 * Tests: fixture `edit-objects.pdf`, export test E02 (Poppler: 8 objects moved one at a time, 0 different pixels

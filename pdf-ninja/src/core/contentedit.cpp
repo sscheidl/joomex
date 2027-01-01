@@ -700,17 +700,11 @@ std::shared_ptr<const PageContent> readPageContent(const pdf::PDFDocument& docum
             return content;
         }
         const PageFindings findings = scanPage(&document, document.getCatalog()->getPage(size_t(pageIndex)));
+        // Soft masks (R9) and spot colours (R12) do not refuse a page here: their instructions are kept as they are
+        // and repeated with the object (owner's decision of 2027-01-01 after the measurement, design section 5).
         if (findings.optionalContent)
         {
             content->error = notEditable(QObject::tr("it has layers that can be switched on and off."));   // R3
-        }
-        else if (findings.softMask)
-        {
-            content->error = notEditable(QObject::tr("it uses soft masks (fading or shadows)."));   // R9
-        }
-        else if (findings.spotColour)
-        {
-            content->error = notEditable(QObject::tr("it uses spot colours."));   // R12
         }
         else if (!findings.incomplete.isEmpty())
         {

@@ -116,9 +116,12 @@ an edited page again from what it understood. Phase 1 does not use that editor (
   thumbnails use it. The export puts all edited pages of a file into one copy of it; then redactions, as before.
 
 What this means for the rules: R8, R10 and R11 are not needed (an object filled with a pattern can be deleted and
-ordered, not moved, because a pattern is fixed to the page). R3, R9 and R12 are applied as decided. For R9 and R12 the
-reason (the engine does not write masks and spot colours back) no longer holds for this method; lifting them is the
-owner's decision. R4: tags of untouched objects stay.
+ordered, not moved, because a pattern is fixed to the page). R3 is applied as decided. **R9 and R12 are lifted for this
+method** (owner's decision of 2027-01-01, on the condition that the measurement shows no damage): their reason, that
+the engine does not write masks and spot colours back, does not hold where nothing is written anew. MEASURED
+2027-01-01, Poppler at 72 dpi, 29 pages (the fixture of Phase 0 and the editable pages of 7 files of the owner):
+objects taken out and put back at the same place, all at once and one at a time, and objects moved; 171 comparisons,
+0 pixels differ by more than 8 of 255 levels. R9 and R12 stay valid for any use of the engine's editor. R4: tags of untouched objects stay.
 
 ## 5. Rules
 
@@ -144,7 +147,8 @@ owner's decision. R4: tags of untouched objects stay.
   `SetText` against the document's font and the cascade, `QRawFont::fontTable("OS/2")`); if the engine's choice of
   substitute font cannot be steered from outside, a small patch of `pdfeditorfallbackfont.cpp`, kept like the
   existing vcpkg patches and listed in the corresponding source.
-* **R9 – pages with a soft mask in the graphics state cannot be edited** (E10; owner's decision of 2027-01-01).
+* **R9 – pages with a soft mask in the graphics state cannot be edited** (E10; owner's decision of 2027-01-01;
+  **lifted the same day for the method of §4a**).
   The engine's editor does not write such a mask back: what it faded out is painted in full, and the engine's own
   rendering does not show the difference (report section 10.8). A page is refused when an `/ExtGState` dictionary
   that can be reached from its resources has an `/SMask` entry other than `/None`. "Reached" means: the resources
@@ -154,7 +158,8 @@ owner's decision. R4: tags of untouched objects stay.
   pages of one flyer, report section 10.9) – the rule errs to the safe side. Not part of R9: the `/SMask` of an
   image XObject (the image object is reused as it is) and blend modes (written back; pages with a blend mode and
   without a soft mask came back equal in the measurement). The tool says so on that page, as for R3.
-* **R12 – pages with a spot colour cannot be edited** (E15; owner's decision of 2027-01-01). The engine's editor
+* **R12 – pages with a spot colour cannot be edited** (E15; owner's decision of 2027-01-01; **lifted the same day for
+  the method of §4a**). The engine's editor
   writes every colour as a device colour; a `/Separation` colour came back as another colour, again unseen by the
   engine's own rendering (report section 10.9). A page is refused when a colour space that can be reached from
   its resources is of the family `/Separation` or `/DeviceN` – directly in a `/ColorSpace` dictionary or as the
