@@ -9,12 +9,17 @@ endif()
 set(_test_env "QT_QPA_PLATFORM=offscreen;QT_FORCE_STDERR_LOGGING=1;QTEST_FUNCTION_TIMEOUT=120000")
 
 # Command line tool used by the export tests (tests/run_export_tests.py). Not part of the shipped package.
-qt_add_executable(pdf-ninja-testtool tools/pdfninja_testtool.cpp)
+qt_add_executable(pdf-ninja-testtool tools/pdfninja_testtool.cpp tools/editroundtrip.cpp)
 target_link_libraries(pdf-ninja-testtool PRIVATE pdf_ninja_core Qt6::Gui)
 if(QT6_IS_SHARED_LIBS_BUILD)
 else()
-    # Static Qt: the test tool runs headless with the offscreen platform plugin.
-    qt_import_plugins(pdf-ninja-testtool INCLUDE Qt::QOffscreenIntegrationPlugin)
+    # Static Qt: the test tool runs headless with the offscreen platform plugin. "fallback-fonts" measures the fonts
+    # of the system as the application sees them, so it needs the platform plugin of the application as well.
+    if(WIN32 AND TARGET Qt6::QWindowsIntegrationPlugin)
+        qt_import_plugins(pdf-ninja-testtool INCLUDE Qt::QOffscreenIntegrationPlugin Qt::QWindowsIntegrationPlugin)
+    else()
+        qt_import_plugins(pdf-ninja-testtool INCLUDE Qt::QOffscreenIntegrationPlugin)
+    endif()
 endif()
 
 # Unit tests of the core (QtTest).

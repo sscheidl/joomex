@@ -755,7 +755,7 @@ def a1_case(fixture: str, tag: str):
 def t_m07c():
     """Optional content in a normal export from two files (no redaction): the engine drops /OCProperties when it
     assembles several documents; hidden layers must stay hidden."""
-    require('pdftotext', 'pdftoppm')
+    require('pdftotext', 'pdftoppm', 'pdffonts', 'qpdf')
     result, out = export('m07c', ['a1-optional-content.pdf', 'scan.pdf'], [{'source': 0, 'page': 1}, {'source': 1, 'page': 0}])
     assert result['ok'], result
     page1 = text(out, 1)
@@ -765,7 +765,7 @@ def t_m07c():
 
 
 def t_ocr():
-    require('pdftotext', 'pdftoppm')
+    require('pdftotext', 'pdftoppm', 'pdffonts', 'qpdf')
     pdf = make_fixtures.PDF()
     catalog, page_tree = pdf.reserve(), pdf.reserve()
     font = make_fixtures.helvetica(pdf)
@@ -825,7 +825,7 @@ def scan_of(native: Path, dpi: int = 150) -> tuple[int, int, bytes]:
 def t_ocr_scan_with_text():
     """H1: a little digital text on a scan (page number, header, white character, stamp outside the crop box) does
     not keep the scan from being recognized; the recognized words over that text are dropped."""
-    require('pdftotext', 'pdftoppm')
+    require('pdftotext', 'pdftoppm', 'pdffonts', 'qpdf')
     pdf = make_fixtures.PDF()
     catalog, page_tree = pdf.reserve(), pdf.reserve()
     font = make_fixtures.helvetica(pdf)
@@ -944,7 +944,7 @@ def header(characters: int) -> str:
 def t_ocr_skipped_report():
     """M2: a scan page with 40 or more digital characters is not recognized, and the export reports it with the
     count; with the page forced, the scan text below the header becomes searchable, the header is not doubled."""
-    require('pdftotext', 'pdftoppm')
+    require('pdftotext', 'pdftoppm', 'pdffonts', 'qpdf')
     counts = [39, 40, 41]
     source = scan_page_fixture('ocr-header', [b'BT /F1 28 Tf 40 300 Td (Biologie der Zellen) Tj ET',
                                               b'BT /F1 28 Tf 40 240 Td (Mitochondrien und Ribosomen) Tj ET'],
@@ -1060,7 +1060,7 @@ FORMULA_LINES = [
 def t_ocr_science_profile():
     """Advanced OCR: the profile "science" writes subscripts and superscripts as Unicode characters into the text
     layer, they survive writing and extraction, the visible page stays unchanged and the check after writing passes."""
-    require('pdftotext', 'pdftoppm')
+    require('pdftotext', 'pdftoppm', 'pdffonts', 'qpdf')
     source = scan_page_fixture('ocr-science', FORMULA_LINES, [b''], dpi=300)
     pages = [{'source': 0, 'page': 0}]
     standard, standard_out = export('ocr-science-standard', [source.name], pages, ocr=True)
@@ -1087,7 +1087,7 @@ def t_ocr_replace_own_layer():
     """Advanced OCR: a page made searchable by PDF Ninja before keeps its layer unless the export asks to recognize it
     again; then the verified own layer is replaced (not added a second time), also in an anonymizing export, and the
     visible page stays unchanged."""
-    require('pdftotext', 'pdftoppm')
+    require('pdftotext', 'pdftoppm', 'pdffonts', 'qpdf')
     source = scan_page_fixture('ocr-replace', [b'BT /F1 28 Tf 40 300 Td (Obstgarten im Herbst) Tj ET'], [b''])
     pages = [{'source': 0, 'page': 0}]
     first, first_out = export('ocr-replace-first', [source.name], pages, ocr=True)
@@ -1302,7 +1302,7 @@ def t_ocr_forged_layer():
     VISIBLE text as a PDF Ninja layer must not make PDF Ninja remove that text: the page is left as it is and named in
     a warning, with and without "recognize again". A truly invisible foreign text layer with matching metadata cannot be
     told apart from an own layer and may be replaced; the visible page stays the same."""
-    require('pdftotext', 'pdftoppm')
+    require('pdftotext', 'pdftoppm', 'pdffonts', 'qpdf')
     visible = b'BT /F1 24 Tf 40 120 Td (STEMPEL GEPRUEFT) Tj ET'
     cases = {
         'no-tr': (visible, None, True),                                                       # mode 0: visible
@@ -1433,6 +1433,119 @@ def t_ocr_redaction_check():
             f'{", ".join(expectations)}')
 
 
+def t_edit_roundtrip() -> str:
+    """Editing design, Phase 0 (docs/EDITING_DESIGN.md, docs/EDITING_PHASE0.md): the page content editor of the engine
+    takes every page of the fixture apart and writes it back without an edit. The test fixes what was measured, the
+    known loss included, and checks the result with Poppler."""
+    require('pdftotext', 'pdftoppm', 'pdffonts', 'pdfimages', 'qpdf')
+    source = FX / 'edit-roundtrip.pdf'
+    output = WORK / 'edit-roundtrip-out.pdf'
+    report = tool('edit-roundtrip', source, output)
+    pages = report['pages']
+    summary = report['summary']
+    assert len(pages) == 25 and summary['failed'] == 0 and summary['unstableDecomposition'] == 0, summary
+    assert not any('exception' in p for p in pages), pages
+    # Review of 2027-01-01, A3-H1: every page is refused, failed or compared, and only a compared page can be equal -
+    # one that was built without an error and rendered without an error before and after.
+    assert summary['refused'] + summary['failed'] + summary['compared'] == 25 and summary['rebuilt'] == summary['compared'], summary
+    assert summary['withBuilderErrors'] == 0 and summary['withRenderErrors'] == 0, summary
+    for page in pages:
+        assert page['status'] == ('refused' if 'refused' in page else 'compared'), page
+        if page['status'] == 'compared':
+            assert page['compared'] and not page['builderErrors'] and not page['renderErrorsBefore'] and not page['renderErrorsAfter'], page
+    # R3: the page with optional content is refused and stays as it is. Proposed rule R10 (risk E8): so is the page
+    # with a shape filled by a shading pattern, whose fill the editor of the engine would drop. Proposed rule R11: so
+    # is the page that changes a parameter inside a text object which the editor cannot write back. R9 (risk E10): so
+    # are the pages with a soft mask of the graphics state, in their own resources (16) or in those of a form XObject
+    # (18). R12 (risk E15): so are the pages with a /Separation space (17) or a /DeviceN space as the base of an
+    # /Indexed space (19). No other page is - not page 20 with an image that has a soft mask of its own, a graphics
+    # state with /SMask /None and a blend mode, and not page 7 with a plain alpha.
+    # Review of 2027-01-01, A3-H2 and A3-H3: the scan looks everywhere the content of a page can reach and refuses
+    # when it cannot look. Pages 21 to 25 went through the scan as it was before (all five were rebuilt, four were
+    # called equal): optional content only inside a tiling pattern (21), an annotation of a layer (22), a /Separation
+    # space in the innermost of 20 nested forms (23), a soft mask that refers to a missing object (24), a /Separation
+    # space in the dictionary of an inline image (25).
+    assert [(p['page'], p['refused'][:7]) for p in pages if 'refused' in p] == [
+        (4, 'optiona'), (11, 'shading'), (15, 'graphic'), (16, 'soft ma'), (17, 'spot co'), (18, 'soft ma'), (19, 'spot co'),
+        (21, 'optiona'), (22, 'optiona'), (23, 'spot co'), (24, 'not ful'), (25, 'spot co')], pages
+    assert [p['page'] for p in pages if p['softMask']] == [16, 18], pages
+    assert [p['page'] for p in pages if p['spotColour']] == [17, 19, 23, 25], pages
+    assert [p['page'] for p in pages if p['shadingPattern']] == [11], pages
+    assert [(p['page'], p['scanIncomplete']) for p in pages if p['scanIncomplete']] == [
+        (24, ['unresolved reference: soft mask'])], pages
+    assert all(p['refusedBy'][0] == p['refused'] for p in pages if 'refused' in p), pages
+    assert pages[14]['refused'].endswith('renderingIntent'), pages[14]
+    assert report['graphicsStateChangesInText'] == {'alphaFilling': 1, 'dashPattern': 2, 'lineCap': 2, 'lineJoin': 2,
+                                                    'lineWidth': 3, 'miterLimit': 1, 'renderingIntent': 1}, report
+    assert [p['page'] for p in pages if p['optionalContent']] == [4, 21, 22], pages
+    # R4 and R2 are recognized.
+    assert [p['page'] for p in pages if p['tagged']] == [5], pages
+    assert [p['page'] for p in pages if p.get('invisibleTextElements')] == [6], pages
+    # The rebuilt pages are equal to the original for the engine's own renderer ...
+    for number in (1, 2, 5, 6, 7, 8, 9, 10, 12, 13, 14, 20):
+        page = pages[number - 1]
+        assert page['visualEqual'] and page['visualEqualTolerant'] and page['textEqual'] and not page['builderErrors'], page
+    # ... except the tiling pattern with more than 512 tiles (risk E3): it is dropped, and the check sees it.
+    lost = pages[2]
+    assert not lost['visualEqual'] and lost['visual']['differentPixels'] > 1000, lost
+    assert any('iling pattern' in e for e in lost['processErrors']), lost
+    # Independent tool: the text and the pixels of the rebuilt pages, as Poppler sees them.
+    for number in (1, 2, 5, 6, 7, 8, 9, 10, 12, 13, 14, 20):
+        assert text(source, number).split() == text(output, number).split(), f'text of page {number} (pdftotext)'
+    # Page 10 (risk E9): thin filled rectangles stay rectangles ("re"); as line paths Poppler draws them thinner.
+    assert report['rectanglesAsRe'] >= 11, report['rectanglesAsRe']
+    # Pages 12 and 13 (risk E12): parameters of the graphics state changed inside a text object are kept - the line
+    # width of text that is filled and stroked, dash pattern, cap, join, miter limit and alpha. The engine as released
+    # drops them (heavier text, opaque text); patches/pdf4qt/0001-text-graphics-state.diff corrects that.
+    # Page 14 (risk E13): the strokes of a drawing under a matrix with a shear of 0.0000002 look the same. The engine
+    # as released rounds the shear to zero and Poppler then draws the strokes differently (1.3 % of the pixels at
+    # 72 dpi; the engine's own check does not see it); patches/pdf4qt/0002-coordinate-precision.diff corrects that.
+    # Page 20: the image keeps its soft mask and the shape its blend mode.
+    for number in (1, 5, 6, 7, 8, 9, 10, 12, 13, 14, 20):
+        mean, strong = diff_outside(render(source, number, 72, 'rt-before'), render(output, number, 72, 'rt-after'), [], 0)
+        assert strong == 0 and mean < 0.5, f'page {number} differs for Poppler: mean {mean:.3f}, strong {strong:.5f}'
+    mean, strong = diff_outside(render(source, 3, 72, 'rt-before'), render(output, 3, 72, 'rt-after'), [], 0)
+    assert strong > 0.05, 'Poppler does not show the loss of the large tiling pattern'
+    # Risk E7, found by this test: the engine anchors the tiles of a pattern at the filled path, not at the origin of
+    # the pattern space. Its own renderer draws the original the same way, so the engine's check calls page 2 equal,
+    # while the rebuilt page (tiles as paths) is shifted for a conforming viewer. Fixed here so a change is noticed.
+    mean, strong = diff_outside(render(source, 2, 72, 'rt-before'), render(output, 2, 72, 'rt-after'), [], 0)
+    assert strong > 0.05, 'the small tiling pattern is no longer shifted for Poppler (E7 changed)'
+    # Pages 8 and 9: the embedded font program is still the only one, and it is still embedded.
+    fonts = run(['pdffonts', output]).stdout.decode()
+    assert fonts.count('NinjaTest') == 2 and 'Type 3' not in fonts, fonts
+    # Known consequences of the rewrite, fixed here so a change of the engine is noticed (risks E1, E2).
+    raw = decompressed(output)
+    assert b'EDIT_LAYER_HIDDEN' in raw and raw.count(b'/OC /L1 BDC') == 2, 'a refused page was changed'   # pages 4, 21
+    assert b'/MCID' not in raw, 'marked content of the tagged page is written back now (E1 changed)'
+    assert raw.count(b'2 Tr\n0.1 w\n') == 1, 'the line width of stroked text is not written back (E12, engine patch missing?)'
+    assert raw.count(b'[ 6 3  ] 2 d\n1 J\n1 j\n') == 1 and raw.count(b'2 M\n6 w\n') == 1, 'stroke parameters of text are not written back (E12)'
+    assert b'-0.0000000478' in raw, 'the shear of the drawing matrix is rounded away (E13, engine patch missing?)'
+    assert b'EDIT_INTENT_TWO' in raw and raw.count(b'/Saturation ri') == 1, 'the refused page was changed'
+    assert b'EDIT_SHADING_PATTERN' in raw and raw.count(b'/P1 scn 72 500 328 150 re f') == 1, 'the refused page was changed'
+    for marker in (b'/GM gs 0 0 1 rg 100 300 300 200 re f', b'/Cs1 cs 1 scn 100 300 300 200 re f',
+                   b'q 1 0 0 1 100 400 cm /Fm Do Q', b'/Cs2 cs 1 scn 100 300 300 200 re f'):
+        assert raw.count(marker) == 1, f'the refused page was changed: {marker!r}'
+    # /Separation: pages 17, 23 and 25.
+    assert raw.count(b'/Luminosity') == 1 and raw.count(b'/Separation') == 3 and raw.count(b'/DeviceN') == 1, 'a refused page lost its resources'
+    for marker in (b'EDIT_LAYER_IN_PATTERN', b'EDIT_LAYER_ANNOTATION', b'EDIT_SPOT_DEEP', b'EDIT_MASK_UNRESOLVED', b'EDIT_SPOT_INLINE',
+                   b'/NinjaDeep', b'/NinjaInline', b'/GD gs 0 0 1 rg 100 300 300 200 re f'):
+        assert raw.count(marker) == 1, f'a refused page was changed: {marker!r}'
+    # Page 24: the reference to the missing object reads as null, and the writer leaves a null entry out. That is the
+    # whole document being written anew, not the page being edited; the meaning is the same.
+    assert b'999999 0 R' not in raw, 'a reference to a missing object is written back now'
+    assert raw.count(b'/BM /Multiply') >= 1, 'the blend mode of page 20 is not written back'
+    # Risk E4: the image of pages 1, 6 and 10 is one object as before, and the file does not grow by copies.
+    images = [line for line in run(['pdfimages', '-list', output]).stdout.decode().splitlines()[2:]
+              if line.split()[0] not in ('20', '25')]
+    assert len(images) == 3 and len({line.split()[10] for line in images}) == 1, images
+    assert report['sizeOutput'] < 1.15 * report['sizeRewrittenUnchanged'], report
+    return (f'{summary["compared"]} pages rebuilt and compared, {summary["visualEqual"]} equal, {summary["refused"]} refused '
+            f'(3 optional content, shading pattern, graphics state in text, 2 soft mask, 4 spot colour, 1 not fully examined), '
+            f'1 with a lost tiling pattern (detected), 1 with a shifted tiling pattern (seen by Poppler only); size {report["sizeInput"]:.0f} -> {report["sizeOutput"]:.0f} bytes '
+            f'({report["sizeRewrittenUnchanged"]:.0f} when only rewritten)')
+
+
 def main() -> int:
     global TOOL, WORK, FX, MANIFEST, ONLY
     # Details may contain any Unicode character (subscripts, arrows); a Windows console code page must not end the run.
@@ -1489,6 +1602,7 @@ def main() -> int:
     record('S03', 'review A1-C3: originals protected after a save', t_s03)
     record('S02', 'damaged, encrypted, signed, oversized', t_s02)
     record('P01', '60-page scan', t_p01)
+    record('E01', 'editing design, Phase 0: round trip of the page content editor without edits', t_edit_roundtrip)
 
     environment = {'platform': platform.platform(), 'python': platform.python_version(),
                    'tools': {t: bool(shutil.which(t)) for t in ('pdftotext', 'pdfimages', 'pdftoppm', 'pdfinfo', 'qpdf')}}

@@ -8,7 +8,7 @@ actually linked.
 
 | Component | Version | License | Source |
 |---|---|---|---|
-| PDF4QT (Pdf4QtLibCore, PDF engine) | 1.7.1.0, commit `ad154731d1a9` | MIT | github.com/JakubMelka/PDF4QT |
+| PDF4QT (Pdf4QtLibCore, PDF engine) | 1.7.1.0, commit `ad154731d1a9`, with the patches in `patches/pdf4qt` (`docs/UPSTREAM.md`) | MIT | github.com/JakubMelka/PDF4QT |
 | Qt (qtbase: Core, Gui, Widgets, Network, Concurrent, Xml; qtsvg), © The Qt Company Ltd. and other contributors | 6.11.3 | LGPL-3.0-only (alternatively GPL-2.0/3.0) | qt.io, via vcpkg; third-party code inside Qt: `licenses/Qt-third-party-attributions.md` |
 | OpenSSL | 3.6.5 | Apache-2.0 | openssl.org |
 | FreeType | 2.15.0 | FreeType License (FTL), chosen instead of GPL-2.0 | freetype.org |

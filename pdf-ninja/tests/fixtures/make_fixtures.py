@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import json
 import random
+import struct
 import sys
 import zlib
 from pathlib import Path
@@ -771,6 +772,256 @@ A1_FIXTURES = (a1_links, a1_destinations, a1_fields, a1_comments, a1_structure, 
                a1_object_streams, a1_metadata, a1_javascript, a1_page_data)
 
 
+EDIT_FONT_CHARS = ' 0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ_abcdefghijklmnopqrstuvwxyz'
+
+
+def synthetic_truetype(chars: str = EDIT_FONT_CHARS) -> tuple[bytes, dict[str, int]]:
+    """A small TrueType font made here (no font file in the repository): glyph 0 is .notdef, then one glyph per
+    character of \\p chars in the given (ascending) order. Every glyph is one rectangle whose size depends on the
+    character, the space is empty; all advances are 600/1000 em. Returns the font and the glyph index of each
+    character. Tables: cmap (Windows Unicode, format 4), glyf, head, hhea, hmtx, loca, maxp, name, post."""
+    assert list(chars) == sorted(chars)
+    gids = {c: i + 1 for i, c in enumerate(chars)}
+    boxes = [(50, 0, 550, 700)] + [None if c == ' ' else (60, 0, 60 + 200 + (ord(c) % 5) * 60, 250 + (ord(c) % 7) * 70) for c in chars]
+    glyf, loca = b'', [0]
+    for box in boxes:
+        if box:
+            x0, y0, x1, y1 = box
+            points = [(x0, y0), (x0, y1), (x1, y1), (x1, y0)]
+            data = struct.pack('>hhhhh', 1, x0, y0, x1, y1) + struct.pack('>HH', 3, 0) + bytes([1, 1, 1, 1])
+            previous = (0, 0)
+            xs, ys = b'', b''
+            for point in points:
+                xs += struct.pack('>h', point[0] - previous[0])
+                ys += struct.pack('>h', point[1] - previous[1])
+                previous = point
+            data += xs + ys
+            glyf += data + b'\0' * (-len(data) % 4)
+        loca.append(len(glyf))
+    count = len(boxes)
+    present = [b for b in boxes if b]
+    bbox = (min(b[0] for b in present), 0, max(b[2] for b in present), max(b[3] for b in present))
+    head = struct.pack('>IIIIHHQQhhhhHHhhh', 0x00010000, 0x00010000, 0, 0x5F0F3CF5, 0x000B, 1000, 0, 0, *bbox, 0, 8, 2, 0, 0)
+    hhea = struct.pack('>IhhhHhhhhhhhhhhhH', 0x00010000, 800, -200, 0, 600, 50, 50, bbox[2], 1, 0, 0, 0, 0, 0, 0, 0, count)
+    maxp = struct.pack('>IHHHHHHHHHHHHHH', 0x00010000, count, 4, 1, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0)
+    hmtx = b''.join(struct.pack('>Hh', 600, b[0] if b else 0) for b in boxes)
+    loca_table = b''.join(struct.pack('>H', offset // 2) for offset in loca)
+    post = struct.pack('>IIhhIIIII', 0x00030000, 0, -100, 50, 1, 0, 0, 0, 0)
+    name = struct.pack('>HHH', 0, 0, 6)
+    runs: list[list[int]] = []
+    for c in chars:
+        code = ord(c)
+        if runs and runs[-1][1] == code - 1:
+            runs[-1][1] = code
+        else:
+            runs.append([code, code, gids[c]])
+    segments = [(start, end, (gid - start) % 65536) for start, end, gid in runs] + [(0xFFFF, 0xFFFF, 1)]
+    n = len(segments)
+    search = 2 * (1 << (n.bit_length() - 1))
+    subtable = (struct.pack('>HHHH', n * 2, search, n.bit_length() - 1, n * 2 - search)
+                + b''.join(struct.pack('>H', e) for _, e, _ in segments) + b'\0\0'
+                + b''.join(struct.pack('>H', st) for st, _, _ in segments)
+                + b''.join(struct.pack('>H', d) for _, _, d in segments) + b'\0\0' * n)
+    cmap = struct.pack('>HHHHI', 0, 1, 3, 1, 12) + struct.pack('>HHH', 4, len(subtable) + 6, 0) + subtable
+    tables = {b'cmap': cmap, b'glyf': glyf, b'head': head, b'hhea': hhea, b'hmtx': hmtx, b'loca': loca_table,
+              b'maxp': maxp, b'name': name, b'post': post}
+
+    def checksum(data: bytes) -> int:
+        data += b'\0' * (-len(data) % 4)
+        return sum(struct.unpack(f'>{len(data) // 4}I', data)) & 0xFFFFFFFF
+
+    k = len(tables)
+    search = 16 * (1 << (k.bit_length() - 1))
+    directory = struct.pack('>IHHHH', 0x00010000, k, search, k.bit_length() - 1, k * 16 - search)
+    offset = 12 + 16 * k
+    body = b''
+    for tag in sorted(tables):
+        data = tables[tag]
+        directory += tag + struct.pack('>III', checksum(data), offset + len(body), len(data))
+        body += data + b'\0' * (-len(data) % 4)
+    return directory + body, gids
+
+
+def make_edit_roundtrip(out: Path, manifest: dict) -> None:
+    """Editing design, Phase 0 (docs/EDITING_DESIGN.md): one page per kind of content the page content editor of the
+    engine has to take apart and write back. 1: text in a standard font, vectors, a clip path, an image, a form
+    XObject; 2: a tiling pattern with few tiles; 3: a tiling pattern with more than 512 tiles (risk E3); 4: optional
+    content (rule R3: refused); 5: a tagged page with marked content (rule R4); 6: an image with invisible text over
+    it, like a scan with an OCR layer (rule R2); 7: an axial shading and a transparent shape; 8: an embedded TrueType
+    font as a simple font (WinAnsiEncoding), as word processors write it; 9: the same font program as a composite font
+    (Type 0, Identity-H, /ToUnicode); 10: a table drawn the way Word does it, with rules that are thin filled
+    rectangles (risk E9), and the image of page 1 again; 11: a shape filled with a shading pattern (risk E8: refused);
+    12: text made bold the way Word does it for a font without a bold cut, filled and stroked with a line width set
+    inside the text object (risk E12); 13: the other parameters of the graphics state changed inside a text object
+    (dash pattern, cap, join, miter limit, alpha; risk E12); 14: a drawing as a form XObject under a matrix with the
+    small shear Word writes, with thin horizontal and vertical strokes (risk E13); 15: a rendering intent changed
+    inside a text object, which the editor cannot write back (proposed rule R11: refused); 16: a shape painted under a
+    luminosity soft mask of the graphics state (risk E10, rule R9: refused); 17: a shape in a /Separation colour
+    (risk E15, rule R12: refused); 18: the soft mask only in the resources of a form XObject (R9: refused); 19: a
+    /DeviceN space only as the base of an /Indexed space (R12: refused); 20: what the two rules leave alone - an image
+    with a soft mask of its own, a graphics state with /SMask /None and a blend mode. Pages 21 to 25 are refused only
+    by a scan that looks everywhere and refuses when in doubt (review of 2027-01-01, A3-H2 and A3-H3): 21: optional
+    content only inside a tiling pattern; 22: an annotation that belongs to a layer; 23: a /Separation space only in
+    the innermost of 20 nested form XObjects; 24: a graphics state whose /SMask refers to an object that does not
+    exist; 25: a /Separation space written in the dictionary of an inline image."""
+    pdf = PDF()
+    catalog, pages_ref = pdf.reserve(), pdf.reserve()
+    font = helvetica(pdf)
+    bold = pdf.add(b'<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>')
+    pixels = bytes(v for y in range(16) for x in range(16) for v in ((x * 16) % 256, (y * 16) % 256, 128))
+    image = pdf.add(PDF.stream(b'/Type /XObject /Subtype /Image /Width 16 /Height 16 /ColorSpace /DeviceRGB /BitsPerComponent 8', pixels))
+    form = pdf.add(PDF.stream(b'/Type /XObject /Subtype /Form /BBox [0 0 300 40] /Resources << /Font << /F1 %d 0 R >> >>' % font,
+                              b'BT /F1 12 Tf 5 15 Td (EDIT_FORM_TEXT) Tj ET 0 0 1 RG 2 w 0 0 300 40 re S'))
+
+    def tiling(step: int) -> int:
+        return pdf.add(PDF.stream(f'/Type /Pattern /PatternType 1 /PaintType 1 /TilingType 1 /BBox [0 0 {step} {step}] '
+                                  f'/XStep {step} /YStep {step} /Resources << >>'.encode(),
+                                  f'0.2 0.5 0.8 rg 0 0 {step / 2} {step / 2} re f'.encode()))
+
+    shading = pdf.add(b'<< /ShadingType 2 /ColorSpace /DeviceRGB /Coords [72 0 400 0] '
+                      b'/Function << /FunctionType 2 /Domain [0 1] /C0 [1 0.9 0.2] /C1 [0.1 0.3 0.8] /N 1 >> /Extend [true true] >>')
+    shading_pattern = pdf.add(f'<< /Type /Pattern /PatternType 2 /Shading {shading} 0 R >>'.encode())
+    half = pdf.add(b'<< /Type /ExtGState /ca 0.5 /CA 0.5 >>')
+    light = pdf.add(b'<< /Type /ExtGState /ca 0.3 >>')
+    drawing = pdf.add(PDF.stream(b'/Type /XObject /Subtype /Form /BBox [0 0 282.96 196.7] /Matrix [0.25445 0 0 0.36605 0 0]',
+                                 b'0.39472 w 0 G 1 j\n' + b''.join(b'30 %.3f m 250 %.3f l S\n' % (y, y) for y in
+                                                                     (20.123, 41.377, 62.611, 83.859, 105.093, 126.341, 147.577, 168.829))
+                                 + b''.join(b'%.3f 10 m %.3f 190 l S\n' % (x, x) for x in
+                                            (40.131, 71.373, 102.617, 133.851, 165.099, 196.337, 227.583))))
+    layer = pdf.add(b'<< /Type /OCG /Name (EDIT_HIDDEN_LAYER) >>')
+    mask_group = pdf.add(PDF.stream(b'/Type /XObject /Subtype /Form /BBox [0 0 595 842] /Group << /S /Transparency /CS /DeviceGray >>',
+                                    b'0.25 g 0 0 595 842 re f 1 g 150 350 200 100 re f'))
+    masked = pdf.add(f'<< /Type /ExtGState /SMask << /Type /Mask /S /Luminosity /G {mask_group} 0 R >> >>'.encode())
+    masked_form = pdf.add(PDF.stream(f'/Type /XObject /Subtype /Form /BBox [0 0 300 200] /Resources << /ExtGState << /GM {masked} 0 R >> >>'.encode(),
+                                     b'/GM gs 1 0 0 rg 0 0 300 200 re f'))
+    # A spot colour the way layout programs write it: the alternate space is /Lab, the tint transform a sampled function.
+    lab_tint = pdf.add(PDF.stream(b'/FunctionType 0 /Domain [0 1] /Range [0 100 -128 127 -128 127] /Size [2] /BitsPerSample 8',
+                                  bytes((255, 128, 128, 217, 88, 178))))
+    spot = pdf.add(f'[/Separation /NinjaSpot [/Lab << /WhitePoint [0.9637 1 0.8241] /Range [-128 127 -128 127] >>] {lab_tint} 0 R]'.encode())
+    tint = pdf.add(PDF.stream(b'/FunctionType 4 /Domain [0 1 0 1] /Range [0 1 0 1 0 1]', b'{ exch pop dup dup }'))
+    indexed_spot = pdf.add(f'[/Indexed [/DeviceN [/NinjaA /NinjaB] /DeviceRGB {tint} 0 R] 1 <00FFFF00>]'.encode())
+    alpha = pdf.add(PDF.stream(b'/Type /XObject /Subtype /Image /Width 16 /Height 16 /ColorSpace /DeviceGray /BitsPerComponent 8',
+                               bytes((x * 16) % 256 for y in range(16) for x in range(16))))
+    faded_image = pdf.add(PDF.stream(f'/Type /XObject /Subtype /Image /Width 16 /Height 16 /ColorSpace /DeviceRGB /BitsPerComponent 8 '
+                                     f'/SMask {alpha} 0 R'.encode(), pixels))
+    unmasked = pdf.add(b'<< /Type /ExtGState /SMask /None >>')
+    multiply = pdf.add(b'<< /Type /ExtGState /BM /Multiply >>')
+    fonts = f'/Font << /F1 {font} 0 R /F2 {bold} 0 R >>'
+    # Pages 21 to 25: what only a complete scan finds.
+    layered_pattern = pdf.add(PDF.stream(f'/Type /Pattern /PatternType 1 /PaintType 1 /TilingType 1 /BBox [0 0 40 40] /XStep 40 /YStep 40 '
+                                         f'/Resources << /Properties << /L1 {layer} 0 R >> >>'.encode(),
+                                         b'0.2 0.5 0.8 rg 0 0 20 20 re f /OC /L1 BDC 1 0 0 rg 20 20 20 20 re f EMC'))
+    layered_annotation = pdf.add(f'<< /Type /Annot /Subtype /Square /Rect [100 300 300 400] /C [1 0 0] /OC {layer} 0 R >>'.encode())
+    plain_tint = '<< /FunctionType 2 /Domain [0 1] /C0 [1 1 1] /C1 [0.9 0.2 0.1] /N 1 >>'
+    nested = pdf.add(PDF.stream(f'/Type /XObject /Subtype /Form /BBox [0 0 300 200] '
+                                f'/Resources << /ColorSpace << /CsDeep [/Separation /NinjaDeep /DeviceRGB {plain_tint}] >> >>'.encode(),
+                                b'/CsDeep cs 1 scn 0 0 300 200 re f'))
+    for _ in range(19):
+        nested = pdf.add(PDF.stream(f'/Type /XObject /Subtype /Form /BBox [0 0 300 200] /Resources << /XObject << /Fn {nested} 0 R >> >>'.encode(),
+                                    b'/Fn Do'))
+    dangling = pdf.add(b'<< /Type /ExtGState /SMask 999999 0 R >>')
+    inline_image = (f'BI /W 2 /H 2 /BPC 8 /CS [/Separation /NinjaInline /DeviceRGB {plain_tint}] ID '.encode()
+                    + bytes((0, 85, 170, 255)) + b' EI')
+    program, gids = synthetic_truetype()
+    font_file = pdf.add(PDF.stream(f'/Length1 {len(program)}'.encode(), program))
+
+    def descriptor(name: str, flags: int) -> int:
+        return pdf.add(f'<< /Type /FontDescriptor /FontName /{name} /Flags {flags} /FontBBox [50 0 550 700] /ItalicAngle 0 '
+                       f'/Ascent 800 /Descent -200 /CapHeight 700 /StemV 80 /FontFile2 {font_file} 0 R >>'.encode())
+
+    simple = pdf.add(f'<< /Type /Font /Subtype /TrueType /BaseFont /AAAAAA+NinjaTest /FirstChar 32 /LastChar 122 '
+                     f'/Widths [{" ".join(["600"] * 91)}] /Encoding /WinAnsiEncoding '
+                     f'/FontDescriptor {descriptor("AAAAAA+NinjaTest", 32)} 0 R >>'.encode())
+    to_unicode = ('/CIDInit /ProcSet findresource begin 12 dict begin begincmap /CMapName /NinjaTest def /CMapType 2 def\n'
+                  '1 begincodespacerange <0000> <FFFF> endcodespacerange\n'
+                  f'{len(gids)} beginbfchar\n' + ''.join(f'<{g:04X}> <{ord(c):04X}>\n' for c, g in gids.items())
+                  + 'endbfchar endcmap CMapName currentdict /CMap defineresource pop end end\n')
+    descendant = pdf.add(f'<< /Type /Font /Subtype /CIDFontType2 /BaseFont /AAAAAB+NinjaTest /CIDToGIDMap /Identity /DW 600 '
+                         f'/CIDSystemInfo << /Registry (Adobe) /Ordering (Identity) /Supplement 0 >> '
+                         f'/FontDescriptor {descriptor("AAAAAB+NinjaTest", 4)} 0 R >>'.encode())
+    composite = pdf.add(f'<< /Type /Font /Subtype /Type0 /BaseFont /AAAAAB+NinjaTest /Encoding /Identity-H '
+                        f'/DescendantFonts [{descendant} 0 R] /ToUnicode {pdf.add(PDF.stream(b"", to_unicode.encode()))} 0 R >>'.encode())
+
+    def cid_text(text: str) -> str:
+        return '<' + ''.join(f'{gids[c]:04X}' for c in text) + '>'
+
+    pattern_page = 'BT /F1 14 Tf 72 760 Td (EDIT_PATTERN_{}) Tj ET\n/Pattern cs /P1 scn 72 300 400 400 re f\n'
+    bodies = [
+        ('BT /F1 14 Tf 72 760 Td (EDIT_TEXT_ONE) Tj 0 -24 Td /F2 14 Tf (EDIT_TEXT_BOLD) Tj ET\n'
+         'BT /F1 11 Tf 72 700 Td [(EDIT_KERNED) -250 (WORDS)] TJ ET\n'
+         '1 0 0 rg 300 300 120 80 re f 0 0 0 RG 3 w [6 3] 0 d 72 260 m 500 220 l S [] 0 d\n'
+         '0 0.6 0 rg 100 150 m 160 230 220 70 280 150 c f\n'
+         'q 72 440 100 100 re W n 0.9 0.9 0.2 rg 60 430 200 60 re f Q\n'
+         'q 96 0 0 96 400 560 cm /Im1 Do Q\n'
+         'q 1 0 0 1 72 600 cm /Fx Do Q\n',
+         f'{fonts} /XObject << /Im1 {image} 0 R /Fx {form} 0 R >>', ''),
+        (pattern_page.format('FEW'), f'{fonts} /Pattern << /P1 {tiling(40)} 0 R >>', ''),
+        (pattern_page.format('MANY'), f'{fonts} /Pattern << /P1 {tiling(8)} 0 R >>', ''),
+        ('BT /F1 14 Tf 72 760 Td (EDIT_LAYER_VISIBLE) Tj ET\n/OC /L1 BDC BT /F1 14 Tf 72 700 Td (EDIT_LAYER_HIDDEN) Tj ET EMC\n',
+         f'{fonts} /Properties << /L1 {layer} 0 R >>', ''),
+        ('/P << /MCID 0 >> BDC BT /F1 14 Tf 72 760 Td (EDIT_TAGGED_PARAGRAPH) Tj ET EMC\n', fonts, ' /StructParents 0'),
+        ('q 451 0 0 451 72 300 cm /Im1 Do Q\nBT 3 Tr /F1 20 Tf 80 500 Td (EDIT_INVISIBLE_LAYER) Tj ET\n',
+         f'{fonts} /XObject << /Im1 {image} 0 R >>', ''),
+        ('BT /F1 14 Tf 72 760 Td (EDIT_SHADING) Tj ET\nq 72 500 328 150 re W n /Sh1 sh Q\n'
+         '0 0 1 rg 100 200 200 150 re f /G1 gs 1 0 0 rg 200 150 200 150 re f\n',
+         f'{fonts} /Shading << /Sh1 {shading} 0 R >> /ExtGState << /G1 {half} 0 R >>', ''),
+        ('BT /T1 14 Tf 72 760 Td (EDIT_SIMPLE_FONT Wort 123) Tj 0 -24 Td [(Kerned) -300 (words)] TJ ET\n',
+         f'/Font << /T1 {simple} 0 R >>', ''),
+        (f'BT /T2 14 Tf 72 760 Td {cid_text("EDIT_CID_FONT Wort 456")} Tj 0 -24 Td {cid_text("second line")} Tj ET\n',
+         f'/Font << /T2 {composite} 0 R >>', ''),
+        ('BT /F1 14 Tf 72 760 Td (EDIT_TABLE_RULES) Tj ET\n0 g\n'
+         + ''.join(f'72 {700 - 24 * row} 400 0.48 re f*\n' for row in range(6))
+         + ''.join(f'{72 + 100 * column} 580 0.48 120.48 re f*\n' for column in range(5))
+         + 'q 96 0 0 96 400 400 cm /Im1 Do Q\n',
+         f'{fonts} /XObject << /Im1 {image} 0 R >>', ''),
+        ('BT /F1 14 Tf 72 760 Td (EDIT_SHADING_PATTERN) Tj ET\n/Pattern cs /P1 scn 72 500 328 150 re f\n',
+         f'{fonts} /Pattern << /P1 {shading_pattern} 0 R >>', ''),
+        ('BT /F1 40 Tf 72 700 Td 2 Tr 0.1 w 0 g 0 G (EDIT_FAKE_BOLD) Tj ET\n', fonts, ''),
+        ('BT /F1 60 Tf 72 700 Td 1 Tr 0 G 3 w [6 3] 2 d 1 J 1 j (EDIT_DASH) Tj\n'
+         '0 -90 Td [] 0 d 0 J 0 j 2 M 6 w (EDIT_MITER) Tj\n'
+         '0 -90 Td 0 Tr 0 0 1 rg /G2 gs (EDIT_ALPHA) Tj ET\n',
+         f'{fonts} /ExtGState << /G2 {light} 0 R >>', ''),
+        ('BT /F1 14 Tf 72 760 Td (EDIT_DRAWING_MATRIX) Tj ET\n'
+         'q 88.85 117.99 435.3 302.74 re W* n 6.0458 -0.000000188 -0.000000094 4.2047 88.85 117.99 cm /Dr Do Q\n',
+         f'{fonts} /XObject << /Dr {drawing} 0 R >>', ''),
+        ('BT /F1 14 Tf 72 760 Td (EDIT_INTENT_ONE) Tj /Saturation ri 0 -24 Td (EDIT_INTENT_TWO) Tj ET\n', fonts, ''),
+        ('BT /F1 14 Tf 72 760 Td (EDIT_SOFT_MASK) Tj ET\nq /GM gs 0 0 1 rg 100 300 300 200 re f Q\n',
+         f'{fonts} /ExtGState << /GM {masked} 0 R >>', ''),
+        ('BT /F1 14 Tf 72 760 Td (EDIT_SPOT_COLOUR) Tj ET\n/Cs1 cs 1 scn 100 300 300 200 re f\n',
+         f'{fonts} /ColorSpace << /Cs1 {spot} 0 R >>', ''),
+        ('BT /F1 14 Tf 72 760 Td (EDIT_SOFT_MASK_IN_FORM) Tj ET\nq 1 0 0 1 100 400 cm /Fm Do Q\n',
+         f'{fonts} /XObject << /Fm {masked_form} 0 R >>', ''),
+        ('BT /F1 14 Tf 72 760 Td (EDIT_SPOT_INDEXED) Tj ET\n/Cs2 cs 1 scn 100 300 300 200 re f\n',
+         f'{fonts} /ColorSpace << /Cs2 {indexed_spot} 0 R >>', ''),
+        ('BT /F1 14 Tf 72 760 Td (EDIT_NOT_REFUSED) Tj ET\n0.9 0.8 0.2 rg 72 300 400 300 re f\n'
+         'q 192 0 0 192 100 380 cm /Im2 Do Q\n'
+         'q /GN gs 0 0.5 1 rg 320 330 120 90 re f Q\n'
+         'q /GB gs 1 0.4 0.4 rg 300 450 150 120 re f Q\n',
+         f'{fonts} /XObject << /Im2 {faded_image} 0 R >> /ExtGState << /GN {unmasked} 0 R /GB {multiply} 0 R >>', ''),
+        ('BT /F1 14 Tf 72 760 Td (EDIT_LAYER_IN_PATTERN) Tj ET\n/Pattern cs /P1 scn 72 300 400 400 re f\n',
+         f'{fonts} /Pattern << /P1 {layered_pattern} 0 R >>', ''),
+        ('BT /F1 14 Tf 72 760 Td (EDIT_LAYER_ANNOTATION) Tj ET\n', fonts, f' /Annots [{layered_annotation} 0 R]'),
+        ('BT /F1 14 Tf 72 760 Td (EDIT_SPOT_DEEP) Tj ET\nq 1 0 0 1 100 400 cm /Fd Do Q\n',
+         f'{fonts} /XObject << /Fd {nested} 0 R >>', ''),
+        ('BT /F1 14 Tf 72 760 Td (EDIT_MASK_UNRESOLVED) Tj ET\nq /GD gs 0 0 1 rg 100 300 300 200 re f Q\n',
+         f'{fonts} /ExtGState << /GD {dangling} 0 R >>', ''),
+        (b'BT /F1 14 Tf 72 760 Td (EDIT_SPOT_INLINE) Tj ET\nq 100 0 0 100 100 400 cm ' + inline_image + b' Q\n', fonts, ''),
+    ]
+    refs = [pdf.reserve() for _ in bodies]
+    for ref, (body, resources, extra) in zip(refs, bodies):
+        content = pdf.add(PDF.stream(b'', body if isinstance(body, bytes) else body.encode()))
+        pdf.set(ref, f'<< /Type /Page /Parent {pages_ref} 0 R /MediaBox [0 0 {A4[0]} {A4[1]}] /Resources << {resources} >> '
+                     f'/Contents {content} 0 R{extra} >>'.encode())
+    page_tree(pdf, refs, pages_ref)
+    element = pdf.reserve()
+    struct = pdf.add(f'<< /Type /StructTreeRoot /K [{element} 0 R] /ParentTree << /Nums [0 [{element} 0 R]] >> >>'.encode())
+    pdf.set(element, f'<< /Type /StructElem /S /P /P {struct} 0 R /Pg {refs[4]} 0 R /K 0 >>'.encode())
+    pdf.set(catalog, f'<< /Type /Catalog /Pages {pages_ref} 0 R /MarkInfo << /Marked true >> /StructTreeRoot {struct} 0 R '
+                     f'/OCProperties << /OCGs [{layer} 0 R] /D << /OFF [{layer} 0 R] >> >> >>'.encode())
+    (out / 'edit-roundtrip.pdf').write_bytes(pdf.serialize(catalog))
+    manifest['edit-roundtrip.pdf'] = {'pages': [{'markers': {}} for _ in bodies], 'secrets': []}
+
+
 def make_signed(out: Path, manifest: dict) -> None:
     """A document with a signature dictionary (/ByteRange); the signature itself is not valid - only for detection."""
     pdf = PDF()
@@ -811,6 +1062,7 @@ def main() -> int:
         make(out, manifest)
     make_signed(out, manifest)
     make_broken(out, manifest)
+    make_edit_roundtrip(out, manifest)
     make_scans(out, 'scan-60.pdf', 60, ocr=True, manifest=manifest)
     (out / 'fixtures.json').write_text(json.dumps(manifest, indent=1))
     return 0

@@ -7,6 +7,11 @@
 //   pdf-ninja-testtool verify <job.json> <file.pdf>     the check after writing, applied to any file
 //   pdf-ninja-testtool text <file.pdf> <pageIndex>      characters the engine extracts, and its view of existing text
 //   pdf-ninja-testtool ocr-image <image> <dpi> <profile>  the recognizer alone on an image (words with boxes)
+//   pdf-ninja-testtool edit-roundtrip <in.pdf> <out.pdf>  editing design, Phase 0: decompose and rebuild every page
+//                                                         without edits and compare (tools/editroundtrip.cpp)
+//   pdf-ninja-testtool fallback-fonts <characters>      editing design, Phase 0: substitute fonts of the system and
+//                                                       their embedding permission (needs the system fonts: runs
+//                                                       with the platform plugin of the system, not offscreen)
 //
 // job.json: { "sources": ["a.pdf", ...],
 //             "pages": [ { "source": 0, "page": 0, "rotate": 1, "masks": [[x0, y0, x1, y1], ...] }, ... ],
@@ -21,6 +26,7 @@
 //                                                       (verify only; as printed by export)
 // Mask coordinates are in the default user space of the source page. "rotate" is added to /Rotate (quarters).
 // SPDX-License-Identifier: MIT
+#include "editroundtrip.h"
 #include "exporter.h"
 #include "ocrengine.h"
 #include "safefile.h"
@@ -145,7 +151,9 @@ static bool readJob(const QString& path, ExportJob* job, ExportOptions* options,
 
 int main(int argc, char* argv[])
 {
-    if (qEnvironmentVariableIsEmpty("QT_QPA_PLATFORM"))
+    // The offscreen platform has no system fonts; "fallback-fonts" measures exactly those.
+    const bool systemFonts = argc > 1 && qstrcmp(argv[1], "fallback-fonts") == 0;
+    if (!systemFonts && qEnvironmentVariableIsEmpty("QT_QPA_PLATFORM"))
     {
         qputenv("QT_QPA_PLATFORM", "offscreen");
     }
@@ -157,6 +165,15 @@ int main(int argc, char* argv[])
     }
     const QString command = args[1];
     QString error;
+
+    if (command == QLatin1String("edit-roundtrip"))
+    {
+        return runEditRoundtrip(args);
+    }
+    if (command == QLatin1String("fallback-fonts"))
+    {
+        return runFallbackFonts(args);
+    }
 
     if (command == QLatin1String("info"))
     {

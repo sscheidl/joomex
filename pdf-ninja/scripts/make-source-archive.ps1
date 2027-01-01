@@ -118,7 +118,8 @@ Contents
                build instructions: pdf-ninja/docs/BUILD_WINDOWS.md; CI workflow: pdf-ninja/ci/
   pdf4qt/      the part of the PDF4QT engine that PDF Ninja builds, MIT: $($Pdf4QtPaths -join ', ')
                (commit $pdf4qtCommit of https://github.com/JakubMelka/PDF4QT; the rest of that tree is not part of
-               the executable)
+               the executable). The files are unmodified; the build applies the patches in pdf-ninja/patches/pdf4qt
+               to copies of them (pdf-ninja/docs/UPSTREAM.md).
 $qtList
   vcpkg/       vcpkg port files and patches of qtbase and qtsvg as applied to the Qt sources above, the PDF4QT overlay
                ports, and the vcpkg baseline commit (BASELINE.txt)

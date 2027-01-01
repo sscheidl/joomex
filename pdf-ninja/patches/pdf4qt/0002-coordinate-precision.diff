@@ -1,0 +1,142 @@
+diff --git a/Pdf4QtLibCore/sources/pdfpagecontenteditorcontentstreambuilder.cpp b/Pdf4QtLibCore/sources/pdfpagecontenteditorcontentstreambuilder.cpp
+index a075d08..5ba3df5 100644
+--- a/Pdf4QtLibCore/sources/pdfpagecontenteditorcontentstreambuilder.cpp
++++ b/Pdf4QtLibCore/sources/pdfpagecontenteditorcontentstreambuilder.cpp
+@@ -27,6 +27,7 @@
+ #include "pdfpainterutils.h"
+ 
+ #include <algorithm>
++#include <cmath>
+ #include <exception>
+ #include <QBuffer>
+ #include <QPainter>
+@@ -51,6 +52,47 @@ QByteArray formatNumber(PDFReal value)
+     return PDFDocumentBuilder::formatPDFReal(value);
+ }
+ 
++/// PDF Ninja: formats a coordinate or a matrix entry. formatPDFReal writes six decimals, so
++/// everything below 0.0000005 becomes zero. That loses the small shear of the matrices which
++/// word processors write for drawings (-0.000000188), and a viewer with stroke adjustment then
++/// treats the strokes as exactly horizontal or vertical and draws them differently; it also
++/// moves geometry written in the unit space of an image, where one unit is the whole image.
++/// Below 1 the number gets nine significant digits (at most 15 decimals), above 1 the six
++/// decimals of formatPDFReal.
++QByteArray formatCoordinate(PDFReal value)
++{
++    const PDFReal magnitude = qAbs(value);
++    if (!qIsFinite(value) || magnitude >= 1.0)
++    {
++        return formatNumber(value);
++    }
++
++    if (magnitude < 1e-10)
++    {
++        return "0";
++    }
++
++    const int decimals = qBound(9, 8 - int(std::floor(std::log10(magnitude))), 15);
++    QByteArray text = QByteArray::number(value, 'f', decimals);
++
++    while (text.endsWith('0'))
++    {
++        text.chop(1);
++    }
++
++    if (text.endsWith('.'))
++    {
++        text.chop(1);
++    }
++
++    if (text.isEmpty() || text == "-0")
++    {
++        text = "0";
++    }
++
++    return text;
++}
++
+ /// Returns the image samples as a continuous byte array, without the padding
+ /// which the image can have at the end of each scanline.
+ /// \param image Image
+@@ -947,15 +989,15 @@ void PDFPageContentEditorContentStreamBuilder::writePathGeometry(QTextStream& st
+         switch (element.type)
+         {
+         case QPainterPath::MoveToElement:
+-            stream << formatNumber(element.x) << " " << formatNumber(element.y) << " m" << Qt::endl;
++            stream << formatCoordinate(element.x) << " " << formatCoordinate(element.y) << " m" << Qt::endl;
+             break;
+ 
+         case QPainterPath::LineToElement:
+-            stream << formatNumber(element.x) << " " << formatNumber(element.y) << " l" << Qt::endl;
++            stream << formatCoordinate(element.x) << " " << formatCoordinate(element.y) << " l" << Qt::endl;
+             break;
+ 
+         case QPainterPath::CurveToElement:
+-            stream << formatNumber(element.x) << " " << formatNumber(element.y) << " ";
++            stream << formatCoordinate(element.x) << " " << formatCoordinate(element.y) << " ";
+             ++i;
+ 
+             while (i < elementCount)
+@@ -965,7 +1007,7 @@ void PDFPageContentEditorContentStreamBuilder::writePathGeometry(QTextStream& st
+                 if (currentElement.type == QPainterPath::CurveToDataElement)
+                 {
+                     ++i;
+-                    stream << formatNumber(currentElement.x) << " " << formatNumber(currentElement.y) << " ";
++                    stream << formatCoordinate(currentElement.x) << " " << formatCoordinate(currentElement.y) << " ";
+                 }
+                 else
+                 {
+@@ -977,7 +1019,7 @@ void PDFPageContentEditorContentStreamBuilder::writePathGeometry(QTextStream& st
+             break;
+ 
+         case QPainterPath::CurveToDataElement:
+-            stream << formatNumber(element.x) << " " << formatNumber(element.y) << " ";
++            stream << formatCoordinate(element.x) << " " << formatCoordinate(element.y) << " ";
+             break;
+ 
+         default:
+@@ -1527,7 +1569,7 @@ void PDFPageContentEditorContentStreamBuilder::writeTextCommand(QTextStream& str
+                 // The recorded position is the absolute text matrix translation.
+                 // Operator Td is relative to the current text line matrix, so
+                 // the absolute position must be set with the Tm operator.
+-                stream << "1 0 0 1 " << formatNumber(v1) << " " << formatNumber(v2) << " Tm" << Qt::endl;
++                stream << "1 0 0 1 " << formatCoordinate(v1) << " " << formatCoordinate(v2) << " Tm" << Qt::endl;
+             }
+         }
+         else
+@@ -1560,7 +1602,7 @@ void PDFPageContentEditorContentStreamBuilder::writeTextCommand(QTextStream& str
+             }
+             else
+             {
+-                stream << formatNumber(m11) << " " << formatNumber(m12) << " " << formatNumber(m21) << " " << formatNumber(m22) << " " << formatNumber(x) << " " << formatNumber(y) << " Tm" << Qt::endl;
++                stream << formatCoordinate(m11) << " " << formatCoordinate(m12) << " " << formatCoordinate(m21) << " " << formatCoordinate(m22) << " " << formatCoordinate(x) << " " << formatCoordinate(y) << " Tm" << Qt::endl;
+             }
+         }
+         else
+@@ -2023,7 +2065,7 @@ void PDFPageContentEditorContentStreamBuilder::writeImage(const QImage& image,
+     PDFReal x = imageTransform.dx();
+     PDFReal y = imageTransform.dy();
+ 
+-    stream << formatNumber(m11) << " " << formatNumber(m12) << " " << formatNumber(m21) << " " << formatNumber(m22) << " " << formatNumber(x) << " " << formatNumber(y) << " cm" << Qt::endl;
++    stream << formatCoordinate(m11) << " " << formatCoordinate(m12) << " " << formatCoordinate(m21) << " " << formatCoordinate(m22) << " " << formatCoordinate(x) << " " << formatCoordinate(y) << " cm" << Qt::endl;
+ 
+     writeImage(stream, image);
+ 
+@@ -2058,7 +2100,7 @@ void PDFPageContentEditorContentStreamBuilder::writeImage(const QImage& image, Q
+     // the image should fill the whole rectangle with the first image row at
+     // the rectangle's top edge. The image unit square has the first row at
+     // v = 1, so the y axis must be flipped here.
+-    stream << formatNumber(rectangle.width()) << " 0 0 " << formatNumber(-rectangle.height()) << " " << formatNumber(rectangle.left()) << " " << formatNumber(rectangle.bottom()) << " cm" << Qt::endl;
++    stream << formatCoordinate(rectangle.width()) << " 0 0 " << formatCoordinate(-rectangle.height()) << " " << formatCoordinate(rectangle.left()) << " " << formatCoordinate(rectangle.bottom()) << " cm" << Qt::endl;
+ 
+     writeImage(stream, image);
+ 
+@@ -2083,7 +2125,7 @@ void PDFPageContentEditorContentStreamBuilder::writeCurrentTransformationMatrix(
+     PDFReal x = transform.dx();
+     PDFReal y = transform.dy();
+ 
+-    stream << formatNumber(m11) << " " << formatNumber(m12) << " " << formatNumber(m21) << " " << formatNumber(m22) << " " << formatNumber(x) << " " << formatNumber(y) << " cm" << Qt::endl;
++    stream << formatCoordinate(m11) << " " << formatCoordinate(m12) << " " << formatCoordinate(m21) << " " << formatCoordinate(m22) << " " << formatCoordinate(x) << " " << formatCoordinate(y) << " cm" << Qt::endl;
+ }
+ 
+ }   // namespace pdf
