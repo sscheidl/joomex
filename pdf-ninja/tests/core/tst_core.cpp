@@ -6,13 +6,24 @@
 #include "rasterpage.h"
 #include "safefile.h"
 
+#include <QDir>
 #include <QElapsedTimer>
 #include <QFile>
 #include <QImage>
 #include <QIODevice>
 #include <QTemporaryDir>
 #include <QPainter>
+#include <QProcess>
 #include <QtTest>
+
+#ifdef Q_OS_WIN
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#include <sddl.h>
+#undef small    // a macro of the Windows headers; a name in the tests below
+#endif
 
 using namespace pdfninja;
 
@@ -40,6 +51,34 @@ private:
         }
         return s;
     }
+
+#ifdef Q_OS_WIN
+    /// The access control list of a file as text (SDDL): protection flags and every entry, inherited ones marked.
+    static QString accessRights(const QString& path)
+    {
+        const std::wstring native = QDir::toNativeSeparators(path).toStdWString();
+        DWORD needed = 0;
+        GetFileSecurityW(native.c_str(), DACL_SECURITY_INFORMATION, nullptr, 0, &needed);
+        QByteArray descriptor(qsizetype(needed), '\0');
+        LPWSTR text = nullptr;
+        if (needed == 0 || !GetFileSecurityW(native.c_str(), DACL_SECURITY_INFORMATION, descriptor.data(), needed, &needed) ||
+            !ConvertSecurityDescriptorToStringSecurityDescriptorW(descriptor.data(), SDDL_REVISION_1,
+                                                                 DACL_SECURITY_INFORMATION, &text, nullptr))
+        {
+            return QString();
+        }
+        const QString result = QString::fromWCharArray(text);
+        LocalFree(text);
+        return result;
+    }
+
+    static bool icacls(const QStringList& arguments)
+    {
+        QProcess process;
+        process.start(QStringLiteral("icacls"), arguments);
+        return process.waitForFinished(30000) && process.exitStatus() == QProcess::NormalExit && process.exitCode() == 0;
+    }
+#endif
 
     static std::vector<int> order(const DocumentModel& m)
     {
@@ -265,6 +304,96 @@ private slots:
         QCOMPARE(fileIdentity(a), fileIdentity(QDir(dir.path()).filePath(QStringLiteral("./a.pdf"))));
         QVERIFY(fileIdentity(a) != fileIdentity(b));
         QVERIFY(fileIdentity(dir.filePath(QStringLiteral("missing.pdf"))).isEmpty());
+    }
+
+    /// Review of 2027-01-01, A1-H1: the revision follows the bytes alone.
+    void contentRevisionFollowsTheBytes()
+    {
+        QTemporaryDir dir;
+        const QString path = dir.filePath(QStringLiteral("a.pdf"));
+        const auto put = [&path](const QByteArray& bytes)
+        {
+            QFile file(path);
+            return file.open(QIODevice::WriteOnly | QIODevice::Truncate) && file.write(bytes) == bytes.size();
+        };
+        QVERIFY(fileRevision(path).isEmpty());
+        const QByteArray first(3 * 1024 * 1024 + 17, 'a');   // more than one block of the reader
+        QVERIFY(put(first));
+        QCOMPARE(fileRevision(path), contentRevision(first));
+        QByteArray second = first;
+        second[second.size() - 1] = 'b';                      // same size, same file, one byte changed
+        const QString identity = fileIdentity(path);
+        QVERIFY(put(second));
+        QCOMPARE(fileIdentity(path), identity);
+        QCOMPARE(fileRevision(path), contentRevision(second));
+        QVERIFY(contentRevision(first) != contentRevision(second));
+        QVERIFY(contentRevision(QByteArray()) != contentRevision(QByteArray(1, '\0')));
+        QVERIFY(contentRevision(first).startsWith(QStringLiteral("3145745:")));
+    }
+
+    /// Review of 2027-01-01, A1-H2: a replaced file keeps its own access rights. Three kinds of files whose rights
+    /// differ from those a new file gets in the folder: an entry of its own, a list protected from inheritance, and
+    /// entries inherited from another folder (a file moved here).
+    void safeWriteKeepsAccessRightsOfTheReplacedFile()
+    {
+#ifndef Q_OS_WIN
+        QSKIP("access control lists: Windows only");
+#else
+        QTemporaryDir temporary;
+        QVERIFY(temporary.isValid());
+        // A folder that hands rights down to its files, as the folders of documents do (the temporary folder of Qt
+        // does not).
+        QVERIFY(QDir(temporary.path()).mkdir(QStringLiteral("work")));
+        const QDir dir(temporary.filePath(QStringLiteral("work")));
+        QVERIFY(icacls({ QDir::toNativeSeparators(dir.path()), QStringLiteral("/grant"),
+                         QStringLiteral("*S-1-3-4:(OI)(CI)(F)"), QStringLiteral("*S-1-5-18:(OI)(CI)(F)") }));
+        const auto create = [](const QString& path, const char* text)
+        {
+            QFile file(path);
+            return file.open(QIODevice::WriteOnly) && file.write(text) > 0;
+        };
+        const QString fresh = dir.filePath(QStringLiteral("fresh.pdf"));
+        QVERIFY(create(fresh, "fresh"));
+        const QString usual = accessRights(fresh);
+        QVERIFY(!usual.isEmpty());
+        QVERIFY2(usual.contains(QStringLiteral("ID;")), qPrintable(usual));   // inherited entries
+
+        const QString own = dir.filePath(QStringLiteral("own entry.pdf"));
+        QVERIFY(create(own, "old"));
+        QVERIFY(icacls({ QDir::toNativeSeparators(own), QStringLiteral("/grant"), QStringLiteral("*S-1-5-32-546:(R)") }));
+
+        const QString closed = dir.filePath(QStringLiteral("protected.pdf"));
+        QVERIFY(create(closed, "old"));
+        QVERIFY(icacls({ QDir::toNativeSeparators(closed), QStringLiteral("/inheritance:d") }));
+
+        QVERIFY(dir.mkdir(QStringLiteral("other")));
+        QVERIFY(icacls({ QDir::toNativeSeparators(dir.filePath(QStringLiteral("other"))), QStringLiteral("/grant"),
+                         QStringLiteral("*S-1-5-32-546:(OI)(CI)(R)") }));
+        const QString moved = dir.filePath(QStringLiteral("moved.pdf"));
+        QVERIFY(create(dir.filePath(QStringLiteral("other/moved.pdf")), "old"));
+        QVERIFY(QFile::rename(dir.filePath(QStringLiteral("other/moved.pdf")), moved));
+
+        for (const QString& path : { own, closed, moved })
+        {
+            const QString before = accessRights(path);
+            QVERIFY2(!before.isEmpty() && before != usual, qPrintable(path + QStringLiteral(": ") + before));
+            const SafeWriteResult r = writeFileAtomically(path, true,
+                                                          [](QIODevice* device) { device->write("new"); return QString(); },
+                                                          nullptr);
+            QVERIFY2(r.ok, qPrintable(path + QStringLiteral(": ") + r.error));
+            QFile file(path);
+            QVERIFY(file.open(QIODevice::ReadOnly));
+            QCOMPARE(file.readAll(), QByteArray("new"));
+            QCOMPARE(accessRights(path), before);
+        }
+        // A file with the rights of its folder still gets them, and a new file is not touched by any of this.
+        QVERIFY(writeFileAtomically(fresh, true, [](QIODevice* device) { device->write("new"); return QString(); }, nullptr).ok);
+        QCOMPARE(accessRights(fresh), usual);
+        const QString created = dir.filePath(QStringLiteral("created.pdf"));
+        QVERIFY(writeFileAtomically(created, false, [](QIODevice* device) { device->write("new"); return QString(); }, nullptr).ok);
+        QCOMPARE(accessRights(created), usual);
+        QCOMPARE(dir.entryList(QDir::Files | QDir::Hidden).size(), 5);
+#endif
     }
 
     void sameFileThroughDifferentPaths()

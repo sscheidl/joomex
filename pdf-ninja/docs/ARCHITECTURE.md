@@ -1,4 +1,4 @@
-# Architecture of PDF Ninja 1.3.0
+# Architecture of PDF Ninja 1.3.1
 
 ## Decision
 
@@ -149,7 +149,24 @@ pdf4qt_core (static)          PDFDocumentReader · PDFRenderer/PDFPrecompiledPag
    The check runs before the export and again as the last step before the move (A1-H1). Only the target the user
    confirmed may be replaced: its identity (volume serial and file index on Windows, device and inode on POSIX) is
    recorded at the confirmation and compared again right before the move; a target created, changed or replaced
-   meanwhile is not overwritten. When the `.pdf` suffix is added after the dialog and that name exists, PDF Ninja
+   meanwhile is not overwritten. An identity that cannot be read identifies nothing (two empty identities are not
+   the same file).
+   Since 1.3.1 the content is bound as well (review of 2027-01-01, A1-H1): every loaded file gets a revision (its
+   size and the SHA-256 of the bytes the engine parsed, `SourceDocument::revision`). Save over the document's own
+   file passes the revision of the bytes it was read from, Save as over another file the revision of that file at
+   the confirmation (`ExportOptions::confirmedTargetRevision`); the target is replaced only while it still holds
+   these bytes, checked before the export starts and again as the last step before the move. A version that another
+   program wrote into the file since it was opened is kept, and the window offers Save as (`ExportResult::
+   targetChanged`). Between the last check and the move, which follows at once, Windows offers no way to keep another
+   program from writing; that gap remains.
+   A replaced file keeps its access rights (A1-H2): before the check of the new file, `writeFileAtomically` compares
+   the access control list of the target with that of the new file (entries in order, protection from inheritance).
+   In the usual case both have the rights of the folder and nothing is done. Otherwise the list of the target is
+   written to the new file as it is (`SetFileSecurityW`, entries inherited earlier included) and read back; when it
+   cannot be carried over, nothing is replaced. Volumes without access control lists (FAT, exFAT) are left out.
+   The owner of the file is not carried over. POSIX: the permission bits, and a read-only target is not replaced.
+   When the saved file cannot be read back for display (three attempts), the document is closed instead of going on
+   with the old pages (A1-M1). When the `.pdf` suffix is added after the dialog and that name exists, PDF Ninja
    asks. Cancelling is checked after writing, before and after the verification; the move is the commit point
    (A1-M1), where the interface removes its cancel button. Residual: between the last check and the rename (and its
    short retries while a scanner holds the file) a path-based race remains possible. Exceptions of the engine during analysis or export become error messages.

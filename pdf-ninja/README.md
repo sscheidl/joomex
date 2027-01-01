@@ -5,11 +5,13 @@ searchable text.
 
 ## Download for Windows x64
 
-[Download PDF Ninja 1.3.0 (EXE)](https://github.com/sscheidl/joomex/releases/download/pdf-ninja-v1.3.0/PDF-Ninja.exe)
- · [GitHub release with source, licenses, and SHA-256 checksums](https://github.com/sscheidl/joomex/releases/tag/pdf-ninja-v1.3.0)
+[Download PDF Ninja 1.3.1 (EXE)](https://github.com/sscheidl/joomex/releases/download/pdf-ninja-v1.3.1/PDF-Ninja.exe)
+ · [GitHub release with source, licenses, and SHA-256 checksums](https://github.com/sscheidl/joomex/releases/tag/pdf-ninja-v1.3.1)
 
-**Version 1.3.0** saves over the opened file (*Save*, Ctrl+S), adds *File → Close*, a new tool bar order, and lets a
-file made searchable by PDF Ninja be redacted again. Version 1.2.0 added the OCR profile *Science & Technology*, OCR
+**Version 1.3.1** corrects saving over the opened file: a version that another program wrote into the file meanwhile
+is not overwritten, and the replaced file keeps its access rights. Version 1.3.0 introduced saving over the opened
+file (*Save*, Ctrl+S), *File → Close*, a new tool bar order, and lets a file made searchable by PDF Ninja be redacted
+again. Version 1.2.0 added the OCR profile *Science & Technology*, OCR
 of chosen pages and a German interface. Check every result yourself before passing it on.
 PDF Ninja makes no claim of GDPR compliance or certified anonymization.
 
@@ -28,7 +30,9 @@ of each version carries the EXE, that archive, the licence texts and `SHA256SUMS
 * **Saving** always writes a new, complete PDF. *Save* (Ctrl+S) writes it over the opened file, under the same name;
   *Save as* suggests the same name and lets you choose another one. Other files opened or inserted in the session are
   not overwritten. The new file replaces the old one only after it was written and checked (see below), so an error
-  leaves the old file unchanged. Redactions written over the opened file cannot be taken back – use *Save as* with
+  leaves the old file unchanged. The opened file is replaced only while it still holds what was opened: when another
+  program changed or replaced it meanwhile, PDF Ninja keeps that version and offers *Save as*. The replaced file keeps
+  its access rights (not its owner: the new file belongs to the user who saves). Redactions written over the opened file cannot be taken back – use *Save as* with
   another name to keep the unredacted original:
   * pages **with** rectangles are rendered at ≥ 300 dpi (higher for higher-resolution scans, up to 600 dpi), the
     rectangle pixels are overwritten with opaque white, and the page is replaced by a new page that contains only this

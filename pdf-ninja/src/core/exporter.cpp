@@ -2052,6 +2052,44 @@ static ExportResult exportPdfUnguarded(const ExportJob& job, const QString& targ
         return refused;
     }
 
+    // The target still holds the bytes the user takes it to hold (review of 2027-01-01, A1-H1)? A file that another
+    // program changed or replaced since the document was opened is not overwritten. Checked here, before the work
+    // starts, and again immediately before the file is moved into place.
+    bool targetChanged = false;
+    auto targetRevisionError = [&]() -> QString
+    {
+        if (!options.allowOverwrite || options.confirmedTargetRevision.isEmpty())
+        {
+            return QString();
+        }
+        if (!QFileInfo::exists(targetPath))
+        {
+            targetChanged = true;
+            return QObject::tr("The target file was removed or renamed by another program. Nothing was written; "
+                               "please save again.");
+        }
+        const QString revision = fileRevision(targetPath);
+        if (revision.isEmpty())
+        {
+            return QObject::tr("The target file cannot be read, so it cannot be compared with the opened document "
+                               "(it may be open in another program). It was not changed.");
+        }
+        if (revision != options.confirmedTargetRevision)
+        {
+            targetChanged = true;
+            return QObject::tr("The target file was changed or replaced by another program. It was not overwritten, "
+                               "so that the other version is kept.");
+        }
+        return QString();
+    };
+    if (const QString changed = targetRevisionError(); !changed.isEmpty())
+    {
+        ExportResult refused;
+        refused.targetChanged = targetChanged;
+        refused.error = changed;
+        return refused;
+    }
+
     std::shared_ptr<pdf::PDFDocument> document;
     ExportResult result = buildExportDocument(job, options, progress, cancel, &document);
     if (!result.ok)
@@ -2122,12 +2160,21 @@ static ExportResult exportPdfUnguarded(const ExportJob& job, const QString& targ
             {
                 return protectedMessage;
             }
+            // An identity that cannot be read identifies nothing: two empty identities are not "the same file". Then
+            // only the content (the revision, below) can show that the target is still the confirmed one.
             const QString identity = fileIdentity(targetPath);
-            const bool unchanged = options.allowOverwrite ? identity == options.confirmedTargetIdentity : identity.isEmpty();
+            const bool identified = !identity.isEmpty() || !options.confirmedTargetRevision.isEmpty();
+            const bool unchanged = options.allowOverwrite ? identified && identity == options.confirmedTargetIdentity
+                                                          : identity.isEmpty();
             if (!unchanged)
             {
+                targetChanged = options.allowOverwrite;
                 return QObject::tr("The target file was created, changed or replaced by another program while saving. "
                                    "It was not overwritten; please save again.");
+            }
+            if (const QString changed = targetRevisionError(); !changed.isEmpty())
+            {
+                return changed;
             }
             if (options.commitStarted)
             {
@@ -2140,6 +2187,7 @@ static ExportResult exportPdfUnguarded(const ExportJob& job, const QString& targ
     {
         result.ok = false;
         result.cancelled = cancelledWhileWriting;
+        result.targetChanged = targetChanged && !cancelledWhileWriting;
         result.error = written.error;
         return result;
     }

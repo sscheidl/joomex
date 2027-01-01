@@ -2,8 +2,11 @@
 // SPDX-License-Identifier: MIT
 #include "safefile.h"
 
+#include <QCryptographicHash>
 #include <QDir>
+#include <QFile>
 #include <QFileInfo>
+#include <QList>
 #include <QObject>
 #include <QTemporaryFile>
 
@@ -137,6 +140,164 @@ bool isSameFile(const QString& a, const QString& b)
 #endif
 }
 
+QString contentRevision(const QByteArray& bytes)
+{
+    return QStringLiteral("%1:%2").arg(bytes.size())
+        .arg(QString::fromLatin1(QCryptographicHash::hash(bytes, QCryptographicHash::Sha256).toHex()));
+}
+
+QString fileRevision(const QString& path)
+{
+    QFile file(path);
+    if (!file.open(QIODevice::ReadOnly))
+    {
+        return QString();
+    }
+    QCryptographicHash hash(QCryptographicHash::Sha256);
+    QByteArray block(1 << 20, Qt::Uninitialized);
+    qint64 size = 0;
+    for (;;)
+    {
+        const qint64 count = file.read(block.data(), block.size());
+        if (count < 0)
+        {
+            return QString();
+        }
+        if (count == 0)
+        {
+            break;
+        }
+        hash.addData(QByteArrayView(block.constData(), count));
+        size += count;
+    }
+    return QStringLiteral("%1:%2").arg(size).arg(QString::fromLatin1(hash.result().toHex()));
+}
+
+#ifdef Q_OS_WIN
+/// The access control list of a file (its DACL): the entries in their order, each with its type, flags, rights and
+/// account, and whether the list is protected from inheritance. The descriptor is kept to write the same list to
+/// another file.
+struct AccessList
+{
+    bool ok = false;
+    bool isProtected = false;
+    QList<QByteArray> entries;
+    QByteArray descriptor;
+};
+
+static AccessList readAccessList(const std::wstring& path)
+{
+    AccessList list;
+    DWORD needed = 0;
+    if (GetFileSecurityW(path.c_str(), DACL_SECURITY_INFORMATION, nullptr, 0, &needed) ||
+        GetLastError() != ERROR_INSUFFICIENT_BUFFER || needed == 0)
+    {
+        return list;
+    }
+    list.descriptor.resize(qsizetype(needed));
+    PSECURITY_DESCRIPTOR descriptor = list.descriptor.data();
+    SECURITY_DESCRIPTOR_CONTROL control = 0;
+    DWORD revision = 0;
+    BOOL present = FALSE;
+    BOOL defaulted = FALSE;
+    PACL acl = nullptr;
+    if (!GetFileSecurityW(path.c_str(), DACL_SECURITY_INFORMATION, descriptor, needed, &needed) ||
+        !GetSecurityDescriptorControl(descriptor, &control, &revision) ||
+        !GetSecurityDescriptorDacl(descriptor, &present, &acl, &defaulted))
+    {
+        return list;
+    }
+    list.isProtected = (control & SE_DACL_PROTECTED) != 0;
+    if (!present || !acl)
+    {
+        // No list at all: everybody has every right. Not the same as an empty list (nobody has any right).
+        list.entries << QByteArrayLiteral("no access control list");
+        list.ok = true;
+        return list;
+    }
+    for (DWORD index = 0; index < acl->AceCount; ++index)
+    {
+        void* entry = nullptr;
+        if (!GetAce(acl, index, &entry))
+        {
+            return list;
+        }
+        list.entries << QByteArray(static_cast<const char*>(entry), static_cast<const ACE_HEADER*>(entry)->AceSize);
+    }
+    list.ok = true;
+    return list;
+}
+
+/// False only when the volume of \p path is known to keep no access control lists (FAT, exFAT).
+static bool volumeKeepsAccessLists(const std::wstring& path)
+{
+    wchar_t root[MAX_PATH + 1] = {};
+    DWORD flags = 0;
+    if (!GetVolumePathNameW(path.c_str(), root, MAX_PATH) ||
+        !GetVolumeInformationW(root, nullptr, 0, nullptr, nullptr, &flags, nullptr, 0))
+    {
+        return true;
+    }
+    return (flags & FILE_PERSISTENT_ACLS) != 0;
+}
+#endif
+
+/// Gives the new file \p temporary the access rights of the existing \p target it is about to replace. Returns an
+/// empty string when both have the same rights afterwards, otherwise an error message.
+static QString carryAccessRights(const QString& target, const QString& temporary)
+{
+    const QString message = QObject::tr("\"%1\" has access rights of its own, and they could not be given to the new "
+                                        "file. It was not replaced, so that its protection is kept. Please save "
+                                        "under another name.").arg(QFileInfo(target).fileName());
+#ifdef Q_OS_WIN
+    const std::wstring targetNative = QDir::toNativeSeparators(target).toStdWString();
+    const std::wstring temporaryNative = QDir::toNativeSeparators(temporary).toStdWString();
+    if (!volumeKeepsAccessLists(targetNative))
+    {
+        return QString();
+    }
+    AccessList wanted = readAccessList(targetNative);
+    if (!wanted.ok)
+    {
+        return message;
+    }
+    const auto sameAs = [&wanted](const AccessList& other)
+    {
+        return other.ok && other.isProtected == wanted.isProtected && other.entries == wanted.entries;
+    };
+    // The usual case: both files have only the rights inherited from their folder.
+    if (sameAs(readAccessList(temporaryNative)))
+    {
+        return QString();
+    }
+    // The list is written as it is, entries inherited earlier included (a file moved here from another folder keeps
+    // the rights of that folder). With the request flag the list stays marked as inherited where it was.
+    SetSecurityDescriptorControl(wanted.descriptor.data(), SE_DACL_AUTO_INHERIT_REQ, SE_DACL_AUTO_INHERIT_REQ);
+    if (!SetFileSecurityW(temporaryNative.c_str(), DACL_SECURITY_INFORMATION, wanted.descriptor.data()) ||
+        !sameAs(readAccessList(temporaryNative)))
+    {
+        return message;
+    }
+    return QString();
+#else
+    struct stat wanted
+    {
+    };
+    struct stat got
+    {
+    };
+    const QByteArray temporaryName = QFile::encodeName(temporary);
+    const mode_t bits = S_IRWXU | S_IRWXG | S_IRWXO | S_ISUID | S_ISGID | S_ISVTX;
+    if (::stat(QFile::encodeName(target).constData(), &wanted) != 0 ||
+        ::chmod(temporaryName.constData(), wanted.st_mode & bits) != 0 ||
+        ::stat(temporaryName.constData(), &got) != 0 || (got.st_mode & bits) != (wanted.st_mode & bits))
+    {
+        return message;
+    }
+    return QString();
+#endif
+}
+
 /// Moves \p from to \p to in one step. Returns an empty string on success.
 static QString moveIntoPlace(const QString& from, const QString& to, bool allowOverwrite)
 {
@@ -218,6 +379,16 @@ SafeWriteResult writeFileAtomically(const QString& targetPath, bool allowOverwri
         result.error = QObject::tr("The target file already exists and was not overwritten.");
         return result;
     }
+#ifndef Q_OS_WIN
+    // rename() replaces a file whatever its own permission bits say; a read-only file is kept (on Windows the move
+    // itself refuses it).
+    if (target.exists() && ::access(QFile::encodeName(target.absoluteFilePath()).constData(), W_OK) != 0)
+    {
+        result.error = QObject::tr("The target file is locked or read-only (it may be open in another program). "
+                                   "It was not changed.");
+        return result;
+    }
+#endif
 
     // QTemporaryFile keeps its handle open after close() (it only seeks to the start) until the object is
     // destroyed. Windows cannot move a file with an open handle, so the object lives only while writing; afterwards
@@ -269,6 +440,24 @@ SafeWriteResult writeFileAtomically(const QString& targetPath, bool allowOverwri
         return result;
     }
 
+#ifndef Q_OS_WIN
+    // A temporary file is private (0600); a new file gets the usual permissions of a new file (0666 & ~umask).
+    // On Windows the file inherits the permissions of the folder.
+    const mode_t mask = ::umask(0);
+    ::umask(mask);
+    ::chmod(QFile::encodeName(temporaryPath).constData(), 0666 & ~mask);
+#endif
+    // A file that replaces another one keeps the access rights of that file (review of 2027-01-01, A1-H2).
+    if (allowOverwrite && QFileInfo::exists(target.absoluteFilePath()))
+    {
+        const QString rightsError = carryAccessRights(target.absoluteFilePath(), temporaryPath);
+        if (!rightsError.isEmpty())
+        {
+            result.error = rightsError;
+            return result;
+        }
+    }
+
     if (verify)
     {
         const QString verifyError = verify(temporaryPath);
@@ -279,13 +468,6 @@ SafeWriteResult writeFileAtomically(const QString& targetPath, bool allowOverwri
         }
     }
 
-#ifndef Q_OS_WIN
-    // A temporary file is private (0600); the result gets the usual permissions of a new file (0666 & ~umask).
-    // On Windows the file inherits the permissions of the folder.
-    const mode_t mask = ::umask(0);
-    ::umask(mask);
-    ::chmod(QFile::encodeName(temporaryPath).constData(), 0666 & ~mask);
-#endif
     const QString moveError = moveIntoPlace(temporaryPath, target.absoluteFilePath(), allowOverwrite);
     if (!moveError.isEmpty())
     {
