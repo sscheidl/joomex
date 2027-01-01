@@ -23,7 +23,8 @@ pinned commit (`vcpkg/overlays/general`), as in the upstream build.
 
 Upstream declares `add_library(Pdf4QtLibCore SHARED ...)`. PDF Ninja must be one executable, so
 `cmake/Pdf4QtCore.cmake` reads the source list from the upstream `Pdf4QtLibCore/CMakeLists.txt` of the pinned
-commit and compiles the same files into a STATIC library `pdf4qt_core`. Nothing in the upstream tree is modified.
+commit and compiles the same files into a STATIC library `pdf4qt_core`. Nothing in the upstream tree is modified;
+corrections of PDF Ninja are patches applied to copies in the build directory (section "Patches of PDF Ninja").
 Two generated headers replace upstream's generated ones: `pdf4qtlibcore_export.h` (empty export macro) and
 `config.h` (relative directories of plugins/translations/OCR data; PDF Ninja loads none of them). The resources of
 the static library (`cmaps.qrc`, `fonts.qrc`) are registered explicitly with `Q_INIT_RESOURCE`
@@ -38,6 +39,21 @@ engine-independent OCR classes of the core library it uses `PDFOCRTextLayerWrite
 `PDFOCRPagePreparer::analyze` (existing text and images of a page). `PDFOCRModelManager` contains download code
 (Qt Network); it is unreachable from the application, and the upstream model catalog `ocr.qrc` is not compiled in. Qt Network is linked only because the core library requires it; it is built
 without TLS support (`openssl` feature of qtbase off).
+
+## Patches of PDF Ninja
+
+The engine is built from the pinned commit with the patches in `patches/pdf4qt/*.diff`, in the order of their names.
+`cmake/Pdf4QtCore.cmake` copies every file a patch names to `<build>/pdf4qt_patched/`, applies the patches to the
+copies with `git apply` and compiles the copies in place of the originals; the checkout stays as it is. A patch that
+does not apply, or that leaves a file unchanged, stops the configuration. Only `.cpp` files of
+`Pdf4QtLibCore/sources` can be patched this way. The configuration prints the patches it applied.
+
+| Patch | Files | What it corrects | Fixed by |
+|---|---|---|---|
+| `0001-text-line-width.diff` | `pdfpagecontenteditorprocessor.cpp`, `pdfpagecontenteditorcontentstreambuilder.cpp` | Page content editor: a line width set inside a text object (`BT … 2 Tr 0.3 w … ET`, the bold of word processors for fonts without a bold cut) was not written back, so the rebuilt text was stroked with the default width of 1 and got heavier. The width is now serialized as `<lw v="…"/>` in the text of the element and written as `w` (risk E12, `docs/EDITING_PHASE0.md`, section 10.6). | export test E01, page 12 of `edit-roundtrip.pdf` |
+
+The classes of this patch are not used by the application up to 1.3.0 (the export does not take pages apart); the
+patch matters for the editing of 1.4.0. Not reported upstream yet.
 
 ## Analysed classes and functions (at the pinned commit)
 
@@ -78,5 +94,6 @@ evaluated as a separate lossless mode with its own tests.
   `pdfpagecontenteditorcontentstreambuilder.cpp`.
 * Upstream's Linux build needs TBB (parallel algorithms with GCC); MSVC needs none.
 * Security updates of the engine: update the pinned commit, rebuild, rerun `tests/run_export_tests.py` and the unit
-  tests, compare the build manifest. The adapter (`src/core/pdfengine.cpp`, `src/core/exporter.cpp`) uses only
+  tests, compare the build manifest. A patch that no longer applies stops the configuration; drop it when upstream
+  has the correction, otherwise renew it. The adapter (`src/core/pdfengine.cpp`, `src/core/exporter.cpp`) uses only
   public classes listed above.

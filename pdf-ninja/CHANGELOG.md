@@ -19,6 +19,11 @@ Editing design for 1.4.0, Phase 0 (measurement only; the application is unchange
   (section 10.5): 15 by rounding at clip edges (one pixel thin), 7 by a defect of the builder (new risk E12: the
   line width of filled and stroked text is lost, the text gets heavier). The test tool counts differences of at least
   2 × 2 pixels beside the strict count (200 of 207 pages equal). The fixture has 12 pages.
+* Engine: first patch of PDF Ninja to PDF4QT, `patches/pdf4qt/0001-text-line-width.diff` (risk E12, report section
+  10.6). The page content editor writes back a line width set inside a text object; before, such text got heavier.
+  With it all 207 rebuilt pages of the Word exports are equal for the engine by the 2 × 2 rule (Poppler: 199). The
+  build applies patches to copies in the build directory (`cmake/Pdf4QtCore.cmake`, `docs/UPSTREAM.md`); the
+  checkout of the pinned commit stays unmodified. The patched classes are not used by the application yet.
 * `docs/CODEX_REVIEW_1_3_0_EDITING.md`: review order for 1.3.0 as released and for the design with Phase 0.
 
 ## 1.3.0 – 2026-12-16

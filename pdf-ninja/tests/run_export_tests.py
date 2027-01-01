@@ -1435,31 +1435,25 @@ def t_edit_roundtrip() -> str:
     assert [p['page'] for p in pages if p['tagged']] == [5], pages
     assert [p['page'] for p in pages if p.get('invisibleTextElements')] == [6], pages
     # The rebuilt pages are equal to the original for the engine's own renderer ...
-    for number in (1, 2, 5, 6, 7, 8, 9, 10):
+    for number in (1, 2, 5, 6, 7, 8, 9, 10, 12):
         page = pages[number - 1]
         assert page['visualEqual'] and page['visualEqualTolerant'] and page['textEqual'] and not page['builderErrors'], page
     # ... except the tiling pattern with more than 512 tiles (risk E3): it is dropped, and the check sees it.
     lost = pages[2]
     assert not lost['visualEqual'] and lost['visual']['differentPixels'] > 1000, lost
     assert any('iling pattern' in e for e in lost['processErrors']), lost
-    # Risk E12, fixed here so a change of the engine is noticed: the builder writes the text render mode but not a
-    # line width set inside the text object, so text that is filled and stroked (the bold of Word for fonts without
-    # a bold cut) is stroked with the default width of 1 and gets heavier. The tolerant check (differences at least
-    # two pixels thick) sees it, and so does Poppler.
-    heavier = pages[11]
-    assert heavier['textEqual'] and not heavier['visualEqualTolerant'] and heavier['visual']['differentBlocks'] > 100, heavier
     # Independent tool: the text and the pixels of the rebuilt pages, as Poppler sees them.
-    for number in (1, 2, 5, 6, 7, 8, 9, 10):
+    for number in (1, 2, 5, 6, 7, 8, 9, 10, 12):
         assert text(source, number).split() == text(output, number).split(), f'text of page {number} (pdftotext)'
     # Page 10 (risk E9): thin filled rectangles stay rectangles ("re"); as line paths Poppler draws them thinner.
     assert report['rectanglesAsRe'] >= 11, report['rectanglesAsRe']
-    for number in (1, 5, 6, 7, 8, 9, 10):
+    # Page 12 (risk E12): text that is filled and stroked keeps the line width set inside its text object. The engine
+    # as released drops it and the text gets heavier; patches/pdf4qt/0001-text-line-width.diff corrects that.
+    for number in (1, 5, 6, 7, 8, 9, 10, 12):
         mean, strong = diff_outside(render(source, number, 72, 'rt-before'), render(output, number, 72, 'rt-after'), [], 0)
         assert strong == 0 and mean < 0.5, f'page {number} differs for Poppler: mean {mean:.3f}, strong {strong:.5f}'
     mean, strong = diff_outside(render(source, 3, 72, 'rt-before'), render(output, 3, 72, 'rt-after'), [], 0)
     assert strong > 0.05, 'Poppler does not show the loss of the large tiling pattern'
-    mean, strong = diff_outside(render(source, 12, 72, 'rt-before'), render(output, 12, 72, 'rt-after'), [], 0)
-    assert strong > 0.001, 'Poppler does not show the heavier text (E12 changed)'
     # Risk E7, found by this test: the engine anchors the tiles of a pattern at the filled path, not at the origin of
     # the pattern space. Its own renderer draws the original the same way, so the engine's check calls page 2 equal,
     # while the rebuilt page (tiles as paths) is shifted for a conforming viewer. Fixed here so a change is noticed.
@@ -1472,14 +1466,14 @@ def t_edit_roundtrip() -> str:
     raw = decompressed(output)
     assert b'EDIT_LAYER_HIDDEN' in raw and raw.count(b'/OC /L1 BDC') == 1, 'the refused page was changed'
     assert b'/MCID' not in raw, 'marked content of the tagged page is written back now (E1 changed)'
-    assert b'2 Tr' in raw and b'0.1 w' not in raw, 'the line width of stroked text is written back now (E12 changed)'
+    assert raw.count(b'2 Tr\n0.1 w\n') == 1, 'the line width of stroked text is not written back (E12, engine patch missing?)'
     assert b'EDIT_SHADING_PATTERN' in raw and raw.count(b'/P1 scn 72 500 328 150 re f') == 1, 'the refused page was changed'
     # Risk E4: the image of pages 1, 6 and 10 is one object as before, and the file does not grow by copies.
     images = run(['pdfimages', '-list', output]).stdout.decode().splitlines()[2:]
     assert len(images) == 3 and len({line.split()[10] for line in images}) == 1, images
     assert report['sizeOutput'] < 1.15 * report['sizeRewrittenUnchanged'], report
     return (f'{summary["rebuilt"]} pages rebuilt, {summary["visualEqual"]} equal, 2 refused (optional content, shading pattern), '
-            f'1 with a lost tiling pattern (detected), 1 with a shifted tiling pattern (seen by Poppler only), 1 with heavier text (detected); size {report["sizeInput"]:.0f} -> {report["sizeOutput"]:.0f} bytes '
+            f'1 with a lost tiling pattern (detected), 1 with a shifted tiling pattern (seen by Poppler only); size {report["sizeInput"]:.0f} -> {report["sizeOutput"]:.0f} bytes '
             f'({report["sizeRewrittenUnchanged"]:.0f} when only rewritten)')
 
 

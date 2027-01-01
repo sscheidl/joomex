@@ -1,6 +1,6 @@
 # Editing, Phase 0: measurements of the engine's page content editor
 
-Status: **synthetic fixture MEASURED (embedded TrueType fonts included); nine scans of the owner MEASURED (section 9); seventeen digital PDFs of the owner MEASURED (section 10); E4, E8 and E9 corrected in the test tool and the Word exports MEASURED again (section 10.3); cause of the differences for the engine MEASURED (section 10.5, new risk E12).** No edit is measured. No go / no-go decision yet.
+Status: **synthetic fixture MEASURED (embedded TrueType fonts included); nine scans of the owner MEASURED (section 9); seventeen digital PDFs of the owner MEASURED (section 10); E4, E8 and E9 corrected in the test tool and the Word exports MEASURED again (section 10.3); cause of the differences for the engine MEASURED (section 10.5, new risk E12); E12 corrected by a patch of the engine and MEASURED again (section 10.6).** No edit is measured. No go / no-go decision yet.
 This report belongs to `docs/EDITING_DESIGN.md` (section 8, Phase 0). Nothing of the editing is in the application.
 
 | | |
@@ -38,7 +38,7 @@ box, text markup) are compared.
 | 9 | the same font program as a composite font (Type 0, Identity-H, `/ToUnicode`) | 0 / 1 / 0 / 0 | equal, equal | equal, equal | **ok**; as page 8 |
 | 10 | table rules as thin filled rectangles (`re f*`), the image of page 1 again (added with section 10.3) | 11 / 1 / 1 / 0 | equal, equal | equal, equal | **ok** with the correction for E9 |
 | 11 | shape filled with a shading pattern (`/PatternType 2`, `scn`) (added with section 10.3) | – | – | – | **refused (proposed rule R10)**, page unchanged in the output |
-| 12 | text filled and stroked, line width set inside the text object (`2 Tr 0.1 w`) (added with section 10.5) | 0 / 1 / 0 / 0 | **different**, equal | **different**, equal | **text heavier (E12)**; found by the visual check and by Poppler |
+| 12 | text filled and stroked, line width set inside the text object (`2 Tr 0.1 w`) (added with section 10.5) | 0 / 1 / 0 / 0 | equal, equal | equal, equal | **ok** with the engine patch of section 10.6; without it the text is heavier (E12: 6 511 pixels different for the engine) |
 
 * Builder errors: none on any page. Exceptions: none. The two decompositions of each page gave the same element
   list (same process, same caches – this does not show stability across program runs or systems; NOT MEASURED).
@@ -112,7 +112,7 @@ Consequences for the design:
 | **E9 rectangles written as line paths** | **new, see section 10.1:** `re` becomes `m l l l l`; thin filled rectangles (table rules) are drawn thinner by Poppler; invisible to the engine's check |
 | **E10 soft masks and blend modes** | **new, see section 10.2:** rebuilt pages look different in Poppler; invisible to the engine's check |
 | **E11 running time of the visual check** | **new, see section 10.2:** minutes per page on pages with many gradients and transparency groups |
-| **E12 line width of stroked text lost** | **new, see section 10.5:** a line width set inside a text object is not written back; text that is filled and stroked (`2 Tr`) gets heavier; found by the visual check and by Poppler |
+| **E12 line width of stroked text lost** | **new, see section 10.5:** a line width set inside a text object is not written back; text that is filled and stroked (`2 Tr`) gets heavier; found by the visual check and by Poppler. **Corrected by a patch of the engine (section 10.6)** |
 
 ## 6. Not measured
 
@@ -313,7 +313,7 @@ that hides one.
   times), and these are the 7 pages with this kind of difference (113 to 614 pixels). No other render mode than 2
   occurs. Poppler shows the same 7 pages as different.
 * Not corrected in the test tool. Ways: refuse pages with a stroking text render mode (1, 2, 5, 6) by a rule, or
-  change the engine. NOT DECIDED.
+  change the engine. Decision of the owner (2027-01-01): correct the engine – section 10.6.
 
 **B. One pixel row or column – 15 pages, rounding, no loss of content.**
 
@@ -346,5 +346,38 @@ above the channel tolerance). The test tool reports this beside the strict count
   The rule is therefore only usable together with a second check – a higher resolution for thin paths or the
   comparison of the element lists. NOT DECIDED; on the fixture the rule changes no verdict (E3 and E12 are still
   found).
-* The fixture has a page 12 for E12; export test E01 fixes that the defect is found by the tolerant check and by
-  Poppler.
+* The fixture has a page 12 for E12; export test E01 fixed that the defect is found by the tolerant check and by
+  Poppler (changed with section 10.6: the page now has to come out equal).
+
+### 10.6 E12 corrected in the engine (MEASURED 2027-01-01)
+
+The first change of PDF Ninja to the engine itself. It is a patch file, `patches/pdf4qt/0001-text-line-width.diff`
+(two `.cpp` files, 24 added lines); the build applies it to copies, the checkout of the pinned commit stays
+unmodified (`docs/UPSTREAM.md`, section "Patches of PDF Ninja").
+
+* **Where the defect is.** Inside a text object the processor records every change of the graphics state as an
+  item of the text element. `PDFEditedPageContentElementText::createItemsAsText` turns these items into the text
+  form of the element, but only for colours and the text state (`<tr>`, `<ts>`, `<tc>` …); a changed line width
+  is dropped there. The builder (`writeTextCommand`) has no command for it either.
+* **The correction.** `createItemsAsText` writes a changed line width as `<lw v="…"/>`, and `writeTextCommand`
+  writes it back as `w`. The builder encloses every text object in `q … Q`, so the width does not reach the
+  elements that follow.
+* **Not covered.** The other parameters of the graphics state that can be set inside a text object (line cap and
+  join, dash pattern, `gs`) are dropped in the same place. Whether they occur inside text objects of real files
+  is NOT MEASURED; not changed.
+
+| 207 rebuilt pages of the Word exports | Before the patch | With the patch |
+|---|---|---|
+| Engine: pages equal, strict | 185 | 191 |
+| Engine: pages equal, blocks of 2 × 2 | 200 | **207 of 207** |
+| Poppler (150 dpi): pages equal, strict / blocks of 2 × 2 | 180 / 192 | 187 / **199** |
+| Text equal (engine, `pdftotext`); builder and render errors | 207; none | 207; none |
+| File size | 27.1 MB → 27.4 MB | 27.1 MB → 27.4 MB |
+
+* All 19 text objects with `2 Tr` have their line width again in the rebuilt content.
+* The 16 pages that still differ for the engine in the strict count are of kind B of section 10.5 (one of them had
+  both kinds).
+* The 8 pages Poppler still shows with blocks are the thinner strokes inside drawings (section 10.3); open.
+* Fixture page 12: 0 different pixels for the engine (before: 6 511), equal for Poppler. Export test E01 now
+  requires the page to be equal and the line `0.1 w` to be in the rebuilt content, so a build without the patch
+  fails.

@@ -5,6 +5,9 @@
 # upstream tree is changed: the source list is read from the upstream CMakeLists.txt of the pinned commit,
 # and only two generated headers (export macros, config.h) are provided by this file.
 #
+# Corrections of PDF Ninja to the engine are patch files in patches/pdf4qt/*.diff (listed in docs/UPSTREAM.md).
+# They are applied to COPIES in the build directory, and the copies are compiled in place of the originals.
+#
 # Input:  PDF_NINJA_PDF4QT_SOURCE_DIR - checkout of PDF4QT at the commit pinned in docs/UPSTREAM.md
 # Output: target pdf4qt_core (STATIC) with the upstream include directory as PUBLIC include path
 
@@ -32,6 +35,76 @@ foreach(_entry IN LISTS _pdf4qt_entries)
     endif()
     list(APPEND _pdf4qt_sources "${_pdf4qt_core_dir}/${_entry}")
 endforeach()
+
+# Patches of PDF Ninja. Every file a patch names is copied to the build directory, the patches are applied to the
+# copies in the order of their names, and each copy replaces its original in the source list. Copy and patch go
+# through the same conversion of line ends (CRLF to LF on reading, the line end of the system on writing): the
+# upstream .gitattributes checks text out with CRLF on every system, while the patches are stored with LF. Only .cpp files of Pdf4QtLibCore/sources can
+# be patched this way: a copied header would not shadow the original for the other sources.
+file(GLOB _pdf4qt_patches CONFIGURE_DEPENDS "${CMAKE_CURRENT_LIST_DIR}/../patches/pdf4qt/*.diff")
+list(SORT _pdf4qt_patches)
+set(PDF_NINJA_PDF4QT_PATCHES "")
+if(_pdf4qt_patches)
+    find_package(Git REQUIRED)
+    set(_pdf4qt_patch_work "${CMAKE_BINARY_DIR}/pdf4qt_patched/work")
+    set(_pdf4qt_patch_out "${CMAKE_BINARY_DIR}/pdf4qt_patched/sources")
+    file(REMOVE_RECURSE "${_pdf4qt_patch_work}")
+    file(MAKE_DIRECTORY "${_pdf4qt_patch_work}")
+    set(_pdf4qt_patched_files "")
+    foreach(_patch IN LISTS _pdf4qt_patches)
+        get_filename_component(_patch_name "${_patch}" NAME)
+        list(APPEND PDF_NINJA_PDF4QT_PATCHES "${_patch_name}")
+        file(READ "${_patch}" _patch_text)
+        string(REPLACE "\r\n" "\n" _patch_text "${_patch_text}")
+        file(WRITE "${_pdf4qt_patch_work}/${_patch_name}" "${_patch_text}")
+        string(REGEX MATCHALL "\n\\+\\+\\+ b/[^\n]+" _patch_targets "${_patch_text}")
+        if(NOT _patch_targets)
+            message(FATAL_ERROR "Patch ${_patch_name} names no file.")
+        endif()
+        foreach(_target IN LISTS _patch_targets)
+            string(REGEX REPLACE "^\n\\+\\+\\+ b/" "" _target "${_target}")
+            if(NOT _target MATCHES "^Pdf4QtLibCore/sources/[A-Za-z0-9_]+\\.cpp$")
+                message(FATAL_ERROR "Patch ${_patch_name} changes '${_target}'. Only .cpp files in Pdf4QtLibCore/sources can be patched.")
+            endif()
+            if(NOT _target IN_LIST _pdf4qt_patched_files)
+                list(FIND _pdf4qt_sources "${PDF_NINJA_PDF4QT_SOURCE_DIR}/${_target}" _index)
+                if(_index EQUAL -1)
+                    message(FATAL_ERROR "Patch ${_patch_name} changes '${_target}', which is not in the source list of Pdf4QtLibCore.")
+                endif()
+                list(APPEND _pdf4qt_patched_files "${_target}")
+                file(READ "${PDF_NINJA_PDF4QT_SOURCE_DIR}/${_target}" _original)
+                string(REPLACE "\r\n" "\n" _original "${_original}")
+                file(WRITE "${_pdf4qt_patch_work}/${_target}" "${_original}")
+                file(WRITE "${_pdf4qt_patch_work}/original/${_target}" "${_original}")
+                set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${PDF_NINJA_PDF4QT_SOURCE_DIR}/${_target}")
+            endif()
+        endforeach()
+        # GIT_CEILING_DIRECTORIES: the build directory may lie inside a repository; git would then take the paths of
+        # the patch relative to that repository and skip them without an error.
+        execute_process(COMMAND "${CMAKE_COMMAND}" -E env "GIT_CEILING_DIRECTORIES=${CMAKE_BINARY_DIR}/pdf4qt_patched"
+                                "${GIT_EXECUTABLE}" apply --verbose "${_pdf4qt_patch_work}/${_patch_name}"
+                        WORKING_DIRECTORY "${_pdf4qt_patch_work}"
+                        RESULT_VARIABLE _patch_result OUTPUT_VARIABLE _patch_output ERROR_VARIABLE _patch_output)
+        if(NOT _patch_result EQUAL 0)
+            message(FATAL_ERROR "Patch ${_patch_name} does not apply to the PDF4QT sources (is the pinned commit checked out?):\n${_patch_output}")
+        endif()
+    endforeach()
+    foreach(_target IN LISTS _pdf4qt_patched_files)
+        file(SHA256 "${_pdf4qt_patch_work}/${_target}" _hash_patched)
+        file(SHA256 "${_pdf4qt_patch_work}/original/${_target}" _hash_original)
+        if(_hash_patched STREQUAL _hash_original)
+            message(FATAL_ERROR "'${_target}' is unchanged after the patches: they were not applied.")
+        endif()
+        # configure_file writes only when the content differs, so a new configuration does not recompile the engine.
+        configure_file("${_pdf4qt_patch_work}/${_target}" "${_pdf4qt_patch_out}/${_target}" COPYONLY)
+        list(FIND _pdf4qt_sources "${PDF_NINJA_PDF4QT_SOURCE_DIR}/${_target}" _index)
+        list(REMOVE_AT _pdf4qt_sources ${_index})
+        list(INSERT _pdf4qt_sources ${_index} "${_pdf4qt_patch_out}/${_target}")
+    endforeach()
+    list(LENGTH _pdf4qt_patched_files _pdf4qt_patched_count)
+    list(JOIN PDF_NINJA_PDF4QT_PATCHES ", " _pdf4qt_patch_names)
+    message(STATUS "PDF Ninja: ${_pdf4qt_patched_count} engine sources patched (${_pdf4qt_patch_names})")
+endif()
 list(LENGTH _pdf4qt_sources _pdf4qt_count)
 message(STATUS "PDF Ninja: ${_pdf4qt_count} source entries of Pdf4QtLibCore compiled statically")
 
