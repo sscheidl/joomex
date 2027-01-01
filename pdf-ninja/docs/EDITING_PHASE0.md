@@ -1,6 +1,6 @@
 # Editing, Phase 0: measurements of the engine's page content editor
 
-Status: **synthetic fixture MEASURED (embedded TrueType fonts included); nine scans of the owner MEASURED (section 9); seventeen digital PDFs of the owner MEASURED (section 10); E4, E8 and E9 corrected in the test tool and the Word exports MEASURED again (section 10.3); cause of the differences for the engine MEASURED (section 10.5, new risk E12); E12 corrected by a patch of the engine and MEASURED again (section 10.6); the remaining differences of the Word exports for Poppler traced to a second defect (E13) and corrected, E12 widened to the other parameters (section 10.7).** No edit is measured. No go / no-go decision yet.
+Status: **synthetic fixture MEASURED (embedded TrueType fonts included); nine scans of the owner MEASURED (section 9); seventeen digital PDFs of the owner MEASURED (section 10); E4, E8 and E9 corrected in the test tool and the Word exports MEASURED again (section 10.3); cause of the differences for the engine MEASURED (section 10.5, new risk E12); E12 corrected by a patch of the engine and MEASURED again (section 10.6); the remaining differences of the Word exports for Poppler traced to a second defect (E13) and corrected, E12 widened to the other parameters (section 10.7); cause of E10 MEASURED, not corrected (section 10.8, new risk E14).** No edit is measured. No go / no-go decision yet.
 This report belongs to `docs/EDITING_DESIGN.md` (section 8, Phase 0). Nothing of the editing is in the application.
 
 | | |
@@ -113,7 +113,8 @@ Consequences for the design:
 | **E7 tiling patterns shifted, invisible to the engine's check** | **new, see section 3** |
 | **E8 shading-pattern fills dropped** | **new, see section 10.1:** a shape filled with a `/PatternType 2` pattern keeps only its outline; found by the visual check |
 | **E9 rectangles written as line paths** | **new, see section 10.1:** `re` becomes `m l l l l`; thin filled rectangles (table rules) are drawn thinner by Poppler; invisible to the engine's check |
-| **E10 soft masks and blend modes** | **new, see section 10.2:** rebuilt pages look different in Poppler; invisible to the engine's check |
+| **E10 soft masks of the graphics state lost** | **new, see section 10.2:** rebuilt pages look different in Poppler; invisible to the engine's check. **Cause measured in section 10.8:** the builder never writes `/SMask` of an `/ExtGState`; blend modes are written back. Not corrected |
+| **E14 character codes changed** | **new, see section 10.8:** text of a simple font is written back with another code for the same character (bullet `0x95` → `0x7F`), whose width in `/Widths` is 0; the text after it is shifted. Invisible to the engine's check. Not corrected |
 | **E11 running time of the visual check** | **new, see section 10.2:** minutes per page on pages with many gradients and transparency groups |
 | **E12 graphics state changed inside a text object lost** | **new, see section 10.5:** a line width set inside a text object is not written back; text that is filled and stroked (`2 Tr`) gets heavier; found by the visual check and by Poppler. The same holds for the other parameters (section 10.7). **Corrected by engine patch 0001 (sections 10.6, 10.7);** what the patch cannot write back is refused (proposed rule R11) |
 | **E13 small matrix entries rounded to zero** | **new, see section 10.7:** matrices and coordinates are written with six decimals; the small shear Word writes for drawings disappears and Poppler draws their straight strokes differently; invisible to the engine's check. **Corrected by engine patch 0002** |
@@ -123,7 +124,7 @@ Consequences for the design:
 * **Fonts beyond section 10.** Measured there: the embedded and not embedded TrueType fonts of Word exports and the
   fonts of InDesign exports. Not covered: LibreOffice exports, Type 3 fonts, vertical writing.
 * Any edit (move, delete, order, text change); the fallback font inside the builder; pruning of unused XObjects.
-* Overprint, inline images, Type 3 fonts, several content streams, `/UserUnit`, `/Rotate`; the cause of E10.
+* Overprint, inline images, Type 3 fonts, several content streams, `/UserUnit`, `/Rotate`.
 * Other viewers than Poppler (Adobe Reader, browsers) for E7, E9 and E10.
 * Stability of the element index across program runs, systems and engine versions.
 * Linux, the CI build, the school computer.
@@ -293,7 +294,8 @@ The engine is not changed. The test tool now does three things around the engine
    files are then no longer accessible PDFs.
 5. **Designed documents (InDesign: soft masks, blend modes, many gradients) are outside what this editor can do**
    (E10, E11). Such pages must be refused by a rule, because the engine's own check does not notice the damage:
-   proposed rule R9 – refuse pages whose resources contain a soft mask or a blend mode other than Normal.
+   proposed rule R9 – refuse pages whose resources contain a soft mask or a blend mode other than Normal
+   (section 10.8: the soft mask is the measured cause; a blend mode alone was not seen to change a page).
 6. Of 582 pages of everyday files, 265 could be measured: 230 are pixel-equal for the engine, fewer than half for
    Poppler. The engine's comparison alone is not a sufficient guard (E7, E9, E10).
 
@@ -453,3 +455,47 @@ unmodified (`docs/UPSTREAM.md`, section "Patches of PDF Ninja").
 * Fixture pages 13 and 14 come out equal for both renderers, page 15 is refused. Without patch 0002 page 14
   differs for Poppler (6 374 pixels at 72 dpi), so export test E01 fails for a build without it.
 * Locally: CTest 5 of 5, export suite 44 of 44.
+
+### 10.8 Cause of E10 on the InDesign exports (MEASURED 2027-01-01, not corrected)
+
+Two InDesign exports, 55 pages, rebuilt with both engine patches and rendered with Poppler at 100 dpi. 45 pages
+differ from the original in more than 0.1 % of the pixels (up to 11 %). The damage is visible at a glance: a dark
+box around a picture that had a soft shadow, a dark rectangle over a picture that was dimmed through a mask, and
+list text that sits on its bullet. Two causes explain all 45 pages.
+
+**A. Soft masks of the graphics state are not written back (E10).**
+
+* The originals set soft masks with `gs` (`/ExtGState << /SMask 57 0 R … >>`, luminosity masks with a
+  transparency group). The processor keeps the mask in the state of each element, but `writeStateDifference` of
+  the builder has no branch for it: no `/ExtGState` of a rebuilt page has an `/SMask` entry. The masked content is
+  painted unmasked. Blend modes and alpha are written back (`/BM /Darken`, `/HardLight`, `/Multiply` are in the
+  rebuilt pages).
+* 46 of the 55 pages have a soft mask in the graphics state; the 45 differing pages are among them, the 9 pages
+  without one do not differ.
+* Counter-test: the original with its soft masks set to `/None` by hand, compared with the rebuilt page. On 15 of
+  the 45 pages the difference falls to 0.1 % or less (on 4 to exactly 0 pixels); on 30 pages 0.2 to 1.5 % remain.
+
+**B. A character is written back with another code (new risk E14).**
+
+* The remaining 30 pages have bullet lists in a simple font with `/WinAnsiEncoding`: `[(\225 Expr)30 …] TJ`. The
+  rebuilt page has `(\177 Expr) Tj`. The builder goes from the character back to a code and takes `0x7F`, which
+  WinAnsiEncoding also maps to the bullet. The font's `/Widths` has the bullet at `0x95`; for `0x7F` the width is
+  0. The bullet is drawn, but the text after it starts at the bullet's position.
+* All 30 pages with a remainder have a code `0x7F` in the rebuilt content that the original does not have.
+  Counter-test: with `0x7F` changed back to `0x95` by hand in the rebuilt content, all 30 pages fall to 0.1 % or
+  less against the original without masks (11 to exactly 0).
+* 7 of the 55 pages also give other text to `pdftotext` after the round trip (section 10.7); whether this code is
+  the reason is NOT MEASURED. In the Word exports all 207 pages kept their text and their pixels.
+
+**Why the engine's own check sees neither.** The engine renders the original and the rebuilt page alike (55 of 55
+equal by the 2 × 2 rule), so its renderer does not draw these masks and does not use the width that shifts the
+text. What the engine's renderer does instead is NOT MEASURED.
+
+**Assessment (not a decision).** Both are omissions of the engine's editor, of the same kind as E12 and E13, but
+larger: a soft mask has to be written with the matrix that was current when it was set, and the choice of the
+character code is in the centre of the text output. Behind them is the property that makes such defects
+possible at all: the editor does not keep the objects of a page it does not touch, it writes every object of the
+page again from what it has understood, and the only check inside the application is the engine's own renderer,
+which has the same gaps. Every new kind of document can show another one. For the owner's rule – an object must
+come back as it was – the safe answer is to refuse such pages (R9 for soft masks) rather than to correct the
+engine for designed documents.
