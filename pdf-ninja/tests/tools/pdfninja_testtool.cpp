@@ -9,6 +9,9 @@
 //   pdf-ninja-testtool ocr-image <image> <dpi> <profile>  the recognizer alone on an image (words with boxes)
 //   pdf-ninja-testtool edit-roundtrip <in.pdf> <out.pdf>  editing design, Phase 0: decompose and rebuild every page
 //                                                         without edits and compare (tools/editroundtrip.cpp)
+//   pdf-ninja-testtool objects <in.pdf> [check]         the objects the edit tool finds on every page; "check": moves
+//                                                       up to 20 of them per page, one at a time, and counts the
+//                                                       edits that pass the program's own check (no file is written)
 //   pdf-ninja-testtool fallback-fonts <characters>      editing design, Phase 0: substitute fonts of the system and
 //                                                       their embedding permission (needs the system fonts: runs
 //                                                       with the platform plugin of the system, not offscreen)
@@ -32,6 +35,7 @@
 #include "safefile.h"
 #include "pdfengine.h"
 
+#include <QElapsedTimer>
 #include <QFile>
 #include <QFileInfo>
 #include <QGuiApplication>
@@ -92,6 +96,7 @@ static bool readJob(const QString& path, ExportJob* job, ExportOptions* options,
         job->encrypted[i] = source.encrypted;
         job->signatures[i] = source.signatures;
     }
+    std::vector<std::shared_ptr<const EditedPage>> edits;
     for (const QJsonValue& value : root.value("pages").toArray())
     {
         const QJsonObject p = value.toObject();
@@ -111,8 +116,28 @@ static bool readJob(const QString& path, ExportJob* job, ExportOptions* options,
             const QJsonArray a = m.toArray();
             page.masks.push_back(QRectF(QPointF(a[0].toDouble(), a[1].toDouble()), QPointF(a[2].toDouble(), a[3].toDouble())).normalized());
         }
+        // Edits of the page's objects: [{"element": 3, "dx": 10, "dy": 0, "layer": 0, "delete": false}, ...]
+        std::shared_ptr<const EditedPage> edited;
+        if (p.contains("edits"))
+        {
+            PageEdits changes;
+            for (const QJsonValue& e : p.value("edits").toArray())
+            {
+                const QJsonObject o = e.toObject();
+                changes[o.value("element").toInt()] = { o.value("delete").toBool(), QPointF(o.value("dx").toDouble(), o.value("dy").toDouble()),
+                                                        o.value("layer").toInt() };
+            }
+            const auto content = readPageContent(*job->documents[page.source], page.sourcePage);
+            edited = buildEditedPage(*job->documents[page.source], page.sourcePage, *content, changes, error);
+            if (!edited)
+            {
+                return false;
+            }
+        }
+        edits.push_back(edited);
         job->pages.push_back(std::move(page));
     }
+    job->applyEdits(edits);
     options->searchable = root.value("ocr").toBool(false);
     for (const QJsonValue page : root.value("ocrForce").toArray())
     {
@@ -169,6 +194,57 @@ int main(int argc, char* argv[])
     if (command == QLatin1String("edit-roundtrip"))
     {
         return runEditRoundtrip(args);
+    }
+    if (command == QLatin1String("objects"))
+    {
+        SourceDocument source;
+        if (!load(args[2], &source, &error))
+        {
+            QTextStream(stderr) << error << Qt::endl;
+            return 2;
+        }
+        static const char* kinds[] = { "text", "path", "image", "form", "shading" };
+        QJsonArray pages;
+        for (int i = 0; i < int(source.pages.size()); ++i)
+        {
+            QElapsedTimer timer;
+            timer.start();
+            const auto content = readPageContent(*source.document, i);
+            QJsonObject page{ { "page", i }, { "error", content->error }, { "detail", content->detail }, { "readMs", timer.elapsed() },
+                              { "invisibleText", int(content->invisibleText.size()) } };
+            if (args.size() > 3)
+            {
+                int tried = 0, passed = 0;
+                const int count = int(content->elements.size());
+                timer.restart();
+                for (int e = 0; e < count; e += std::max(1, count / 20))
+                {
+                    if (content->elements[size_t(e)].movable)
+                    {
+                        ++tried;
+                        passed += buildEditedPage(*source.document, i, *content, { { e, { false, QPointF(7, 5), 0 } } }, &error) ? 1 : 0;
+                    }
+                }
+                page.insert("elements", count);
+                page.insert("tried", tried);
+                page.insert("passed", passed);
+                page.insert("editMs", timer.elapsed());
+            }
+            else
+            {
+                QJsonArray elements;
+                for (const PageElement& element : content->elements)
+                {
+                    const QRectF& b = element.bounds;
+                    elements.append(QJsonObject{ { "kind", kinds[int(element.kind)] }, { "movable", element.movable },
+                                                 { "box", QJsonArray{ b.left(), b.top(), b.right(), b.bottom() } } });
+                }
+                page.insert("elements", elements);
+            }
+            pages.append(page);
+        }
+        QTextStream(stdout) << QJsonDocument(QJsonObject{ { "pages", pages } }).toJson(QJsonDocument::Compact) << Qt::endl;
+        return 0;
     }
     if (command == QLatin1String("fallback-fonts"))
     {

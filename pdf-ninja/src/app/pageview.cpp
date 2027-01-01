@@ -52,6 +52,12 @@ PageView::PageView(DocumentModel* document, RenderService* renderer, QWidget* pa
                 {
                     setSelectedMask(0);
                 }
+                // Undo or an edit can take the selected object away.
+                if (m_selectedElement >= 0 && elementViewRect(m_selectedElement).isNull())
+                {
+                    setSelectedElement(-1);
+                }
+                m_hoveredElement = -1;
                 applyZoomMode();
                 updateScrollBars();
                 viewport()->update();
@@ -157,6 +163,9 @@ void PageView::setPage(PageUid uid)
     cancelDrag();
     m_page = uid;
     setSelectedMask(0);
+    setSelectedElement(-1);
+    m_hoveredElement = -1;
+    explainPage();
     applyZoomMode();
     updateScrollBars();
     verticalScrollBar()->setValue(0);
@@ -173,6 +182,120 @@ void PageView::setToolActive(bool active)
     cancelDrag();
     viewport()->setCursor(active ? Qt::CrossCursor : Qt::ArrowCursor);
     viewport()->update();
+}
+
+void PageView::setEditActive(bool active)
+{
+    if (m_editActive == active)
+    {
+        return;
+    }
+    m_editActive = active;
+    cancelDrag();
+    setSelectedMask(0);
+    setSelectedElement(-1);
+    m_hoveredElement = -1;
+    viewport()->setCursor(Qt::ArrowCursor);
+    viewport()->update();
+    explainPage();
+}
+
+std::shared_ptr<const PageContent> PageView::content() const
+{
+    const std::shared_ptr<const PageContent> content = m_editActive ? m_document->pageContent(m_page) : nullptr;
+    return content && content->isEditable() ? content : nullptr;
+}
+
+void PageView::explainPage()
+{
+    if (m_editActive && entry())
+    {
+        const std::shared_ptr<const PageContent> content = m_document->pageContent(m_page);
+        if (content && !content->isEditable())
+        {
+            Q_EMIT messageRequested(content->error);
+        }
+    }
+}
+
+QRectF PageView::elementViewRect(int element) const
+{
+    const std::shared_ptr<const PageContent> c = content();
+    const QRectF box = c ? c->editedBounds(element, m_document->pageEdits(m_page)) : QRectF();
+    return box.isEmpty() ? QRectF() : userToView().mapRect(box);
+}
+
+void PageView::setSelectedElement(int element)
+{
+    if (m_selectedElement != element)
+    {
+        m_selectedElement = element;
+        Q_EMIT selectedElementChanged(element);
+        viewport()->update();
+    }
+}
+
+void PageView::reportEdit(bool done, const QString& error)
+{
+    if (!done && !error.isEmpty())
+    {
+        Q_EMIT messageRequested(error);
+    }
+}
+
+bool PageView::deleteSelectedElement()
+{
+    if (m_selectedElement < 0)
+    {
+        return false;
+    }
+    QString error;
+    const bool done = m_document->deleteElement(m_page, m_selectedElement, &error);
+    reportEdit(done, error);
+    return done;
+}
+
+bool PageView::orderSelectedElement(bool toFront)
+{
+    if (m_selectedElement < 0)
+    {
+        return false;
+    }
+    QString error;
+    const bool done = m_document->orderElement(m_page, m_selectedElement, toFront, &error);
+    reportEdit(done, error);
+    return done;
+}
+
+bool PageView::moveSelectedElement(const QPointF& viewDelta)
+{
+    if (m_selectedElement < 0)
+    {
+        return false;
+    }
+    const QTransform toUser = userToView().inverted();
+    QString error;
+    const bool done = m_document->moveElement(m_page, m_selectedElement, toUser.map(viewDelta) - toUser.map(QPointF(0, 0)), &error);
+    reportEdit(done, error);
+    return done;
+}
+
+bool PageView::focusNextPrevChild(bool next)
+{
+    // With the object tool, Tab goes through the objects of the page; Esc ends the tool.
+    const std::shared_ptr<const PageContent> c = content();
+    const int count = c ? int(c->elements.size()) : 0;
+    for (int step = 1; step <= count; ++step)
+    {
+        const int start = m_selectedElement < 0 ? (next ? -1 : 0) : m_selectedElement;
+        const int candidate = ((start + (next ? step : -step)) % count + count) % count;
+        if (!elementViewRect(candidate).isNull())
+        {
+            setSelectedElement(candidate);
+            return true;
+        }
+    }
+    return QAbstractScrollArea::focusNextPrevChild(next);
 }
 
 void PageView::setZoom(double zoom)
@@ -346,16 +469,25 @@ void PageView::paintEvent(QPaintEvent*)
     painter.fillRect(rect, Qt::white);
 
     const qreal dpr = devicePixelRatioF();
-    const RenderKey key{ page->source, page->sourcePage, quarter(), (rect.size() * dpr).toSize() };
+    const RenderKey key{ page->source, page->sourcePage, quarter(), (rect.size() * dpr).toSize(),
+                         page->edited ? page->edited->id : 0 };
     if (!(key == m_imageKey))
     {
+        // After an edit the page stays visible as it was until the new image is there.
+        const bool samePage = key.source == m_imageKey.source && key.page == m_imageKey.page && key.quarter == m_imageKey.quarter &&
+                              key.edit != m_imageKey.edit;
+        const QImage previous = samePage ? m_image : QImage();
         m_imageKey = key;
-        m_image = m_renderer->image(key, true);
+        m_image = m_renderer->image(key, true, page->edited);
+        if (m_image.isNull())
+        {
+            m_image = previous;
+        }
     }
     QImage image = m_image;
     if (image.isNull())
     {
-        image = m_renderer->anyCachedImage(page->source, page->sourcePage, quarter());
+        image = m_renderer->anyCachedImage(page->source, page->sourcePage, quarter(), key.edit);
     }
     if (!image.isNull())
     {
@@ -386,6 +518,35 @@ void PageView::paintEvent(QPaintEvent*)
         painter.fillRect(r, QColor(255, 255, 255, 230));
         painter.setPen(QPen(accent, 1, Qt::DashLine));
         painter.drawRect(r.adjusted(0, 0, -1, -1));
+    }
+    if (m_editActive)
+    {
+        painter.setBrush(Qt::NoBrush);
+        if (m_hoveredElement >= 0 && m_hoveredElement != m_selectedElement && m_drag == Drag::None)
+        {
+            painter.setPen(QPen(accent, 1, Qt::DotLine));
+            painter.drawRect(elementViewRect(m_hoveredElement).adjusted(-1, -1, 1, 1));
+        }
+        QRectF box = elementViewRect(m_selectedElement);
+        if (!box.isNull())
+        {
+            if (m_drag == Drag::MoveElement)
+            {
+                // The object under the mouse: its part of the page image, half transparent.
+                const QPointF delta = m_dragNow - m_dragStart;
+                if (!image.isNull())
+                {
+                    const double sx = image.width() / rect.width(), sy = image.height() / rect.height();
+                    const QRectF part((box.left() - rect.left()) * sx, (box.top() - rect.top()) * sy, box.width() * sx, box.height() * sy);
+                    painter.setOpacity(0.6);
+                    painter.drawImage(box.translated(delta), image, part);
+                    painter.setOpacity(1.0);
+                }
+                box.translate(delta);
+            }
+            painter.setPen(QPen(accent, 2));
+            painter.drawRect(box.adjusted(-2, -2, 2, 2));
+        }
     }
     if (hasFocus())
     {
@@ -420,6 +581,20 @@ void PageView::scrollContentsBy(int, int)
 
 void PageView::updateCursor(const QPointF& pos)
 {
+    if (m_editActive)
+    {
+        const std::shared_ptr<const PageContent> c = content();
+        const QTransform toUser = userToView().inverted();
+        const double tolerance = 3.0 / std::max(0.01, pixelsPerPoint() * m_zoom);
+        const int hovered = c && pageRect().contains(pos) ? c->elementAt(toUser.map(pos), tolerance, m_document->pageEdits(m_page)) : -1;
+        if (hovered != m_hoveredElement)
+        {
+            m_hoveredElement = hovered;
+            viewport()->update();
+        }
+        viewport()->setCursor(hovered >= 0 ? Qt::SizeAllCursor : Qt::ArrowCursor);
+        return;
+    }
     const int handle = handleAt(pos, selectedMaskViewRect());
     if (handle >= 0)
     {
@@ -446,6 +621,23 @@ void PageView::mousePressEvent(QMouseEvent* event)
     }
     const QPointF pos = event->position();
     m_dragStart = m_dragNow = pos;
+    if (m_editActive)
+    {
+        explainPage();
+        const std::shared_ptr<const PageContent> c = content();
+        const double tolerance = 3.0 / std::max(0.01, pixelsPerPoint() * m_zoom);
+        const bool below = event->modifiers().testFlag(Qt::AltModifier);
+        // A press inside the selected object keeps it, so a large object can be dragged by any point (a click
+        // without a move selects anew, see mouseReleaseEvent); Alt goes on to the next larger object there.
+        m_keptByPress = !below && elementViewRect(m_selectedElement).contains(pos);
+        const int hit = m_keptByPress ? m_selectedElement : c && pageRect().contains(pos)
+                            ? c->elementAt(userToView().inverted().map(pos), tolerance, m_document->pageEdits(m_page), below ? m_selectedElement : -1)
+                            : -1;
+        setSelectedElement(hit);
+        m_drag = hit >= 0 ? Drag::MoveElement : Drag::None;
+        viewport()->update();
+        return;
+    }
     const int handle = handleAt(pos, selectedMaskViewRect());
     if (handle >= 0)
     {
@@ -490,6 +682,26 @@ void PageView::mouseReleaseEvent(QMouseEvent* event)
         return;
     }
     m_dragNow = event->position();
+    if (m_drag == Drag::MoveElement)
+    {
+        const QPointF delta = m_dragNow - m_dragStart;
+        m_drag = Drag::None;
+        if (delta.manhattanLength() >= 3.0)   // less is a click that shook
+        {
+            moveSelectedElement(delta);
+        }
+        else if (m_keptByPress)
+        {
+            if (const std::shared_ptr<const PageContent> c = content())
+            {
+                const double tolerance = 3.0 / std::max(0.01, pixelsPerPoint() * m_zoom);
+                setSelectedElement(c->elementAt(userToView().inverted().map(m_dragStart), tolerance, m_document->pageEdits(m_page)));
+            }
+        }
+        updateCursor(event->position());
+        viewport()->update();
+        return;
+    }
     const Drag drag = m_drag;
     const QRectF viewRect = dragViewRect().intersected(pageRect());
     m_drag = Drag::None;
@@ -544,17 +756,37 @@ void PageView::keyPressEvent(QKeyEvent* event)
             {
                 setSelectedMask(0);
             }
-            else if (m_toolActive)
+            else if (m_selectedElement >= 0)
+            {
+                setSelectedElement(-1);
+            }
+            else if (m_toolActive || m_editActive)
             {
                 setToolActive(false);
+                setEditActive(false);
                 Q_EMIT toolDeactivated();
             }
             event->accept();
             return;
         case Qt::Key_Delete:
         case Qt::Key_Backspace:
-            if (deleteSelectedMask())
+            if (deleteSelectedMask() || deleteSelectedElement())
             {
+                event->accept();
+                return;
+            }
+            break;
+        case Qt::Key_Left:
+        case Qt::Key_Right:
+        case Qt::Key_Up:
+        case Qt::Key_Down:
+            if (m_selectedElement >= 0 && m_drag == Drag::None)
+            {
+                // One point, with Shift ten.
+                const double step = pixelsPerPoint() * m_zoom * (event->modifiers().testFlag(Qt::ShiftModifier) ? 10.0 : 1.0);
+                const int key = event->key();
+                moveSelectedElement(QPointF(key == Qt::Key_Left ? -step : key == Qt::Key_Right ? step : 0.0,
+                                            key == Qt::Key_Up ? -step : key == Qt::Key_Down ? step : 0.0));
                 event->accept();
                 return;
             }
@@ -583,6 +815,36 @@ void PageView::keyPressEvent(QKeyEvent* event)
 
 void PageView::contextMenuEvent(QContextMenuEvent* event)
 {
+    if (m_editActive)
+    {
+        const std::shared_ptr<const PageContent> c = content();
+        const double tolerance = 3.0 / std::max(0.01, pixelsPerPoint() * m_zoom);
+        const QPointF point = userToView().inverted().map(QPointF(event->pos()));
+        const bool onSelected = elementViewRect(m_selectedElement).contains(QPointF(event->pos()));
+        if (!onSelected)
+        {
+            setSelectedElement(c ? c->elementAt(point, tolerance, m_document->pageEdits(m_page)) : -1);
+        }
+        if (m_selectedElement < 0)
+        {
+            return;
+        }
+        QMenu menu(this);
+        const QAction* front = menu.addAction(tr("Bring to front"));
+        const QAction* back = menu.addAction(tr("Send to back"));
+        menu.addSeparator();
+        const QAction* remove = menu.addAction(tr("Delete object"));
+        const QAction* chosen = menu.exec(event->globalPos());
+        if (chosen && chosen == remove)
+        {
+            deleteSelectedElement();
+        }
+        else if (chosen && (chosen == front || chosen == back))
+        {
+            orderSelectedElement(chosen == front);
+        }
+        return;
+    }
     const MaskUid mask = maskAt(event->pos());
     if (!mask)
     {

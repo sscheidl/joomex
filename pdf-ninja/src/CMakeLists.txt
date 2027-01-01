@@ -3,6 +3,8 @@ add_library(pdf_ninja_core STATIC
     core/pagegeometry.h core/pagegeometry.cpp
     core/documentmodel.h core/documentmodel.cpp
     core/pdfengine.h core/pdfengine.cpp
+    core/pagescan.h core/pagescan.cpp
+    core/contentedit.h core/contentedit.cpp
     core/rasterpage.h core/rasterpage.cpp
     core/ocrengine.h core/ocrengine.cpp
     core/ocrlayer.h core/ocrlayer.cpp

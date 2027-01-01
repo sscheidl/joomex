@@ -1,6 +1,8 @@
 # Design: editing text and objects of digital PDFs (PDF Ninja 1.4.0)
 
-Status: **draft; owner's answers to the open questions of 2026-12-16 included (§9).** Nothing of it is implemented. Statements about the engine
+Status: **Phase 1 (objects) implemented on 2027-01-01 with another method than first designed: see §4a and rule R13.
+Phase 2 (text) is not implemented.** Sections 2 to 4 describe the first design, with the page content editor of the
+engine; they stay as the reasons for the change. Statements about the engine
 are from reading the sources of PDF4QT 1.7.1.0 as built by PDF Ninja (`Pdf4QtLibCore`, source archive of
 1.3.0-rc.2); they are **NOT MEASURED** unless marked otherwise. Phase 0 measures them.
 
@@ -93,6 +95,34 @@ Export order on one page: edits first, then masks. A page with edits **and** mas
 version (unchanged redaction path, `renderMaskedPage` on the edited document). A page without edits keeps today's
 path: taken over unchanged, not rewritten.
 
+## 4a. What is built (2027-01-01): the page keeps its bytes
+
+The owner asked for a rule for E14 (a character written back with another code) and for the editing to be built.
+Phase 0 had shown that E1, E2, E7 to E10 and E12 to E15 have one cause: the engine's editor writes *every* object of
+an edited page again from what it understood. Phase 1 does not use that editor (`src/core/contentedit.*`):
+
+* **Reading.** The content streams of the page are split into instructions; each keeps its bytes. The engine runs the
+  same page and reports what each instruction paints (`PaintRecorder`). Both must read the same instructions in the
+  same order, else the page is not editable. An object is one text object (`BT … ET`), one painted path, one image,
+  one shading or one form XObject as a whole. Its area is cut to the clip path.
+* **Deleting** takes the painting instructions of the object out. A path becomes `n`, so a clip path stays.
+* **Moving** deletes at the old place and repeats the object's own bytes there, in `q … Q`, with the graphics state
+  and the clip path that were valid for it, shifted as a whole. A picture moves together with its frame.
+* **Order** is the same, written in front of or behind the whole page.
+* `/Resources` stay (without XObjects that are no longer drawn). No font, colour, code or form is written anew.
+* **Check of every edit:** the edited page is read again and must hold exactly the expected objects at the expected
+  places; else the edit is refused and nothing changes. This takes the place of the visual check of §6.
+* **Model:** `PageEntry::edited` is an immutable version of the page with its edits; undo, copies of pages, view and
+  thumbnails use it. The export puts all edited pages of a file into one copy of it; then redactions, as before.
+
+What this means for the rules: R8, R10 and R11 are not needed (an object filled with a pattern can be deleted and
+ordered, not moved, because a pattern is fixed to the page). R3 is applied as decided. **R9 and R12 are lifted for this
+method** (owner's decision of 2027-01-01, on the condition that the measurement shows no damage): their reason, that
+the engine does not write masks and spot colours back, does not hold where nothing is written anew. MEASURED
+2027-01-01, Poppler at 72 dpi, 29 pages (the fixture of Phase 0 and the editable pages of 7 files of the owner):
+objects taken out and put back at the same place, all at once and one at a time, and objects moved; 171 comparisons,
+0 pixels differ by more than 8 of 255 levels. R9 and R12 stay valid for any use of the engine's editor. R4: tags of untouched objects stay.
+
 ## 5. Rules
 
 * **R1 – only edited pages are rewritten.** Every other page stays byte-for-byte as today.
@@ -117,7 +147,8 @@ path: taken over unchanged, not rewritten.
   `SetText` against the document's font and the cascade, `QRawFont::fontTable("OS/2")`); if the engine's choice of
   substitute font cannot be steered from outside, a small patch of `pdfeditorfallbackfont.cpp`, kept like the
   existing vcpkg patches and listed in the corresponding source.
-* **R9 – pages with a soft mask in the graphics state cannot be edited** (E10; owner's decision of 2027-01-01).
+* **R9 – pages with a soft mask in the graphics state cannot be edited** (E10; owner's decision of 2027-01-01;
+  **lifted the same day for the method of §4a**).
   The engine's editor does not write such a mask back: what it faded out is painted in full, and the engine's own
   rendering does not show the difference (report section 10.8). A page is refused when an `/ExtGState` dictionary
   that can be reached from its resources has an `/SMask` entry other than `/None`. "Reached" means: the resources
@@ -127,7 +158,8 @@ path: taken over unchanged, not rewritten.
   pages of one flyer, report section 10.9) – the rule errs to the safe side. Not part of R9: the `/SMask` of an
   image XObject (the image object is reused as it is) and blend modes (written back; pages with a blend mode and
   without a soft mask came back equal in the measurement). The tool says so on that page, as for R3.
-* **R12 – pages with a spot colour cannot be edited** (E15; owner's decision of 2027-01-01). The engine's editor
+* **R12 – pages with a spot colour cannot be edited** (E15; owner's decision of 2027-01-01; **lifted the same day for
+  the method of §4a**). The engine's editor
   writes every colour as a device colour; a `/Separation` colour came back as another colour, again unseen by the
   engine's own rendering (report section 10.9). A page is refused when a colour space that can be reached from
   its resources is of the family `/Separation` or `/DeviceN` – directly in a `/ColorSpace` dictionary or as the
@@ -138,6 +170,13 @@ path: taken over unchanged, not rewritten.
   space of an image XObject (the image object is reused as it is) and `/ICCBased` spaces (also written as device
   colours; no visible change on the measured pages, print and colour-managed viewers NOT MEASURED – open).
 
+* **R13 – an edit never writes an object again from what was understood of it** (E14; asked for by the owner on
+  2027-01-01). Untouched objects keep their bytes, the edited object is repeated with its own bytes. So a character
+  keeps its code and its width. Text that is used as a clip path, and instructions where they do not belong (in a
+  text object or a path), refuse the page. Phase 2 must keep to it: in a changed text the unchanged characters keep
+  their codes; a new character may use only a code whose glyph and width are known and unambiguous, else the edit is
+  refused. Not built yet.
+
 The numbers R8, R10 and R11 are proposals of the report (tiling patterns, shading patterns, graphics state in text
 that cannot be written back) and not decided. R9 and R12 are applied by the test tool (`PageScan`, report sections 10.10 and 10.11),
 as are R3 and the proposals R10 and R11; nothing of it is in the application. Since the review of 2027-01-01 the
@@ -147,7 +186,7 @@ annotations that belong to a layer. **Open:** E14 (a character written back with
 10.8) has no rule of its own; on the measured files every page with it also had a soft mask, which is no
 guarantee for other files. The independent review of 2027-01-01 (finding A4-H1) names this the first prerequisite of
 Phase 1: an untouched run of text must keep its character codes and advances, and an edited run must not use a code
-whose glyph or width differs. Not designed yet; the owner's decision on a rule is open. The other open points of
+whose glyph or width differs → R13. The other open points of
 that review are listed at the end of report section 10.11.
 
 ## 6. Checks before saving
@@ -181,7 +220,7 @@ In addition to today's checks (re-open, structure, leak check for masked pages, 
 | Phase | Content | Done when |
 |---|---|---|
 | **0 – measurement** | `pdf-ninja-testtool edit-roundtrip <in> <out>`: decompose and rebuild every page **without** edits, apply the visual check, list element counts, builder errors, size change, pages refused by R3; for R7, which substitute font Windows supplies for a few test characters and its `fsType`. Synthetic fixtures (standard font, embedded subset TrueType, vectors, image, form XObject, form fields, optional content, tagged page, tiling pattern). The owner runs it on about 20 everyday PDFs – **letters, forms and worksheets** (owner's answer of 2026-12-16) – on the owner's own computer and reports only the numbers (no file leaves the computer). | Results in `docs/EDITING_PHASE0.md`, **MEASURED**; the owner decides go / no-go. |
-| **1 – objects** | Model, `buildEditedPage`, Edit tool: select, move, order, delete; export and checks; tests. | 1.4.0-rc.1 |
+| **1 – objects (built 2027-01-01, §4a)** | Model, `buildEditedPage`, Edit tool: select, move, order, delete; export and checks; tests. | 1.4.0-rc.1 |
 | **2 – text** | Inline text editor, markup mapping, fallback font; tests. | 1.4.0-rc.2 |
 | 3 – later | New text boxes, resize, optional content (R3). | – |
 

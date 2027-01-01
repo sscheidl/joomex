@@ -1022,6 +1022,47 @@ def make_edit_roundtrip(out: Path, manifest: dict) -> None:
     manifest['edit-roundtrip.pdf'] = {'pages': [{'markers': {}} for _ in bodies], 'secrets': []}
 
 
+def make_edit_objects(out: Path, manifest: dict) -> None:
+    """Editing the objects of a page (rule R13): what an edit must not touch. Page 1: a font whose /Widths differ
+    for two codes of the same character (bullet 0x95, and 0x7F without a width; risk E14), an image inside a clip
+    frame, a drawing inside nested q/cm, text whose state is set in an earlier text object, a tiling pattern, one Q
+    too many at the end. Page 2: the same picture and an invisible text layer. Both pages share their resources."""
+    pdf = PDF()
+    catalog, pages_ref = pdf.reserve(), pdf.reserve()
+    widths = [500] * 224
+    widths[0x95 - 32] = 350
+    widths[0x7F - 32] = 0
+    font = pdf.add(f'<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding /FirstChar 32 /LastChar 255 '
+                   f'/Widths [{" ".join(map(str, widths))}] >>'.encode())
+    pixels = bytes((x * 16 if c == 0 else y * 16 if c == 1 else 128) for y in range(16) for x in range(16) for c in range(3))
+    image = pdf.add(PDF.stream(b'/Type /XObject /Subtype /Image /Width 16 /Height 16 /ColorSpace /DeviceRGB /BitsPerComponent 8', pixels))
+    form = pdf.add(PDF.stream(b'/Type /XObject /Subtype /Form /BBox [0 0 60 40]', b'0 0.4 0 rg 0 0 60 40 re f 1 1 1 rg 10 10 20 20 re f'))
+    pattern = pdf.add(PDF.stream(b'/Type /Pattern /PatternType 1 /PaintType 1 /TilingType 1 /BBox [0 0 10 10] /XStep 10 /YStep 10 /Resources << >>',
+                                 b'0.8 0.4 0 rg 0 0 5 5 re f'))
+    resources = pdf.add(f'<< /Font << /F1 {font} 0 R >> /XObject << /Im1 {image} 0 R /Fm1 {form} 0 R >> /Pattern << /P1 {pattern} 0 R >> >>'.encode())
+    first = (b'0.95 0.95 1 rg 36 36 523 770 re f\n'                                            # 0 background
+             b'BT /F1 14 Tf 0 g 72 760 Td [(\\225 EDIT_BULLET)30 ( one)] TJ ET\n'                # 1 bullet with its own width
+             b'BT 72 740 Td (EDIT_INHERITS) Tj ET\n'                                              # 2 font from object 1
+             b'q 100 500 120 120 re W n q 160 0 0 160 80 480 cm /Im1 Do Q Q\n'                     # 3 image in a clip frame
+             b'q 2 0 0 2 300 500 cm 0.7 0 0 rg q 1 0 0 1 10 10 cm 0 0 40 30 re f Q 0 0 1 RG 3 w 5 5 m 55 45 l S Q\n'   # 4, 5
+             b'q 1 0 0 1 100 400 cm /Fm1 Do Q\n'                                                   # 6 form
+             b'/Pattern cs /P1 scn 300 380 80 60 re f\n'                                           # 7 tiling pattern
+             b'0 0.5 0.5 rg 120 520 200 30 re f\n'                                                 # 8 bar over image and drawing
+             b'Q\nBT /F1 12 Tf 0 g 72 60 Td (EDIT_LAST) Tj ET\n')                                 # 9 after one Q too many
+    second = (b'q 200 0 0 200 100 500 cm /Im1 Do Q BT 3 Tr /F1 12 Tf 100 600 Td (EDIT_HIDDEN_LAYER) Tj ET '
+              b'BT 0 Tr /F1 12 Tf 72 400 Td (EDIT_PAGE_TWO) Tj ET')
+    refs = [pdf.reserve(), pdf.reserve()]
+    for ref, body in zip(refs, (first, second)):
+        half = body.index(b'\n', len(body) // 2) if ref == refs[0] else None
+        parts = [body] if half is None else [body[:half], body[half:]]
+        contents = ' '.join(f'{pdf.add(PDF.stream(b"", part))} 0 R' for part in parts)
+        pdf.set(ref, f'<< /Type /Page /Parent {pages_ref} 0 R /MediaBox [0 0 {A4[0]} {A4[1]}] /Resources {resources} 0 R /Contents [{contents}] >>'.encode())
+    page_tree(pdf, refs, pages_ref)
+    pdf.set(catalog, f'<< /Type /Catalog /Pages {pages_ref} 0 R >>'.encode())
+    (out / 'edit-objects.pdf').write_bytes(pdf.serialize(catalog))
+    manifest['edit-objects.pdf'] = {'pages': [{'markers': {}}, {'markers': {}}], 'secrets': []}
+
+
 def make_signed(out: Path, manifest: dict) -> None:
     """A document with a signature dictionary (/ByteRange); the signature itself is not valid - only for detection."""
     pdf = PDF()
@@ -1063,6 +1104,7 @@ def main() -> int:
     make_signed(out, manifest)
     make_broken(out, manifest)
     make_edit_roundtrip(out, manifest)
+    make_edit_objects(out, manifest)
     make_scans(out, 'scan-60.pdf', 60, ocr=True, manifest=manifest)
     (out / 'fixtures.json').write_text(json.dumps(manifest, indent=1))
     return 0

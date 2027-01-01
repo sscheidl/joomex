@@ -35,7 +35,7 @@ void DocumentModel::resetToSource(SourceId sourceId)
     {
         for (int i = 0; i < int(src->pages.size()); ++i)
         {
-            m_pages.push_back(PageEntry{ newPageUid(), sourceId, i, 0, {} });
+            m_pages.push_back(PageEntry{ newPageUid(), sourceId, i, 0, {}, nullptr });
         }
     }
     // Sources of an earlier document are not needed any more.
@@ -43,6 +43,7 @@ void DocumentModel::resetToSource(SourceId sourceId)
     {
         it = (it->first == sourceId) ? std::next(it) : m_sources.erase(it);
     }
+    m_contents.clear();
     clearHistory();
     m_savedPages = m_pages;
     Q_EMIT changed();
@@ -52,6 +53,7 @@ void DocumentModel::clear()
 {
     m_pages.clear();
     m_sources.clear();
+    m_contents.clear();
     clearHistory();
     m_savedPages.clear();
     Q_EMIT changed();
@@ -279,7 +281,7 @@ std::vector<PageUid> DocumentModel::insertSourcePages(SourceId sourceId, int ins
     std::vector<PageEntry> inserted;
     for (int i = 0; i < int(src->pages.size()); ++i)
     {
-        inserted.push_back(PageEntry{ newPageUid(), sourceId, i, 0, {} });
+        inserted.push_back(PageEntry{ newPageUid(), sourceId, i, 0, {}, nullptr });
         created.push_back(inserted.back().uid);
     }
     m_pages.insert(m_pages.begin() + insertBefore, inserted.begin(), inserted.end());
@@ -350,6 +352,103 @@ bool DocumentModel::removeMask(PageUid uid, MaskUid maskId)
     p->masks.erase(it);
     commit(tr("Remove redaction"), std::move(before));
     return true;
+}
+
+std::shared_ptr<const PageContent> DocumentModel::pageContent(PageUid uid) const
+{
+    const PageEntry* entry = page(uid);
+    const SourceDocument* src = entry ? source(entry->source) : nullptr;
+    if (!src || !src->document)
+    {
+        return nullptr;
+    }
+    const auto found = std::find_if(m_contents.begin(), m_contents.end(), [entry](const CachedContent& c)
+                                    { return c.source == entry->source && c.page == entry->sourcePage; });
+    if (found != m_contents.end())
+    {
+        std::rotate(found, std::next(found), m_contents.end());
+        return m_contents.back().content;
+    }
+    if (m_contents.size() >= 8)
+    {
+        m_contents.erase(m_contents.begin());
+    }
+    m_contents.push_back({ entry->source, entry->sourcePage, readPageContent(*src->document, entry->sourcePage) });
+    return m_contents.back().content;
+}
+
+PageEdits DocumentModel::pageEdits(PageUid uid) const
+{
+    const PageEntry* entry = page(uid);
+    return entry && entry->edited ? entry->edited->edits : PageEdits();
+}
+
+int DocumentModel::editedPageCount() const
+{
+    return int(std::count_if(m_pages.begin(), m_pages.end(), [](const PageEntry& p) { return p.edited != nullptr; }));
+}
+
+bool DocumentModel::applyEdits(PageUid uid, PageEdits edits, const QString& text, QString* error)
+{
+    const std::shared_ptr<const PageContent> content = pageContent(uid);
+    PageEntry* entry = mutablePage(uid);
+    if (!entry || !content)
+    {
+        return false;
+    }
+    std::erase_if(edits, [](const auto& item) { return item.second.isNothing(); });
+    if (edits == pageEdits(uid))
+    {
+        return false;
+    }
+    std::shared_ptr<const EditedPage> edited;
+    if (!edits.empty())
+    {
+        QString reason;
+        edited = buildEditedPage(*source(entry->source)->document, entry->sourcePage, *content, std::move(edits), &reason);
+        if (!edited)
+        {
+            if (error)
+            {
+                *error = reason;
+            }
+            return false;
+        }
+    }
+    std::vector<PageEntry> before = m_pages;
+    entry->edited = std::move(edited);
+    commit(text, std::move(before));
+    return true;
+}
+
+bool DocumentModel::moveElement(PageUid uid, int element, const QPointF& offset, QString* error)
+{
+    PageEdits edits = pageEdits(uid);
+    edits[element].offset += offset;
+    return applyEdits(uid, std::move(edits), tr("Move object"), error);
+}
+
+bool DocumentModel::deleteElement(PageUid uid, int element, QString* error)
+{
+    PageEdits edits = pageEdits(uid);
+    edits[element] = ElementEdit{ true, QPointF(), 0 };
+    return applyEdits(uid, std::move(edits), tr("Delete object"), error);
+}
+
+bool DocumentModel::orderElement(PageUid uid, int element, bool toFront, QString* error)
+{
+    PageEdits edits = pageEdits(uid);
+    int layer = 0;
+    for (const auto& item : edits)
+    {
+        layer = toFront ? std::max(layer, item.second.layer) : std::min(layer, item.second.layer);
+    }
+    if (layer != 0 && edits[element].layer == layer)
+    {
+        return false;   // it is there already
+    }
+    edits[element].layer = layer + (toFront ? 1 : -1);
+    return applyEdits(uid, std::move(edits), toFront ? tr("Bring to front") : tr("Send to back"), error);
 }
 
 QString DocumentModel::undoText() const

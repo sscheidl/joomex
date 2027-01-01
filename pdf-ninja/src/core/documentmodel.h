@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 #pragma once
 
+#include "contentedit.h"
 #include "pagegeometry.h"
 
 #include <QObject>
@@ -59,6 +60,7 @@ struct PageEntry
     int sourcePage = -1;     ///< Page index in the source document
     int userQuarter = 0;     ///< Rotation chosen by the user, clockwise quarter turns, added to /Rotate
     std::vector<Mask> masks;
+    std::shared_ptr<const EditedPage> edited;   ///< null: the page is as in the source
 
     bool operator==(const PageEntry&) const = default;
 };
@@ -113,6 +115,17 @@ public:
     bool setMaskRect(PageUid page, MaskUid mask, const QRectF& userRect);
     bool removeMask(PageUid page, MaskUid mask);
 
+    // ---- objects of a page (docs/EDITING_DESIGN.md) ----
+    /// The unedited content of the page with its objects; read once and kept for the last pages. Null: no such page.
+    std::shared_ptr<const PageContent> pageContent(PageUid page) const;
+    /// The edits of the page (empty when it is not edited).
+    PageEdits pageEdits(PageUid page) const;
+    int editedPageCount() const;
+    /// Each call is one undo step. False when nothing changed; \p error then says why, if there is a reason.
+    bool moveElement(PageUid page, int element, const QPointF& offset, QString* error = nullptr);
+    bool deleteElement(PageUid page, int element, QString* error = nullptr);
+    bool orderElement(PageUid page, int element, bool toFront, QString* error = nullptr);
+
     // ---- history ----
     bool canUndo() const { return m_undoPosition > 0; }
     bool canRedo() const { return m_undoPosition < m_history.size(); }
@@ -143,6 +156,15 @@ private:
     PageUid newPageUid() { return ++m_lastPageUid; }
     MaskUid newMaskUid() { return ++m_lastMaskUid; }
     PageEntry* mutablePage(PageUid uid);
+    bool applyEdits(PageUid page, PageEdits edits, const QString& text, QString* error);
+
+    struct CachedContent
+    {
+        SourceId source;
+        int page;
+        std::shared_ptr<const PageContent> content;
+    };
+    mutable std::vector<CachedContent> m_contents;   ///< most recently used last
 
     std::map<SourceId, SourceDocument> m_sources;
     std::vector<PageEntry> m_pages;

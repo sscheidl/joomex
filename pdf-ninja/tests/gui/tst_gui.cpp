@@ -265,6 +265,97 @@ private slots:
         QVERIFY(!view->toolActive());
     }
 
+    /// Editing objects (docs/EDITING_DESIGN.md): select with the mouse and the keyboard, move, order, delete, undo; the
+    /// saved file holds the edit; a page that cannot be edited says why.
+    void objectToolMovesOrdersAndDeletes()
+    {
+        QTemporaryDir dir;
+        const QString path = dir.filePath("objects.pdf");
+        QVERIFY(QFile::copy(fixture("edit-objects.pdf"), path));
+        MainWindow w;
+        w.resize(1100, 800);
+        w.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&w));
+        QVERIFY(w.openFile(path));
+        DocumentModel* doc = w.document();
+        PageView* view = w.pageView();
+        view->setZoomMode(PageView::ZoomMode::FitPage);
+        const PageUid page = view->page();
+        const auto content = doc->pageContent(page);
+        QVERIFY(content && content->isEditable());
+        const auto at = [view](const QPointF& user)
+        {
+            const double scale = view->zoom() * view->logicalDpiX() / 72.0;
+            const double left = std::round((view->viewport()->width() - 595.28 * scale) / 2.0);
+            return QPoint(qRound(left + user.x() * scale), qRound(16.0 + (841.89 - user.y()) * scale));
+        };
+
+        view->setToolActive(true);
+        view->setToolActive(false);
+        view->setEditActive(true);
+        view->setFocus();
+        // Drag the picture (object 3) 90 points to the right and 150 down.
+        const QPointF start(160, 600);
+        drag(view->viewport(), at(start), at(start + QPointF(90, -150)));
+        QCOMPARE(view->selectedElement(), 3);
+        QCOMPARE(doc->pageEdits(page).size(), size_t(1));
+        const QPointF offset = doc->pageEdits(page).at(3).offset;
+        QVERIFY2(std::abs(offset.x() - 90) < 2.0 && std::abs(offset.y() + 150) < 2.0, qPrintable(QStringLiteral("%1 %2").arg(offset.x()).arg(offset.y())));
+        QCOMPARE(doc->editedPageCount(), 1);
+        QVERIFY(doc->isModified());
+        // Arrow keys: one point, with Shift ten; every step can be undone.
+        QTest::keyClick(view, Qt::Key_Right, Qt::ShiftModifier);
+        QVERIFY(std::abs(doc->pageEdits(page).at(3).offset.x() - offset.x() - 10) < 0.01);
+        QVERIFY(doc->undo());
+        QCOMPARE(doc->pageEdits(page).at(3).offset, offset);
+        QVERIFY(view->orderSelectedElement(true));
+        QCOMPARE(doc->pageEdits(page).at(3).layer, 1);
+        QVERIFY(!view->orderSelectedElement(true));   // it is in front already
+        // Tab goes to the next object; Delete deletes it; undo brings it back.
+        QTest::keyClick(view, Qt::Key_Tab);
+        QCOMPARE(view->selectedElement(), 4);
+        QTest::keyClick(view, Qt::Key_Delete);
+        QVERIFY(doc->pageEdits(page).at(4).deleted);
+        QCOMPARE(view->selectedElement(), -1);
+        QVERIFY(doc->undo());
+        QVERIFY(!doc->pageEdits(page).count(4));
+        // The pattern-filled object stays where it is, and the window says so.
+        QSignalSpy messages(view, &PageView::messageRequested);
+        drag(view->viewport(), at({ 340, 410 }), at({ 360, 400 }));
+        QCOMPARE(view->selectedElement(), 7);
+        QCOMPARE(messages.count(), 1);
+        QVERIFY(!doc->pageEdits(page).count(7));
+        // Undo to the start leaves an unmodified document.
+        while (doc->canUndo())
+        {
+            QVERIFY(doc->undo());
+        }
+        QCOMPARE(doc->editedPageCount(), 0);
+        QVERIFY(!doc->isModified());
+
+        // Delete a text and save over the file.
+        QVERIFY(doc->deleteElement(page, 1));
+        QVERIFY(w.saveDocument(false, false));
+        const LoadResult written = loadPdfFile(path, [](QString*) { return false; });
+        QCOMPARE(written.status, LoadResult::Status::Ok);
+        PageDrawContext context(written.source.document);
+        QVERIFY(!context.extractText(0).contains(QStringLiteral("EDIT_BULLET")));
+        QVERIFY(context.extractText(0).contains(QStringLiteral("EDIT_INHERITS")));
+
+        // A page with layers: a message instead of objects.
+        QVERIFY(w.openFile(fixture("edit-roundtrip.pdf")));
+        view->setPage(doc->pages()[3].uid);
+        messages.clear();
+        view->setEditActive(false);
+        view->setEditActive(true);
+        QCOMPARE(messages.count(), 1);
+        view->setFocus();
+        QSignalSpy deactivated(view, &PageView::toolDeactivated);
+        QTest::keyClick(view, Qt::Key_Escape);
+        QCOMPARE(deactivated.count(), 1);
+        QVERIFY(!view->editActive());
+    }
+
     void masksAreShownWhiteAndFollowRotation()
     {
         auto w = open("geometry.pdf");
@@ -667,7 +758,7 @@ private slots:
         }
         QCOMPARE(order, (QStringList{ QStringLiteral("Open"), QStringLiteral("Save as"), QStringLiteral("Insert pages"),
                                       QStringLiteral("Rotate pages left"), QStringLiteral("Rotate pages right"),
-                                      QStringLiteral("Redact"), QStringLiteral("OCR"), QStringLiteral("Zoom out"),
+                                      QStringLiteral("Objects"), QStringLiteral("Redact"), QStringLiteral("OCR"), QStringLiteral("Zoom out"),
                                       QStringLiteral("Zoom in"), QStringLiteral("Language") }));
         auto* ocr = w->findChild<QToolButton*>(QStringLiteral("ocrButton"));
         QVERIFY(ocr && ocr->menu() && ocr->menu()->actions().size() == 3);

@@ -34,6 +34,13 @@ public:
     bool toolActive() const { return m_toolActive; }
     void setToolActive(bool active);
 
+    /// The tool for the objects of the page: select, move, order, delete. Excludes the redaction tool.
+    bool editActive() const { return m_editActive; }
+    void setEditActive(bool active);
+    int selectedElement() const { return m_selectedElement; }   ///< index in PageContent::elements; -1: none
+    bool deleteSelectedElement();
+    bool orderSelectedElement(bool toFront);
+
     double zoom() const { return m_zoom; }   ///< 1.0 = 100 % (physical size on the screen)
     void setZoom(double zoom);
     void setZoomMode(ZoomMode mode);
@@ -50,6 +57,8 @@ Q_SIGNALS:
     void nextPageRequested();
     void previousPageRequested();
     void selectedMaskChanged(pdfninja::MaskUid mask);
+    void selectedElementChanged(int element);
+    void messageRequested(const QString& text);   ///< for the status bar
 
 protected:
     void paintEvent(QPaintEvent* event) override;
@@ -63,6 +72,7 @@ protected:
     void scrollContentsBy(int dx, int dy) override;
     void focusOutEvent(QFocusEvent* event) override;
     void focusInEvent(QFocusEvent* event) override;
+    bool focusNextPrevChild(bool next) override;
 
 private:
     enum class Drag
@@ -70,7 +80,8 @@ private:
         None,
         Create,
         Move,
-        Resize
+        Resize,
+        MoveElement
     };
 
     const PageEntry* entry() const;
@@ -89,11 +100,21 @@ private:
     QRectF dragViewRect() const;
     void updateCursor(const QPointF& pos);
     void cancelDrag();
+    std::shared_ptr<const PageContent> content() const;   ///< null unless the page can be edited
+    QRectF elementViewRect(int element) const;
+    void setSelectedElement(int element);
+    bool moveSelectedElement(const QPointF& viewDelta);
+    void reportEdit(bool done, const QString& error);
+    void explainPage();                                   ///< says so when the page cannot be edited
 
     DocumentModel* m_document;
     RenderService* m_renderer;
     PageUid m_page = 0;
     bool m_toolActive = false;
+    bool m_editActive = false;
+    int m_selectedElement = -1;
+    int m_hoveredElement = -1;
+    bool m_keptByPress = false;
     double m_zoom = 1.0;
     ZoomMode m_zoomMode = ZoomMode::FitWidth;
     MaskUid m_selectedMask = 0;
