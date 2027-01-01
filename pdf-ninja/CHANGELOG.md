@@ -1,5 +1,44 @@
 # Changelog
 
+## 1.3.1 – 2027-01-01
+
+Corrections to saving over the opened file, after the independent review of 1.3.0 (Codex, 2027-01-01, report in
+pull request #86; findings A1-H1, A1-H2 and A1-M1). Requested by the owner on 2027-01-01.
+
+* **A version written by another program is not overwritten (A1-H1).** 1.3.0 remembered only the name of the opened
+  file: when another program wrote a newer version into it, or replaced it, while it was open in PDF Ninja, *Save*
+  (Ctrl+S) overwrote that version without a warning. Now every opened file is bound to its content (size and
+  SHA-256 of the bytes that were read). *Save* replaces the file only while it still holds these bytes, checked
+  before the work starts and again right before the new file is moved into place. Otherwise the file is kept, a
+  message says so, and *Save as* is offered for the work. *Save as* over another existing file replaces it only
+  while it still holds what it held at the confirmation. A file whose identity cannot be read is no longer taken
+  for "the same file" on that ground alone. Not closed: between the last check and the move, which follows at once,
+  Windows offers no way to keep another program from writing.
+* **A replaced file keeps its access rights (A1-H2).** 1.3.0 put a new file with the rights of the folder in the
+  place of the old one; rights set on the file itself were lost (a file readable by fewer people than its folder
+  became readable by all of them). Now the access control list of the old file is compared with that of the new
+  one. In the usual case both have the rights of the folder and nothing is done. Otherwise the list is written to
+  the new file and read back; when that is not possible, nothing is replaced and the message asks for another name.
+  Drives without access rights (FAT, exFAT) are left out. The owner of the file is not carried over: the new file
+  belongs to the user who saves.
+* **A saved file that cannot be read back (A1-M1).** 1.3.0 went on with the pages in the window as if they were the
+  saved file; undo, the clipboard and the masks then referred to content that was no longer on the disk, and after
+  *Save as* the window still pointed to the earlier file. Now PDF Ninja tries three times, then closes the document
+  and says that the file was saved and must be opened again. Nothing is lost: the work is in the saved file.
+* Tests: unit tests for the content revision and for the access rights (a file with an entry of its own, one
+  protected from inheritance, one moved from a folder with other rights; with the correction switched off the test
+  fails, the entry of its own is lost); interface tests for a file changed by another program (kept; *Save as*
+  writes the work elsewhere) and for a failed reload (both fail with the corrections switched off); export test
+  S03 for a target with other content than confirmed. Local run on Windows 11 on 2027-01-01: unit, interface and
+  translation tests 5 of 5, export tests 43 of 43.
+* Not tested: network drives, drives of other file systems (FAT, exFAT, NAS), files of other users. There the
+  carrying over of access rights can refuse a save that 1.3.0 carried out; *Save as* under another name is not
+  affected.
+* Not corrected in this version (further findings of the review): replacing a file that has a second name (hard
+  link), repeated Delete in the page list, the wider exemption of two metadata entries in the leak check, and the
+  checks of the release workflow.
+* Version 1.3.1 in the Windows workflow (owner's release decision of 2027-01-01).
+
 ## 1.3.0 – 2026-12-16
 
 Release of the test builds 1.3.0-rc.1 and rc.2 (details below), requested by the owner on 2026-12-16:

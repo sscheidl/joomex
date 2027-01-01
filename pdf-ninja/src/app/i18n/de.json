@@ -238,5 +238,15 @@
  "C&lose": "Sch&ließen",
  "Close the document without saving": "Dokument schließen, ohne zu speichern",
  "Document closed without saving.": "Dokument ohne Speichern geschlossen.",
- "\"%1\" was opened or inserted in this session and is not overwritten. Only the file of the current document can be replaced. Please choose another name.": "„%1“ wurde in dieser Sitzung geöffnet oder eingefügt und wird nicht überschrieben. Nur die Datei des aktuellen Dokuments kann ersetzt werden. Bitte wählen Sie einen anderen Namen."
+ "\"%1\" was opened or inserted in this session and is not overwritten. Only the file of the current document can be replaced. Please choose another name.": "„%1“ wurde in dieser Sitzung geöffnet oder eingefügt und wird nicht überschrieben. Nur die Datei des aktuellen Dokuments kann ersetzt werden. Bitte wählen Sie einen anderen Namen.",
+ "\"%1\" cannot be read, so it cannot be compared with what is replaced (it may be open in another program). It was not changed. Please choose another name.": "„%1“ lässt sich nicht lesen und deshalb nicht mit dem vergleichen, was ersetzt würde (vielleicht in einem anderen Programm geöffnet). Die Datei wurde nicht verändert. Bitte einen anderen Namen wählen.",
+ "\"%1\" has access rights of its own, and they could not be given to the new file. It was not replaced, so that its protection is kept. Please save under another name.": "„%1“ hat eigene Zugriffsrechte, und sie ließen sich nicht auf die neue Datei übertragen. Die Datei wurde nicht ersetzt, damit ihr Schutz erhalten bleibt. Bitte unter einem anderen Namen speichern.",
+ "\"%1\" no longer holds what was opened here: another program changed, replaced or removed it. It is not overwritten, so that the other version is kept. Your work is unchanged; you can save it under another name.": "„%1“ enthält nicht mehr, was hier geöffnet wurde: Ein anderes Programm hat die Datei geändert, ersetzt oder entfernt. Sie wird nicht überschrieben, damit die andere Fassung erhalten bleibt. Ihre Arbeit ist unverändert; Sie können sie unter einem anderen Namen speichern.",
+ "\"%1\" was saved, but it could not be read again, so the document was closed. Please open the file again.\n\n%2": "„%1“ wurde gespeichert, ließ sich aber nicht wieder einlesen; das Dokument wurde deshalb geschlossen. Bitte die Datei erneut öffnen.\n\n%2",
+ "File was changed": "Datei wurde geändert",
+ "Save as …": "Speichern unter …",
+ "Saved, but not shown": "Gespeichert, aber nicht angezeigt",
+ "The target file cannot be read, so it cannot be compared with the opened document (it may be open in another program). It was not changed.": "Die Zieldatei lässt sich nicht lesen und deshalb nicht mit dem geöffneten Dokument vergleichen (vielleicht in einem anderen Programm geöffnet). Sie wurde nicht verändert.",
+ "The target file was changed or replaced by another program. It was not overwritten, so that the other version is kept.": "Die Zieldatei wurde von einem anderen Programm geändert oder ersetzt. Sie wurde nicht überschrieben, damit die andere Fassung erhalten bleibt.",
+ "The target file was removed or renamed by another program. Nothing was written; please save again.": "Die Zieldatei wurde von einem anderen Programm entfernt oder umbenannt. Es wurde nichts geschrieben; bitte erneut speichern."
 }

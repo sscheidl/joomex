@@ -12,6 +12,7 @@
 //             "pages": [ { "source": 0, "page": 0, "rotate": 1, "masks": [[x0, y0, x1, y1], ...] }, ... ],
 //             "acceptShared": false, "overwrite": false, "ocr": false, "minDpi": 300, "maxDpi": 600,
 //             "protected": ["original.pdf", ...], "replaceable": "own-output.pdf",
+//             "targetRevision": "<size>:<sha-256>",     (with overwrite: replace the target only with this content)
 //             "ocrForce": [0, ...],                     (pages to recognize although they have text of their own)
 //             "ocrProfile": "standard" | "science",     (recognition profile, default standard)
 //             "ocrReplaceOwn": false,                   (recognize pages with a current PDF Ninja layer again)
@@ -128,6 +129,7 @@ static bool readJob(const QString& path, ExportJob* job, ExportOptions* options,
     }
     options->acceptSharedResources = root.value("acceptShared").toBool(false);
     options->allowOverwrite = root.value("overwrite").toBool(false);
+    options->confirmedTargetRevision = root.value("targetRevision").toString();
     for (const QJsonValue& value : root.value("protected").toArray())
     {
         options->protectedPaths << QFileInfo(value.toString()).absoluteFilePath();
@@ -311,6 +313,7 @@ int main(int argc, char* argv[])
         }
         out() << QJsonDocument(QJsonObject{ { "ok", result.ok },
                                             { "error", result.error },
+                                            { "targetChanged", result.targetChanged },
                                             { "warnings", QJsonArray::fromStringList(result.warnings) },
                                             { "pages", result.statistics.pages },
                                             { "rasterized", result.statistics.rasterizedPages },

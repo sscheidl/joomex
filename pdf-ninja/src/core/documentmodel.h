@@ -32,6 +32,9 @@ struct SourceDocument
     SourceId id = -1;
     QString filePath;
     QString displayName;
+    /// contentRevision() of the bytes this document was read from. Save replaces the file only while it still holds
+    /// these bytes (review of 2027-01-01, A1-H1).
+    QString revision;
     std::shared_ptr<const pdf::PDFDocument> document;
     std::vector<PageGeometry> pages;
     bool encrypted = false;

@@ -68,6 +68,8 @@ public:
         std::optional<bool> recognizeSkippedPages;
         /// With saveTarget: the answer of the question for the recognition profile (default: Standard, keep layers).
         std::optional<OcrSettings> ocrSettings;
+        /// The saved file cannot be read back after a save, as if another program held it locked.
+        bool failReloadAfterSave = false;
     };
     void setTestHooks(const TestHooks& hooks) { m_testHooks = hooks; }
     /// The same as the menu commands Save (writes over the document's file), Save as (\p askForName) and Save as
@@ -103,7 +105,11 @@ private:
     void updateTitle();
 
     bool maybeSave();
-    bool loadIntoDocument(const QString& path, bool replace, int insertRow, std::vector<PageUid>* inserted);
+    /// \p error: when given, a file that cannot be opened is reported there instead of in a message box.
+    bool loadIntoDocument(const QString& path, bool replace, int insertRow, std::vector<PageUid>* inserted,
+                          QString* error = nullptr);
+    /// Removes the document from the window: pages, history, clipboard, rendered pages, name.
+    void discardDocument();
     void openWithDialog();
     void insertWithDialog();
     void insertFiles(const QStringList& paths, int row);
@@ -128,6 +134,9 @@ private:
     QToolButton* m_zoomButton = nullptr;
 
     QString m_currentPath;      ///< file shown (opened or last saved); Save writes over it
+    /// contentRevision() of the bytes the document shown was read from (on opening, and again after every save).
+    /// Save replaces the file only while it still holds these bytes (review of 2027-01-01, A1-H1).
+    QString m_currentRevision;
     QStringList m_originals;    ///< every file opened or inserted in this session; not overwritten unless current
     bool m_busy = false;
     TestHooks m_testHooks;

@@ -72,6 +72,12 @@ struct ExportOptions
     /// fileIdentity() of the target when the user confirmed replacing it (empty: the target did not exist). Checked
     /// again as the last step before the move; a changed or replaced target is not overwritten (review A1-H1).
     QString confirmedTargetIdentity;
+    /// contentRevision() of the bytes the user takes the target to hold: for Save over the document's own file the
+    /// bytes it was read from, for a file chosen in Save as its content at that moment. When set, the target is
+    /// replaced only while it still holds these bytes; checked before the export starts and again as the last step
+    /// before the move (review of 2027-01-01, A1-H1). Between that last check and the move, which follows at once,
+    /// Windows offers no way to keep another program from writing.
+    QString confirmedTargetRevision;
     /// Called (from the worker thread) at the commit point, right before the file is moved into place; from here on
     /// cancelling has no effect (review A1-M1). The interface removes its cancel button.
     std::function<void()> commitStarted;
@@ -99,6 +105,9 @@ struct ExportResult
 {
     bool ok = false;
     bool cancelled = false;
+    /// Not saved because the target no longer holds the bytes of ExportOptions::confirmedTargetRevision: another
+    /// program changed or replaced it. The target was not touched.
+    bool targetChanged = false;
     QString error;
     QStringList warnings;
     ExportStatistics statistics;

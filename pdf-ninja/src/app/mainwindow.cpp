@@ -39,6 +39,7 @@
 #include <QSplitter>
 #include <QStatusBar>
 #include <QTextBrowser>
+#include <QThread>
 #include <QToolBar>
 #include <QToolButton>
 #include <QHBoxLayout>
@@ -539,7 +540,8 @@ static QString askPassword(QWidget* parent, const QString& fileName, QString* pa
     return ok ? QStringLiteral("ok") : QString();
 }
 
-bool MainWindow::loadIntoDocument(const QString& path, bool replace, int insertRow, std::vector<PageUid>* inserted)
+bool MainWindow::loadIntoDocument(const QString& path, bool replace, int insertRow, std::vector<PageUid>* inserted,
+                                  QString* error)
 {
     QApplication::setOverrideCursor(Qt::WaitCursor);
     const QString fileName = QFileInfo(path).fileName();
@@ -558,14 +560,23 @@ bool MainWindow::loadIntoDocument(const QString& path, bool replace, int insertR
     }
     if (result.status != LoadResult::Status::Ok)
     {
-        QMessageBox::critical(this, tr("Cannot open file"),
-                              tr("\"%1\" could not be opened.\n\n%2").arg(fileName, result.errorMessage));
+        if (error)
+        {
+            *error = result.errorMessage;
+        }
+        else
+        {
+            QMessageBox::critical(this, tr("Cannot open file"),
+                                  tr("\"%1\" could not be opened.\n\n%2").arg(fileName, result.errorMessage));
+        }
         return false;
     }
     const bool encrypted = result.source.encrypted;
+    const QString revision = result.source.revision;
     const SourceId id = m_document.addSource(std::move(result.source));
     if (replace)
     {
+        m_currentRevision = revision;
         m_renderer.clear();
         m_document.resetToSource(id);
         m_renderer.setSources(m_document.sources());
@@ -1103,6 +1114,23 @@ bool MainWindow::exportOnce(bool askForName, bool searchable, const QList<int>& 
     {
         options.replaceableOutput = m_currentPath;
     }
+    if (targetExisted)
+    {
+        // The content the user takes the target to hold (review of 2027-01-01, A1-H1). The document's own file: the
+        // bytes it was read from, so a version another program wrote since then is not overwritten. Another file
+        // chosen in Save as: what it holds now, at the confirmation.
+        QApplication::setOverrideCursor(Qt::WaitCursor);
+        options.confirmedTargetRevision = replacingCurrent ? m_currentRevision : fileRevision(target);
+        QApplication::restoreOverrideCursor();
+        if (options.confirmedTargetRevision.isEmpty())
+        {
+            QMessageBox::warning(this, tr("Cannot save"),
+                                 tr("\"%1\" cannot be read, so it cannot be compared with what is replaced (it may be "
+                                    "open in another program). It was not changed. Please choose another name.")
+                                     .arg(QFileInfo(absolute).fileName()));
+            return false;
+        }
+    }
 
     auto cancel = std::make_shared<std::atomic_bool>(false);
     QProgressDialog progress(tr("Saving …"), tr("Cancel"), 0, 0, this);
@@ -1151,6 +1179,20 @@ bool MainWindow::exportOnce(bool askForName, bool searchable, const QList<int>& 
     m_busy = false;
     updateActions();
 
+    if (!result.ok && result.targetChanged && replacingCurrent)
+    {
+        // Another program wrote a newer version of the document's file, or replaced it. It is kept; the work can be
+        // saved under another name (review of 2027-01-01, A1-H1).
+        QMessageBox box(QMessageBox::Warning, tr("File was changed"),
+                        tr("\"%1\" no longer holds what was opened here: another program changed, replaced or removed "
+                           "it. It is not overwritten, so that the other version is kept. Your work is unchanged; you "
+                           "can save it under another name.").arg(QFileInfo(absolute).fileName()),
+                        QMessageBox::Cancel, this);
+        QPushButton* saveAs = box.addButton(tr("Save as …"), QMessageBox::AcceptRole);
+        box.setDefaultButton(saveAs);
+        box.exec();
+        return box.clickedButton() == saveAs && exportOnce(true, searchable, ocrForcePages, reloaded);
+    }
     if (!result.ok)
     {
         if (!result.cancelled)
@@ -1168,10 +1210,25 @@ bool MainWindow::exportOnce(bool askForName, bool searchable, const QList<int>& 
     // The saved file becomes the current document; the history starts again (removed content cannot be restored
     // into the new file).
     const int row = std::max(0, m_document.indexOf(m_view->page()));
-    if (!loadIntoDocument(target, true, 0, nullptr))
+    QString reloadError;
+    bool shown = false;
+    for (int attempt = 0; attempt < 3 && !shown; ++attempt)
     {
-        m_document.markSaved();
-        updateTitle();
+        if (attempt > 0)
+        {
+            QThread::msleep(300);   // a virus scanner or a sync program can hold a new file for a moment
+        }
+        shown = !m_testHooks.failReloadAfterSave && loadIntoDocument(target, true, 0, nullptr, &reloadError);
+    }
+    if (!shown)
+    {
+        // The file is written and checked, but the window cannot show it. Going on with the old pages would offer
+        // undo, the clipboard and masks for content that is no longer in the file (review of 2027-01-01, A1-M1), so
+        // the document is closed; nothing is lost, the work is in the saved file.
+        discardDocument();
+        QMessageBox::warning(this, tr("Saved, but not shown"),
+                             tr("\"%1\" was saved, but it could not be read again, so the document was closed. Please "
+                                "open the file again.\n\n%2").arg(QFileInfo(target).fileName(), reloadError));
         return true;
     }
     m_currentPath = QFileInfo(target).absoluteFilePath();
@@ -1319,16 +1376,22 @@ void MainWindow::closeDocument()
     {
         return;
     }
+    discardDocument();
+    statusBar()->showMessage(tr("Document closed without saving."), 5000);
+}
+
+void MainWindow::discardDocument()
+{
     m_anonymize->setChecked(false);
     m_pageClipboard.clear();
     m_renderer.clear();
     m_document.clear();
     m_view->setPage(0);
     m_currentPath.clear();
+    m_currentRevision.clear();
     updateTitle();
     updateActions();
     updateStatus();
-    statusBar()->showMessage(tr("Document closed without saving."), 5000);
 }
 
 void MainWindow::showThumbnailMenu(const QPoint& globalPos)
