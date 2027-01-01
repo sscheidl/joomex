@@ -855,7 +855,11 @@ def make_edit_roundtrip(out: Path, manifest: dict) -> None:
     inside the text object (risk E12); 13: the other parameters of the graphics state changed inside a text object
     (dash pattern, cap, join, miter limit, alpha; risk E12); 14: a drawing as a form XObject under a matrix with the
     small shear Word writes, with thin horizontal and vertical strokes (risk E13); 15: a rendering intent changed
-    inside a text object, which the editor cannot write back (proposed rule R11: refused)."""
+    inside a text object, which the editor cannot write back (proposed rule R11: refused); 16: a shape painted under a
+    luminosity soft mask of the graphics state (risk E10, rule R9: refused); 17: a shape in a /Separation colour
+    (risk E15, rule R12: refused); 18: the soft mask only in the resources of a form XObject (R9: refused); 19: a
+    /DeviceN space only as the base of an /Indexed space (R12: refused); 20: what the two rules leave alone - an image
+    with a soft mask of its own, a graphics state with /SMask /None and a blend mode."""
     pdf = PDF()
     catalog, pages_ref = pdf.reserve(), pdf.reserve()
     font = helvetica(pdf)
@@ -881,6 +885,23 @@ def make_edit_roundtrip(out: Path, manifest: dict) -> None:
                                  + b''.join(b'%.3f 10 m %.3f 190 l S\n' % (x, x) for x in
                                             (40.131, 71.373, 102.617, 133.851, 165.099, 196.337, 227.583))))
     layer = pdf.add(b'<< /Type /OCG /Name (EDIT_HIDDEN_LAYER) >>')
+    mask_group = pdf.add(PDF.stream(b'/Type /XObject /Subtype /Form /BBox [0 0 595 842] /Group << /S /Transparency /CS /DeviceGray >>',
+                                    b'0.25 g 0 0 595 842 re f 1 g 150 350 200 100 re f'))
+    masked = pdf.add(f'<< /Type /ExtGState /SMask << /Type /Mask /S /Luminosity /G {mask_group} 0 R >> >>'.encode())
+    masked_form = pdf.add(PDF.stream(f'/Type /XObject /Subtype /Form /BBox [0 0 300 200] /Resources << /ExtGState << /GM {masked} 0 R >> >>'.encode(),
+                                     b'/GM gs 1 0 0 rg 0 0 300 200 re f'))
+    # A spot colour the way layout programs write it: the alternate space is /Lab, the tint transform a sampled function.
+    lab_tint = pdf.add(PDF.stream(b'/FunctionType 0 /Domain [0 1] /Range [0 100 -128 127 -128 127] /Size [2] /BitsPerSample 8',
+                                  bytes((255, 128, 128, 217, 88, 178))))
+    spot = pdf.add(f'[/Separation /NinjaSpot [/Lab << /WhitePoint [0.9637 1 0.8241] /Range [-128 127 -128 127] >>] {lab_tint} 0 R]'.encode())
+    tint = pdf.add(PDF.stream(b'/FunctionType 4 /Domain [0 1 0 1] /Range [0 1 0 1 0 1]', b'{ exch pop dup dup }'))
+    indexed_spot = pdf.add(f'[/Indexed [/DeviceN [/NinjaA /NinjaB] /DeviceRGB {tint} 0 R] 1 <00FFFF00>]'.encode())
+    alpha = pdf.add(PDF.stream(b'/Type /XObject /Subtype /Image /Width 16 /Height 16 /ColorSpace /DeviceGray /BitsPerComponent 8',
+                               bytes((x * 16) % 256 for y in range(16) for x in range(16))))
+    faded_image = pdf.add(PDF.stream(f'/Type /XObject /Subtype /Image /Width 16 /Height 16 /ColorSpace /DeviceRGB /BitsPerComponent 8 '
+                                     f'/SMask {alpha} 0 R'.encode(), pixels))
+    unmasked = pdf.add(b'<< /Type /ExtGState /SMask /None >>')
+    multiply = pdf.add(b'<< /Type /ExtGState /BM /Multiply >>')
     fonts = f'/Font << /F1 {font} 0 R /F2 {bold} 0 R >>'
     program, gids = synthetic_truetype()
     font_file = pdf.add(PDF.stream(f'/Length1 {len(program)}'.encode(), program))
@@ -945,6 +966,19 @@ def make_edit_roundtrip(out: Path, manifest: dict) -> None:
          'q 88.85 117.99 435.3 302.74 re W* n 6.0458 -0.000000188 -0.000000094 4.2047 88.85 117.99 cm /Dr Do Q\n',
          f'{fonts} /XObject << /Dr {drawing} 0 R >>', ''),
         ('BT /F1 14 Tf 72 760 Td (EDIT_INTENT_ONE) Tj /Saturation ri 0 -24 Td (EDIT_INTENT_TWO) Tj ET\n', fonts, ''),
+        ('BT /F1 14 Tf 72 760 Td (EDIT_SOFT_MASK) Tj ET\nq /GM gs 0 0 1 rg 100 300 300 200 re f Q\n',
+         f'{fonts} /ExtGState << /GM {masked} 0 R >>', ''),
+        ('BT /F1 14 Tf 72 760 Td (EDIT_SPOT_COLOUR) Tj ET\n/Cs1 cs 1 scn 100 300 300 200 re f\n',
+         f'{fonts} /ColorSpace << /Cs1 {spot} 0 R >>', ''),
+        ('BT /F1 14 Tf 72 760 Td (EDIT_SOFT_MASK_IN_FORM) Tj ET\nq 1 0 0 1 100 400 cm /Fm Do Q\n',
+         f'{fonts} /XObject << /Fm {masked_form} 0 R >>', ''),
+        ('BT /F1 14 Tf 72 760 Td (EDIT_SPOT_INDEXED) Tj ET\n/Cs2 cs 1 scn 100 300 300 200 re f\n',
+         f'{fonts} /ColorSpace << /Cs2 {indexed_spot} 0 R >>', ''),
+        ('BT /F1 14 Tf 72 760 Td (EDIT_NOT_REFUSED) Tj ET\n0.9 0.8 0.2 rg 72 300 400 300 re f\n'
+         'q 192 0 0 192 100 380 cm /Im2 Do Q\n'
+         'q /GN gs 0 0.5 1 rg 320 330 120 90 re f Q\n'
+         'q /GB gs 1 0.4 0.4 rg 300 450 150 120 re f Q\n',
+         f'{fonts} /XObject << /Im2 {faded_image} 0 R >> /ExtGState << /GN {unmasked} 0 R /GB {multiply} 0 R >>', ''),
     ]
     refs = [pdf.reserve() for _ in bodies]
     for ref, (body, resources, extra) in zip(refs, bodies):

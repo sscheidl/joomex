@@ -1425,12 +1425,19 @@ def t_edit_roundtrip() -> str:
     report = tool('edit-roundtrip', source, output)
     pages = report['pages']
     summary = report['summary']
-    assert len(pages) == 15 and summary['failed'] == 0 and summary['unstableDecomposition'] == 0, summary
+    assert len(pages) == 20 and summary['failed'] == 0 and summary['unstableDecomposition'] == 0, summary
     assert not any('exception' in p for p in pages), pages
     # R3: the page with optional content is refused and stays as it is. Proposed rule R10 (risk E8): so is the page
     # with a shape filled by a shading pattern, whose fill the editor of the engine would drop. Proposed rule R11: so
-    # is the page that changes a parameter inside a text object which the editor cannot write back. No other page is.
-    assert [(p['page'], p['refused'][:7]) for p in pages if 'refused' in p] == [(4, 'optiona'), (11, 'shading'), (15, 'graphic')], pages
+    # is the page that changes a parameter inside a text object which the editor cannot write back. R9 (risk E10): so
+    # are the pages with a soft mask of the graphics state, in their own resources (16) or in those of a form XObject
+    # (18). R12 (risk E15): so are the pages with a /Separation space (17) or a /DeviceN space as the base of an
+    # /Indexed space (19). No other page is - not page 20 with an image that has a soft mask of its own, a graphics
+    # state with /SMask /None and a blend mode, and not page 7 with a plain alpha.
+    assert [(p['page'], p['refused'][:7]) for p in pages if 'refused' in p] == [
+        (4, 'optiona'), (11, 'shading'), (15, 'graphic'), (16, 'soft ma'), (17, 'spot co'), (18, 'soft ma'), (19, 'spot co')], pages
+    assert [p['page'] for p in pages if p['softMask']] == [16, 18], pages
+    assert [p['page'] for p in pages if p['spotColour']] == [17, 19], pages
     assert pages[14]['refused'].endswith('renderingIntent'), pages[14]
     assert report['graphicsStateChangesInText'] == {'alphaFilling': 1, 'dashPattern': 2, 'lineCap': 2, 'lineJoin': 2,
                                                     'lineWidth': 3, 'miterLimit': 1, 'renderingIntent': 1}, report
@@ -1439,7 +1446,7 @@ def t_edit_roundtrip() -> str:
     assert [p['page'] for p in pages if p['tagged']] == [5], pages
     assert [p['page'] for p in pages if p.get('invisibleTextElements')] == [6], pages
     # The rebuilt pages are equal to the original for the engine's own renderer ...
-    for number in (1, 2, 5, 6, 7, 8, 9, 10, 12, 13, 14):
+    for number in (1, 2, 5, 6, 7, 8, 9, 10, 12, 13, 14, 20):
         page = pages[number - 1]
         assert page['visualEqual'] and page['visualEqualTolerant'] and page['textEqual'] and not page['builderErrors'], page
     # ... except the tiling pattern with more than 512 tiles (risk E3): it is dropped, and the check sees it.
@@ -1447,7 +1454,7 @@ def t_edit_roundtrip() -> str:
     assert not lost['visualEqual'] and lost['visual']['differentPixels'] > 1000, lost
     assert any('iling pattern' in e for e in lost['processErrors']), lost
     # Independent tool: the text and the pixels of the rebuilt pages, as Poppler sees them.
-    for number in (1, 2, 5, 6, 7, 8, 9, 10, 12, 13, 14):
+    for number in (1, 2, 5, 6, 7, 8, 9, 10, 12, 13, 14, 20):
         assert text(source, number).split() == text(output, number).split(), f'text of page {number} (pdftotext)'
     # Page 10 (risk E9): thin filled rectangles stay rectangles ("re"); as line paths Poppler draws them thinner.
     assert report['rectanglesAsRe'] >= 11, report['rectanglesAsRe']
@@ -1457,7 +1464,8 @@ def t_edit_roundtrip() -> str:
     # Page 14 (risk E13): the strokes of a drawing under a matrix with a shear of 0.0000002 look the same. The engine
     # as released rounds the shear to zero and Poppler then draws the strokes differently (1.3 % of the pixels at
     # 72 dpi; the engine's own check does not see it); patches/pdf4qt/0002-coordinate-precision.diff corrects that.
-    for number in (1, 5, 6, 7, 8, 9, 10, 12, 13, 14):
+    # Page 20: the image keeps its soft mask and the shape its blend mode.
+    for number in (1, 5, 6, 7, 8, 9, 10, 12, 13, 14, 20):
         mean, strong = diff_outside(render(source, number, 72, 'rt-before'), render(output, number, 72, 'rt-after'), [], 0)
         assert strong == 0 and mean < 0.5, f'page {number} differs for Poppler: mean {mean:.3f}, strong {strong:.5f}'
     mean, strong = diff_outside(render(source, 3, 72, 'rt-before'), render(output, 3, 72, 'rt-after'), [], 0)
@@ -1479,11 +1487,17 @@ def t_edit_roundtrip() -> str:
     assert b'-0.0000000478' in raw, 'the shear of the drawing matrix is rounded away (E13, engine patch missing?)'
     assert b'EDIT_INTENT_TWO' in raw and raw.count(b'/Saturation ri') == 1, 'the refused page was changed'
     assert b'EDIT_SHADING_PATTERN' in raw and raw.count(b'/P1 scn 72 500 328 150 re f') == 1, 'the refused page was changed'
+    for marker in (b'/GM gs 0 0 1 rg 100 300 300 200 re f', b'/Cs1 cs 1 scn 100 300 300 200 re f',
+                   b'q 1 0 0 1 100 400 cm /Fm Do Q', b'/Cs2 cs 1 scn 100 300 300 200 re f'):
+        assert raw.count(marker) == 1, f'the refused page was changed: {marker!r}'
+    assert raw.count(b'/Luminosity') == 1 and raw.count(b'/Separation') == 1 and raw.count(b'/DeviceN') == 1, 'a refused page lost its resources'
+    assert raw.count(b'/BM /Multiply') >= 1, 'the blend mode of page 20 is not written back'
     # Risk E4: the image of pages 1, 6 and 10 is one object as before, and the file does not grow by copies.
-    images = run(['pdfimages', '-list', output]).stdout.decode().splitlines()[2:]
+    images = [line for line in run(['pdfimages', '-list', output]).stdout.decode().splitlines()[2:] if line.split()[0] != '20']
     assert len(images) == 3 and len({line.split()[10] for line in images}) == 1, images
     assert report['sizeOutput'] < 1.15 * report['sizeRewrittenUnchanged'], report
-    return (f'{summary["rebuilt"]} pages rebuilt, {summary["visualEqual"]} equal, 3 refused (optional content, shading pattern, graphics state in text), '
+    return (f'{summary["rebuilt"]} pages rebuilt, {summary["visualEqual"]} equal, 7 refused (optional content, shading pattern, graphics state in text, '
+            f'2 soft mask, 2 spot colour), '
             f'1 with a lost tiling pattern (detected), 1 with a shifted tiling pattern (seen by Poppler only); size {report["sizeInput"]:.0f} -> {report["sizeOutput"]:.0f} bytes '
             f'({report["sizeRewrittenUnchanged"]:.0f} when only rewritten)')
 

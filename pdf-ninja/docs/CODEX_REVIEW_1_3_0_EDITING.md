@@ -88,10 +88,12 @@ One order for two objects (owner's decision of 2026-12-30: bundled, one review).
   copies the files a patch names to the build directory, applies `patches/pdf4qt/*.diff` with `git apply` and
   compiles the copies in place of the originals. `THIRD_PARTY_NOTICES.md` and the `SOURCE.txt` written by
   `scripts/make-source-archive.ps1` name the patches.
-* **After `f6c8dae`, documentation only:** report sections 10.8 and 10.9 (cause of E10 on designed documents;
-  new risks E14 – a character written back with another code – and E15 – colours of named colour spaces written
-  as device colours) and, in the design (§5, §6, §9), the rules R9 (soft mask in the graphics state) and R12
-  (`/Separation`, `/DeviceN`) decided by the owner on 2027-01-01. Neither rule is implemented in the test tool.
+* **After `f6c8dae`:** report sections 10.8 and 10.9 (cause of E10 on designed documents; new risks E14 – a
+  character written back with another code – and E15 – colours of named colour spaces written as device colours)
+  and, in the design (§5, §6, §9), the rules R9 (soft mask in the graphics state) and R12 (`/Separation`,
+  `/DeviceN`) decided by the owner on 2027-01-01. The test tool applies both (`scanResources`, `softMask`,
+  `spotColour`, report section 10.10); the fixture has 20 pages (16 to 19 refused by R9 and R12, 20 the control
+  page). No change of the engine patches or of the application.
 
 ## Phase A – code review and own tests
 
@@ -212,6 +214,11 @@ One order for two objects (owner's decision of 2026-12-30: bundled, one review).
    (names with `#`, resources used only by a nested form or pattern, inherited resources, two different streams of
    the same length)? Can `PDFOptimizer` drop objects that are still in use?
 9. `usesShadingPattern()` (proposed R10): misses and false alarms, as in item 3.
+10. `scanResources()` (R9, R12): misses – a soft mask or a `/Separation`/`/DeviceN` space the editor would meet
+    but the scan does not reach (inherited resources, inline images, annotations drawn into the page, a colour
+    space given as an indirect object inside an array, cycles cut by the `visited` set, the depth limits of 16 and
+    8) – and false alarms. Reproduce the counter-test of report section 10.10: with the two refusals switched off,
+    do fixture pages 16 to 18 differ for Poppler and not for the engine's check?
 
 ### A4 The design against the engine's sources and your own measurements
 

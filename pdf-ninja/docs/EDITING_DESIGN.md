@@ -121,8 +121,8 @@ path: taken over unchanged, not rewritten.
   The engine's editor does not write such a mask back: what it faded out is painted in full, and the engine's own
   rendering does not show the difference (report section 10.8). A page is refused when an `/ExtGState` dictionary
   that can be reached from its resources has an `/SMask` entry other than `/None`. "Reached" means: the resources
-  of the page, of its form XObjects and patterns at any depth, and of the transparency groups of the soft masks
-  themselves. The test reads the resources before the engine's editor runs. It does not look at the content, so a
+  of the page, of its form XObjects, patterns and Type 3 fonts at any depth, and of the transparency groups of the
+  soft masks themselves; the graphics state of a shading pattern counts as well. The test reads the resources before the engine's editor runs. It does not look at the content, so a
   mask that is defined and never set, or that fades nothing out, refuses the page as well (measured: 2 of the 4
   pages of one flyer, report section 10.9) – the rule errs to the safe side. Not part of R9: the `/SMask` of an
   image XObject (the image object is reused as it is) and blend modes (written back; pages with a blend mode and
@@ -130,15 +130,17 @@ path: taken over unchanged, not rewritten.
 * **R12 – pages with a spot colour cannot be edited** (E15; owner's decision of 2027-01-01). The engine's editor
   writes every colour as a device colour; a `/Separation` colour came back as another colour, again unseen by the
   engine's own rendering (report section 10.9). A page is refused when a colour space that can be reached from
-  its resources is of the family `/Separation` or `/DeviceN` – directly in a `/ColorSpace` dictionary, as the base
-  of an `/Indexed` space or as the underlying space of a `/Pattern` space; "reached" as in R9. The test reads the
+  its resources is of the family `/Separation` or `/DeviceN` – directly in a `/ColorSpace` dictionary or as the
+  colour space of a shading, as the base of an `/Indexed` space or as the underlying space of a `/Pattern` space;
+  "reached" as in R9. Measured on the fixture: the colour is wrong with a `/Lab` alternate and right with a
+  `/DeviceRGB` alternate (report section 10.10); the rule does not make that distinction. The test reads the
   resources, so a space that is defined and never used refuses the page as well. Not part of R12: the colour
   space of an image XObject (the image object is reused as it is) and `/ICCBased` spaces (also written as device
   colours; no visible change on the measured pages, print and colour-managed viewers NOT MEASURED – open).
 
 The numbers R8, R10 and R11 are proposals of the report (tiling patterns, shading patterns, graphics state in text
-that cannot be written back) and not decided. R9 and R12 are not implemented: the test tool applies R3 and the
-proposals R10 and R11, not these two. **Open:** E14 (a character written back with another code, report section
+that cannot be written back) and not decided. R9 and R12 are applied by the test tool (`scanResources`, report section 10.10),
+as are R3 and the proposals R10 and R11; nothing of it is in the application. **Open:** E14 (a character written back with another code, report section
 10.8) has no rule of its own; on the measured files every page with it also had a soft mask, which is no
 guarantee for other files.
 

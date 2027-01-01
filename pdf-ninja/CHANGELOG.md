@@ -37,8 +37,10 @@ Editing design for 1.4.0, Phase 0 (measurement only; the application is unchange
   pages without a visible change, 1 with a spot colour that comes back as another colour – the editor writes every
   colour as a device colour (new risk E15, proposed rule R12).
 * Editing design: rules R9 (pages with a soft mask in the graphics state) and R12 (pages with a spot colour) are
-  decided by the owner – such pages are refused and stay unchanged; the engine is not corrected for them. Not
-  implemented in the test tool yet.
+  decided by the owner – such pages are refused and stay unchanged; the engine is not corrected for them.
+* Test tool: `edit-roundtrip` applies R9 and R12 (`softMask`, `spotColour` per page); the fixture has 20 pages. Without
+  the rules the new fixture pages show both defects in Poppler (8 to 12 % of the pixels) while the engine's own check
+  calls them equal (report section 10.10).
 * `docs/CODEX_REVIEW_1_3_0_EDITING.md`: review order for 1.3.0 as released and for the design with Phase 0.
 
 ## 1.3.0 – 2026-12-16

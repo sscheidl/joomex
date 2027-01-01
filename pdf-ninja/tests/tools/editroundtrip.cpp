@@ -233,6 +233,129 @@ bool usesShadingPattern(const pdf::PDFDocument* document, const pdf::PDFObject& 
     return false;
 }
 
+/// The dictionary of an object that is a dictionary or a stream, through a reference as well.
+const pdf::PDFDictionary* dictionaryOf(const pdf::PDFDocument* document, const pdf::PDFObject& value)
+{
+    const pdf::PDFObject& object = document->getObject(value);
+    return object.isStream() ? object.getStream()->getDictionary() : document->getDictionaryFromObject(object);
+}
+
+/// Rule R12: is the colour space of the family /Separation or /DeviceN, directly, as the base of an /Indexed space
+/// or as the underlying space of a /Pattern space?
+bool isSpotColourSpace(const pdf::PDFDocument* document, const pdf::PDFObject& value, int depth)
+{
+    const pdf::PDFObject& space = document->getObject(value);
+    if (!space.isArray() || space.getArray()->getCount() == 0 || depth > 8)
+    {
+        return false;
+    }
+    const pdf::PDFArray* array = space.getArray();
+    const pdf::PDFObject& family = document->getObject(array->getItem(0));
+    if (!family.isName())
+    {
+        return false;
+    }
+    const QByteArray name = family.getString();
+    if (name == "Separation" || name == "DeviceN")
+    {
+        return true;
+    }
+    return (name == "Indexed" || name == "Pattern") && array->getCount() > 1 &&
+           isSpotColourSpace(document, array->getItem(1), depth + 1);
+}
+
+/// What the resources of a page hold that the editor of the engine does not write back (design, section 5).
+struct ResourceFindings
+{
+    bool softMask = false;    ///< rule R9 (risk E10): an /ExtGState with an /SMask other than /None
+    bool spotColour = false;  ///< rule R12 (risk E15): a /Separation or /DeviceN colour space
+};
+
+void scanResources(const pdf::PDFDocument* document, const pdf::PDFObject& resourcesObject,
+                   std::set<pdf::PDFObjectReference>& visited, int depth, ResourceFindings& findings);
+
+/// A graphics state parameter dictionary: rule R9. The transparency group of the mask has resources of its own.
+void scanGraphicState(const pdf::PDFDocument* document, const pdf::PDFDictionary* state,
+                      std::set<pdf::PDFObjectReference>& visited, int depth, ResourceFindings& findings)
+{
+    if (!state || !state->hasKey("SMask"))
+    {
+        return;
+    }
+    const pdf::PDFObject& mask = document->getObject(state->get("SMask"));
+    if (mask.isNull() || (mask.isName() && mask.getString() == "None"))
+    {
+        return;
+    }
+    findings.softMask = true;
+    if (const pdf::PDFDictionary* maskDictionary = document->getDictionaryFromObject(mask))
+    {
+        const pdf::PDFObject& group = maskDictionary->get("G");
+        if (group.isReference() && !visited.insert(group.getReference()).second)
+        {
+            return;
+        }
+        if (const pdf::PDFDictionary* groupDictionary = dictionaryOf(document, group))
+        {
+            scanResources(document, groupDictionary->get("Resources"), visited, depth + 1, findings);
+        }
+    }
+}
+
+/// Rules R9 and R12: the resources of the page, of its form XObjects, patterns and Type 3 fonts at any depth, and
+/// of the transparency groups of the soft masks. The rules look at what the resources hold, not at what the content
+/// uses: a mask or a colour space that is defined and never set refuses the page as well.
+void scanResources(const pdf::PDFDocument* document, const pdf::PDFObject& resourcesObject,
+                   std::set<pdf::PDFObjectReference>& visited, int depth, ResourceFindings& findings)
+{
+    const pdf::PDFDictionary* resources = document->getDictionaryFromObject(resourcesObject);
+    if (!resources || depth > 16)
+    {
+        return;
+    }
+    const pdf::PDFDictionary* spaces = document->getDictionaryFromObject(resources->get("ColorSpace"));
+    for (size_t i = 0; spaces && i < spaces->getCount(); ++i)
+    {
+        findings.spotColour = findings.spotColour || isSpotColourSpace(document, spaces->getValue(i), 0);
+    }
+    const pdf::PDFDictionary* shadings = document->getDictionaryFromObject(resources->get("Shading"));
+    for (size_t i = 0; shadings && i < shadings->getCount(); ++i)
+    {
+        const pdf::PDFDictionary* shading = dictionaryOf(document, shadings->getValue(i));
+        findings.spotColour = findings.spotColour || (shading && isSpotColourSpace(document, shading->get("ColorSpace"), 0));
+    }
+    const pdf::PDFDictionary* states = document->getDictionaryFromObject(resources->get("ExtGState"));
+    for (size_t i = 0; states && i < states->getCount(); ++i)
+    {
+        scanGraphicState(document, document->getDictionaryFromObject(states->getValue(i)), visited, depth, findings);
+    }
+    for (const char* category : { "XObject", "Pattern", "Font" })
+    {
+        const pdf::PDFDictionary* entries = document->getDictionaryFromObject(resources->get(category));
+        for (size_t i = 0; entries && i < entries->getCount(); ++i)
+        {
+            const pdf::PDFObject& value = entries->getValue(i);
+            if (value.isReference() && !visited.insert(value.getReference()).second)
+            {
+                continue;
+            }
+            const pdf::PDFDictionary* dictionary = dictionaryOf(document, value);
+            if (!dictionary)
+            {
+                continue;
+            }
+            // A shading pattern has its shading and its graphics state in the pattern dictionary itself.
+            const pdf::PDFDictionary* shading = dictionaryOf(document, dictionary->get("Shading"));
+            findings.spotColour = findings.spotColour || (shading && isSpotColourSpace(document, shading->get("ColorSpace"), 0));
+            if (QByteArray(category) == "Pattern")
+            {
+                scanGraphicState(document, document->getDictionaryFromObject(dictionary->get("ExtGState")), visited, depth, findings);
+            }
+            scanResources(document, dictionary->get("Resources"), visited, depth + 1, findings);
+        }
+    }
+}
+
 /// Risk E9: the builder of the engine writes a rectangle as "m l l l l". Poppler draws a thin filled rectangle of
 /// the "re" operator with at least one device pixel, but not a path of the same shape, so table rules get thinner.
 /// The content written by the builder has one operator per line and no literal strings or inline images, so the
@@ -655,6 +778,11 @@ int runEditRoundtrip(const QStringList& arguments)
         const pdf::PDFDictionary* pageDictionary =
             document->getDictionaryFromObject(pdf::PDFObject::createReference(page->getPageReference()));
         report.insert("optionalContent", optional);
+        ResourceFindings findings;
+        std::set<pdf::PDFObjectReference> visitedResources;
+        scanResources(document, page->getResources(), visitedResources, 0, findings);
+        report.insert("softMask", findings.softMask);
+        report.insert("spotColour", findings.spotColour);
         report.insert("tagged", pageDictionary && pageDictionary->hasKey("StructParents"));
         try
         {
@@ -696,6 +824,18 @@ int runEditRoundtrip(const QStringList& arguments)
             if (optional)
             {
                 report.insert("refused", QStringLiteral("optional content (R3)"));
+                continue;
+            }
+            if (findings.softMask)
+            {
+                // Rule R9 (risk E10): the editor of the engine does not write a soft mask of the graphics state back.
+                report.insert("refused", QStringLiteral("soft mask (R9)"));
+                continue;
+            }
+            if (findings.spotColour)
+            {
+                // Rule R12 (risk E15): the editor of the engine writes every colour as a device colour.
+                report.insert("refused", QStringLiteral("spot colour (R12)"));
                 continue;
             }
             if (!lostInText.isEmpty())
