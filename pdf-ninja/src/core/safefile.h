@@ -27,11 +27,24 @@ bool isSameFile(const QString& a, const QString& b);
 /// the file does not exist or its identity cannot be read. A file replaced by another one gets another identity.
 QString fileIdentity(const QString& path);
 
+/// Revision of a file's content: its size and the SHA-256 of its bytes. Two revisions are equal exactly when the
+/// bytes are equal, whatever the name, the time stamps or the identity of the file.
+QString contentRevision(const QByteArray& bytes);
+
+/// contentRevision() of the file at \p path as it is now. Empty when the file does not exist or cannot be read
+/// completely (for example while another program holds it locked).
+QString fileRevision(const QString& path);
+
 /// Writes a temporary file in the folder of \p targetPath with \p write, flushes it to the disk, calls \p verify
 /// with the temporary path and then moves it to \p targetPath with one rename. Both callbacks return an empty string
 /// on success or an error message. Without \p allowOverwrite an existing target is never replaced (also not by a
 /// race). On any error the target and all other files are unchanged and the temporary file is removed.
 /// There is no fallback to direct overwriting.
+///
+/// A replaced file keeps its access rights (review of 2027-01-01, A1-H2): before \p verify the new file gets the
+/// access control list of the existing target (Windows; POSIX: its permission bits), and the result is read back.
+/// When the rights differ and cannot be carried over, nothing is replaced. The owner of the file is not carried
+/// over: the new file belongs to the user who saves. A read-only target is not replaced.
 SafeWriteResult writeFileAtomically(const QString& targetPath, bool allowOverwrite,
                                     const std::function<QString(QIODevice* device)>& write,
                                     const std::function<QString(const QString& temporaryPath)>& verify);

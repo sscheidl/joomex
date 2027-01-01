@@ -5,6 +5,7 @@
 #include "mainwindow.h"
 #include "pageview.h"
 #include "pdfengine.h"
+#include "safefile.h"
 #include "thumbnails.h"
 
 #include <QAbstractButton>
@@ -96,6 +97,33 @@ private:
             if (dialog)
             {
                 QTest::keyClick(dialog, key);
+            }
+        });
+        timer->start();
+    }
+
+    /// Presses \p key in the next message box and returns its text through \p seen. Other modal windows (the progress
+    /// window of a save) are left alone.
+    static void pressInNextMessageBox(Qt::Key key, std::shared_ptr<QString> seen = nullptr)
+    {
+        auto* timer = new QTimer;
+        timer->setInterval(20);
+        auto tries = std::make_shared<int>(0);
+        QObject::connect(timer, &QTimer::timeout, [timer, key, tries, seen]
+        {
+            auto* box = qobject_cast<QMessageBox*>(QApplication::activeModalWidget());
+            if (box || ++*tries > 1500)
+            {
+                timer->stop();
+                timer->deleteLater();
+            }
+            if (box)
+            {
+                if (seen)
+                {
+                    *seen = box->text();
+                }
+                QTest::keyClick(box, key);
             }
         });
         timer->start();
@@ -711,6 +739,108 @@ private slots:
         QCOMPARE(contents(path), saved);
         QCOMPARE(w->windowTitle(), QStringLiteral("PDF Ninja[*]"));
         QVERIFY(!w->isWindowModified());
+    }
+
+    /// 1.3.1 (review of 2027-01-01, A1-H1): Save does not overwrite a version that another program wrote into the
+    /// opened file; the work can be saved under another name, and the other version stays.
+    void saveKeepsAVersionWrittenByAnotherProgram()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString path = dir.filePath(QStringLiteral("Arbeitsblatt.pdf"));
+        const QString elsewhere = dir.filePath(QStringLiteral("Arbeitsblatt neu.pdf"));
+        QVERIFY(QFile::copy(fixture("scan.pdf"), path));
+        auto w = std::make_unique<MainWindow>();
+        w->resize(1100, 800);
+        w->show();
+        QVERIFY(QTest::qWaitForWindowExposed(w.get()));
+        QVERIFY(w->openFile(path));
+        DocumentModel* doc = w->document();
+        const int pages = doc->pageCount();
+        QVERIFY(pages >= 3);
+
+        // Another program writes a newer version into the same file (same name, same file, other bytes).
+        const QString identity = fileIdentity(path);
+        const QByteArray newer = contents(fixture("ocr-ui.pdf"));
+        {
+            QFile file(path);
+            QVERIFY(file.open(QIODevice::WriteOnly | QIODevice::Truncate));
+            QCOMPARE(file.write(newer), newer.size());
+        }
+        QCOMPARE(fileIdentity(path), identity);
+
+        QVERIFY(doc->deletePages({ doc->pages().back().uid }));
+        auto question = std::make_shared<QString>();
+        pressInNextMessageBox(Qt::Key_Escape, question);
+        QVERIFY(!w->saveDocument(false, false));
+        QVERIFY(question->contains(QStringLiteral("no longer holds what was opened here")));
+        QVERIFY(w->lastExportResults().constLast().targetChanged);
+        QCOMPARE(contents(path), newer);
+        QVERIFY(doc->isModified());
+        QCOMPARE(doc->pageCount(), pages - 1);
+        QCOMPARE(QDir(dir.path()).entryList(QDir::Files | QDir::Hidden).size(), 1);
+
+        // The same question answered with its default button, Save as: the work goes to the other name.
+        w->setTestHooks({ elsewhere });
+        pressInNextMessageBox(Qt::Key_Return);
+        QVERIFY(w->saveDocument(false, false));
+        QVERIFY2(w->lastExportResults().constLast().ok, qPrintable(w->lastExportResults().constLast().error));
+        QCOMPARE(contents(path), newer);
+        const LoadResult written = loadPdfFile(elsewhere, [](QString*) { return false; });
+        QCOMPARE(int(written.status), int(LoadResult::Status::Ok));
+        QCOMPARE(int(written.source.pages.size()), pages - 1);
+        QVERIFY(w->windowTitle().contains(QStringLiteral("Arbeitsblatt neu.pdf")));
+        QVERIFY(!doc->isModified());
+
+        // The new file is the document now: Save writes over it as before.
+        w->setTestHooks({});
+        QVERIFY(doc->deletePages({ doc->pages().back().uid }));
+        QVERIFY(w->saveDocument(false, false));
+        QCOMPARE(int(loadPdfFile(elsewhere, [](QString*) { return false; }).source.pages.size()), pages - 2);
+        QCOMPARE(contents(path), newer);
+    }
+
+    /// 1.3.1 (review of 2027-01-01, A1-M1): when the saved file cannot be read back, the window does not go on with
+    /// the old pages as if they were saved; the document is closed and the saved file is complete.
+    void saveThatCannotBeReadBackClosesTheDocument()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString path = dir.filePath(QStringLiteral("Arbeitsblatt.pdf"));
+        QVERIFY(QFile::copy(fixture("scan.pdf"), path));
+        auto w = std::make_unique<MainWindow>();
+        w->resize(1100, 800);
+        w->show();
+        QVERIFY(QTest::qWaitForWindowExposed(w.get()));
+        QVERIFY(w->openFile(path));
+        DocumentModel* doc = w->document();
+        const int pages = doc->pageCount();
+        QVERIFY(doc->deletePages({ doc->pages().back().uid }));
+        w->copyPages();
+
+        MainWindow::TestHooks hooks;
+        hooks.failReloadAfterSave = true;
+        w->setTestHooks(hooks);
+        auto message = std::make_shared<QString>();
+        pressInNextMessageBox(Qt::Key_Return, message);
+        QVERIFY(w->saveDocument(false, false));
+        QVERIFY(message->contains(QStringLiteral("was saved, but it could not be read again")));
+        QVERIFY(w->lastExportResults().constLast().ok);
+        QCOMPARE(doc->pageCount(), 0);
+        QVERIFY(!doc->isModified());
+        QVERIFY(!doc->canUndo());
+        QCOMPARE(w->windowTitle(), QStringLiteral("PDF Ninja[*]"));
+        const LoadResult written = loadPdfFile(path, [](QString*) { return false; });
+        QCOMPARE(int(written.status), int(LoadResult::Status::Ok));
+        QCOMPARE(int(written.source.pages.size()), pages - 1);
+
+        // The file can be opened again and saved as usual.
+        w->setTestHooks({});
+        QVERIFY(w->openFile(path));
+        QCOMPARE(doc->pageCount(), pages - 1);
+        QVERIFY(doc->deletePages({ doc->pages().back().uid }));
+        QVERIFY(w->saveDocument(false, false));
+        QCOMPARE(int(loadPdfFile(path, [](QString*) { return false; }).source.pages.size()), pages - 2);
     }
 
     /// 1.3.0-rc.1: a file made searchable by PDF Ninja can be redacted afterwards. Before, the leak check counted the

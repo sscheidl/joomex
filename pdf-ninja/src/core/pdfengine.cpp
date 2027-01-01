@@ -2,6 +2,8 @@
 // SPDX-License-Identifier: MIT
 #include "pdfengine.h"
 
+#include "safefile.h"
+
 #include "pdfannotation.h"
 #include "pdfcms.h"
 #include "pdfdocument.h"
@@ -100,6 +102,8 @@ LoadResult loadPdfFile(const QString& filePath, const PasswordCallback& password
     SourceDocument source;
     source.filePath = QFileInfo(filePath).absoluteFilePath();
     source.displayName = QFileInfo(filePath).fileName();
+    // The reader keeps the bytes it read from the file; the revision describes exactly what was parsed.
+    source.revision = contentRevision(reader.getSource());
     source.encrypted = document.getStorage().getSecurityHandler()->getMode() != pdf::EncryptionMode::None;
     source.signatures = documentHasSignatures(document);
     for (size_t i = 0; i < catalog->getPageCount(); ++i)

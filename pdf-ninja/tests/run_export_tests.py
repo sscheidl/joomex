@@ -691,8 +691,26 @@ def t_s03():
     r = tool('export', job_path, victim, check=False)
     assert not r['ok'] and 'changed or replaced' in r['error'] and sha(victim) == victim_hash, r
     assert not list(WORK.glob('.pdf-ninja-*.tmp')), 'temporary file left behind'
+    # Review of 2027-01-01, A1-H1: the target is replaced only while it holds the content the user takes it to hold.
+    # Another program wrote into the same file (same identity, other bytes): not overwritten.
+    opened = victim.read_bytes()
+    revision = lambda data: f'{len(data)}:{hashlib.sha256(data).hexdigest()}'
+    victim.write_bytes(b'%PDF-1.4 newer version of another program\n')
+    newer_hash = sha(victim)
+    job = {'sources': [str(FX / 'geometry.pdf')], 'pages': [{'source': 0, 'page': 0}], 'overwrite': True,
+           'targetRevision': revision(opened)}
+    job_path.write_text(json.dumps(job))
+    r = tool('export', job_path, victim, check=False)
+    assert not r['ok'] and r['targetChanged'] and 'changed or replaced' in r['error'], r
+    assert sha(victim) == newer_hash, 'a file changed by another program was overwritten'
+    assert not list(WORK.glob('.pdf-ninja-*.tmp')), 'temporary file left behind'
+    job['targetRevision'] = revision(victim.read_bytes())
+    job_path.write_text(json.dumps(job))
+    r = tool('export', job_path, victim, check=False)
+    assert r['ok'] and not r['targetChanged'] and sha(victim) != newer_hash, f'unchanged target not replaced: {r}'
     return ('originals stay protected after a save (also with overwrite allowed and when named "replaceable"); '
-            'the session output can be saved again; a confirmed target replaced before the move is not overwritten')
+            'the session output can be saved again; a confirmed target replaced before the move is not overwritten; '
+            'a target with other content than confirmed is not overwritten, one with the confirmed content is')
 
 
 A1_MATRIX = [  # (test ID, fixture, object class) - review of 2026-12-03, "A1 object matrix"
