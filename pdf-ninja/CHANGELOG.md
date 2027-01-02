@@ -6,6 +6,7 @@ Corrections after the review of 2027-01-02 (Codex, pull request #92: HOLD, 6 fin
 confirmed in the source; those that show in a file were reproduced with 1.4.0-rc.1 first. Table with the tests:
 `docs/CODEX_REVIEW_1_4_0.md`. A1 to A3 and the last point of B3 also concern the released 1.3.1.
 
+* Version 1.4.0-rc.2 in the Windows workflow (owner's approval of 2027-01-02).
 * **Redaction (B1, P1).** A redacted page whose original appears again without the redaction blocks the save also when one
   of the two was edited. 1.4.0-rc.1 saved such a file with the redacted text on the other page. The same for two pages
   that share their content.
