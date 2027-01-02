@@ -87,10 +87,42 @@ double number(const PageContent& content, const Operator& op, int index)
     return token.data.toDouble();
 }
 
+/// The bytes of an operand, without the white space and the comments in front of it.
 QByteArray operandBytes(const PageContent& content, const Operator& op, int i)
 {
+    int begin = i == 0 ? op.begin : op.operands[size_t(i) - 1];
+    const int end = op.operands[size_t(i)];
+    while (begin < end && (content.data[begin] == '%' || pdf::PDFLexicalAnalyzer::isWhitespace(content.data[begin])))
+    {
+        if (content.data[begin] == '%')
+        {
+            while (begin < end && content.data[begin] != '\n' && content.data[begin] != '\r')
+            {
+                ++begin;
+            }
+        }
+        else
+        {
+            ++begin;
+        }
+    }
+    return content.data.mid(begin, end - begin).trimmed();
+}
+
+/// The operand as a name with its slash, as the engine reads it: without escapes (/O#43 is /OC) and whatever comment
+/// is in front of it. Empty: not a name.
+QByteArray operandName(const PageContent& content, const Operator& op, int i)
+{
     const int begin = i == 0 ? op.begin : op.operands[size_t(i) - 1];
-    return content.data.mid(begin, op.operands[size_t(i)] - begin).trimmed();
+    pdf::PDFLexicalAnalyzer lexer(content.data.constBegin() + begin, content.data.constBegin() + op.operands[size_t(i)]);
+    const pdf::PDFLexicalAnalyzer::Token token = lexer.fetch();
+    return token.type == TokenType::Name ? '/' + token.data.toByteArray() : QByteArray();
+}
+
+/// True for the instruction that begins content of a layer.
+bool beginsLayer(const PageContent& content, const Operator& op)
+{
+    return (op.name == "BDC" || op.name == "BMC") && !op.operands.empty() && operandName(content, op, 0) == "/OC";
 }
 
 QByteArray bytesOf(const PageContent& content, const Operator& op)
@@ -116,14 +148,20 @@ QByteArray pdfNumber(double value)
 /// structure (which must not appear twice): such marks belong to the text and go with it.
 QString actualText(const PageContent& content, const Operator& op)
 {
-    const QByteArray bytes = bytesOf(content, op);
-    if (op.name != "BDC" || !bytes.contains("/ActualText") || bytes.contains("/MCID"))
+    if (op.name != "BDC")
     {
         return QString();
     }
+    for (int i = 0; i < int(op.operands.size()); ++i)
+    {
+        if (operandName(content, op, i) == "/MCID")
+        {
+            return QString();
+        }
+    }
     for (int i = 0; i + 1 < int(op.operands.size()); ++i)
     {
-        if (operandBytes(content, op, i) == "/ActualText")
+        if (operandName(content, op, i) == "/ActualText")
         {
             pdf::PDFLexicalAnalyzer lexer(content.data.constBegin() + op.operands[size_t(i)], content.data.constBegin() + op.operands[size_t(i) + 1]);
             const pdf::PDFLexicalAnalyzer::Token token = lexer.fetch();
@@ -156,6 +194,10 @@ std::set<int> marksToKeep(const PageContent& content, int first, int last)
     }
     return result;
 }
+
+/// A page with more content than this is not editable (positions are kept as int; reading it would take very long).
+constexpr qsizetype CONTENT_LIMIT = 256 * 1024 * 1024;
+constexpr size_t OPERATOR_LIMIT = 3000000;
 
 /// Splits the content into instructions. Throws when it cannot be read.
 void splitContent(PageContent& content)
@@ -200,6 +242,10 @@ void splitContent(PageContent& content)
             lexer.seek(position + 2);
         }
         current.end = int(lexer.pos());
+        if (content.operators.size() >= OPERATOR_LIMIT)
+        {
+            throw pdf::PDFException(QStringLiteral("more than %1 instructions").arg(OPERATOR_LIMIT));
+        }
         content.operators.push_back(current);
         current = Operator();
         current.begin = content.operators.back().end;
@@ -451,7 +497,7 @@ public:
         const pdf::PDFDictionary* dictionary = nullptr;
         if (m_states && !op.operands.empty())
         {
-            dictionary = m_document.getDictionaryFromObject(m_states->get(operandBytes(m_content, op, int(op.operands.size()) - 1).mid(1)));
+            dictionary = m_document.getDictionaryFromObject(m_states->get(operandName(m_content, op, int(op.operands.size()) - 1).mid(1)));
         }
         if (!dictionary || dictionary->hasKey("Font"))
         {
@@ -472,7 +518,8 @@ public:
             m_open = true;
         }
         TextSegment& segment = m_text->segments.back();
-        segment.editable = segment.editable && !painted.hidden;
+        // Invisible text in between is not shown to the user; the line around it is not offered for editing either.
+        segment.editable = segment.editable && !painted.hidden && state.renderMode != 3;
         ++segment.showCount;
         TextShow show;
         show.op = index;
@@ -610,7 +657,7 @@ void findElements(PageContent& content, const PaintRecorder& recorder, TextReade
     bool pathClips = false;
     double minX = 0, minY = 0, maxX = 0, maxY = 0;
     bool hidden = false;
-    std::vector<bool> marks;             // open marked parts; true: a layer
+    std::vector<QByteArray> marks;       // open marked parts: the instruction that begins a layer, empty for others
     bool pathHasPoint = false;
     size_t engineIndex = 0;
 
@@ -634,6 +681,7 @@ void findElements(PageContent& content, const PaintRecorder& recorder, TextReade
         // What a switched-off layer holds is not seen and cannot be selected; it stays as it is.
         element.bounds = hidden ? QRectF() : bounds;
         element.movable = movable;
+        std::copy_if(marks.begin(), marks.end(), std::back_inserter(element.layers), [](const QByteArray& mark) { return !mark.isEmpty(); });
         content.elements.push_back(element);
     };
 
@@ -663,15 +711,15 @@ void findElements(PageContent& content, const PaintRecorder& recorder, TextReade
         hidden = n == "BI" ? engineIndex > 0 && recorder.instructions[engineIndex - 1].hidden : painted.hidden;
         if (n == "BMC" || n == "BDC")
         {
-            marks.push_back(!op.operands.empty() && operandBytes(content, op, 0) == "/OC");
-            if (textStart >= 0 && marks.back())
+            marks.push_back(beginsLayer(content, op) ? bytesOf(content, op).trimmed() : QByteArray());
+            if (textStart >= 0 && !marks.back().isEmpty())
             {
                 fail(QStringLiteral("a layer begins in a text object"));
             }
         }
         else if (n == "EMC" && !marks.empty())
         {
-            if (textStart >= 0 && marks.back())
+            if (textStart >= 0 && !marks.back().isEmpty())
             {
                 fail(QStringLiteral("a layer ends in a text object"));
             }
@@ -722,7 +770,7 @@ void findElements(PageContent& content, const PaintRecorder& recorder, TextReade
         }
         else if (n == "Tf")
         {
-            state.fontName = op.operands.size() == 2 ? operandBytes(content, op, 0).mid(1) : QByteArray();
+            state.fontName = op.operands.size() == 2 ? operandName(content, op, 0).mid(1) : QByteArray();
         }
         else if (n == "TL")
         {
@@ -1019,12 +1067,11 @@ QRectF PageContent::editedBounds(int element, const PageEdits& edits) const
     return edit->second.deleted || box.isEmpty() ? QRectF() : edit->second.matrix().mapRect(box);
 }
 
-/// Splits the content of a page and finds its objects; no rules applied. Used for the page and for the check of an
-/// edited page.
-static void readObjects(const pdf::PDFDocument& document, int pageIndex, PageContent& content)
+/// All content streams of a page, joined. Throws when one cannot be read.
+static QByteArray joinedContents(const pdf::PDFDocument& document, const pdf::PDFObject& pageContents)
 {
-    const pdf::PDFPage* page = document.getCatalog()->getPage(size_t(pageIndex));
-    const pdf::PDFObject contents = document.getObject(page->getContents());
+    QByteArray data;
+    const pdf::PDFObject contents = document.getObject(pageContents);
     const auto append = [&](const pdf::PDFObject& object)
     {
         const pdf::PDFObject& stream = document.getObject(object);
@@ -1032,8 +1079,13 @@ static void readObjects(const pdf::PDFDocument& document, int pageIndex, PageCon
         {
             throw pdf::PDFException(QStringLiteral("content stream missing"));
         }
-        content.data += document.getDecodedStream(stream.getStream());
-        content.data += '\n';
+        const QByteArray decoded = document.getDecodedStream(stream.getStream());
+        if (decoded.size() > CONTENT_LIMIT - data.size() - 1)
+        {
+            throw pdf::PDFException(QStringLiteral("more than %1 bytes of content").arg(CONTENT_LIMIT));
+        }
+        data += decoded;
+        data += '\n';
     };
     if (contents.isArray())
     {
@@ -1046,6 +1098,15 @@ static void readObjects(const pdf::PDFDocument& document, int pageIndex, PageCon
     {
         append(contents);
     }
+    return data;
+}
+
+/// Splits the content of a page and finds its objects; no rules applied. Used for the page and for the check of an
+/// edited page.
+static void readObjects(const pdf::PDFDocument& document, int pageIndex, PageContent& content)
+{
+    const pdf::PDFPage* page = document.getCatalog()->getPage(size_t(pageIndex));
+    content.data = joinedContents(document, page->getContents());
     splitContent(content);
 
     // As in PageDrawContext: the engine wants a non-const pointer, the document is not changed.
@@ -1060,9 +1121,12 @@ static void readObjects(const pdf::PDFDocument& document, int pageIndex, PageCon
     cmsManager.setDocument(engineDocument);
     const pdf::PDFCMSPointer cms = cmsManager.getCurrentCMS();
     PaintRecorder recorder(page, &document, &fonts, &profiles, cms.data(), &optionalContent, QTransform(), pdf::PDFMeshQualitySettings());
-    if (!contents.isNull())
+    if (!document.getObject(page->getContents()).isNull())
     {
-        recorder.processContents();
+        for (const pdf::PDFRenderError& paintError : recorder.processContents())
+        {
+            content.paintErrors << paintError.message;
+        }
     }
     TextReader reader(content, document, page);
     findElements(content, recorder, reader);
@@ -1171,7 +1235,7 @@ static PageStream contentStream(const PageContent& content, const PageEdits& edi
         const QByteArray& n = op.name;
         if (n == "BMC" || n == "BDC")
         {
-            layers.push_back(!op.operands.empty() && operandBytes(content, op, 0) == "/OC" ? bytesOf(content, op) : QByteArray());
+            layers.push_back(beginsLayer(content, op) ? bytesOf(content, op) : QByteArray());
         }
         else if (n == "EMC" && !layers.empty())
         {
@@ -1314,7 +1378,6 @@ std::shared_ptr<const pdf::PDFDocument> documentWithContents(const pdf::PDFDocum
                                                              const std::map<int, PageStream>& contents, bool withoutOutline)
 {
     pdf::PDFDocumentBuilder builder(&document);
-    std::set<pdf::PDFObjectReference> visitedForms;
     for (const auto& [pageIndex, stream] : contents)
     {
         const pdf::PDFPage* page = document.getCatalog()->getPage(size_t(pageIndex));
@@ -1353,7 +1416,7 @@ std::shared_ptr<const pdf::PDFDocument> documentWithContents(const pdf::PDFDocum
         edited.removeEntry("PieceInfo");
         edited.removeEntry("Thumb");
         builder.setObject(reference, pdf::PDFObject::createDictionary(std::move(edited)));
-        pruneUndrawnXObjects(builder, reference, visitedForms);
+        dropXObjectsNoLongerDrawn(builder, reference, joinedContents(document, page->getContents()), stream.data);
     }
     if (withoutOutline)
     {
@@ -1387,9 +1450,18 @@ static bool holdsExpectedElements(const PageContent& before, PageEdits& edits, c
     {
         return false;
     }
+    // Nothing the engine could paint before may be a problem now (a resource that is missing, for example).
+    if (std::any_of(after.paintErrors.begin(), after.paintErrors.end(), [&before](const QString& e) { return !before.paintErrors.contains(e); }))
+    {
+        return false;
+    }
     for (size_t i = 0; i < order.size(); ++i)
     {
         const PageElement& actual = after.elements[i];
+        if (actual.layers != before.elements[size_t(order[i].second)].layers)
+        {
+            return false;
+        }
         const auto edit = edits.find(order[i].second);
         if (actual.kind == PageElement::Kind::Text)
         {

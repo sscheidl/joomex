@@ -47,6 +47,10 @@ public:
     /// The next rectangle drawn (or a click) is the place of a new text; newTextRequested follows. Needs the object tool.
     void startNewText();
     void selectLastElement();      ///< the new text
+    /// Applies what is typed in the line editor, as Return does; needed before saving, closing and every change of the
+    /// document. False: the change is not possible; the editor stays open with the text, \p error says why.
+    bool finishTextEditing(QString* error);
+    void discardTextEditing() { closeTextEditor(false); }   ///< as Esc does
     QLineEdit* textEditor() const { return m_textEditor; }   ///< null: no line is open
 
     double zoom() const { return m_zoom; }   ///< 1.0 = 100 % (physical size on the screen)
@@ -117,8 +121,10 @@ private:
     QRectF elementViewRect(int element) const;
     void setSelectedElement(int element);
     bool moveSelectedElement(const QPointF& viewDelta);
-    void reportEdit(bool done, const QString& error);
-    void closeTextEditor(bool apply);
+    /// Says what the user has to know about an edit; false: nothing.
+    bool reportEdit(bool done, const QString& error, const QString& notice = QString());
+    /// False: what is typed cannot be applied; then the editor stays open.
+    bool closeTextEditor(bool apply, QString* error = nullptr);
     void placeTextEditor();
     int elementHandleAt(const QPointF& pos) const;        ///< a corner of the selected object; -1: none
     double resizeFactor() const;                          ///< while a corner is dragged
@@ -136,6 +142,8 @@ private:
     PageUid m_textLayerNotice = 0;  ///< the page for which the loss of the invisible text was announced
     bool m_newText = false;        ///< startNewText() waits for the rectangle
     QLineEdit* m_textEditor = nullptr;
+    bool m_applyingText = false;   ///< the document changes because of the editor
+    std::shared_ptr<const EditedPage> m_textPage;   ///< the version of the page the editor was opened on
     int m_textSegment = -1;        ///< the line that is open
     QRectF m_textBounds;           ///< where it is, default user space
     double m_textSize = 0.0;

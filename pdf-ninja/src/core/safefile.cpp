@@ -8,7 +8,7 @@
 #include <QFileInfo>
 #include <QList>
 #include <QObject>
-#include <QTemporaryFile>
+#include <QRandomGenerator>
 
 #ifdef Q_OS_WIN
 #include <windows.h>
@@ -26,7 +26,7 @@ namespace pdfninja
 /// Flushes the data of the still open temporary file to the disk (POSIX: fsync on its descriptor).
 /// On Windows Qt opens files with CreateFile and QFileDevice::handle() can be -1, so the flush is done after closing,
 /// with flushClosedFileToDisk().
-static bool flushToDisk(QTemporaryFile& file)
+static bool flushToDisk(QFile& file)
 {
     if (!file.flush())
     {
@@ -298,8 +298,60 @@ static QString carryAccessRights(const QString& target, const QString& temporary
 #endif
 }
 
-/// Moves \p from to \p to in one step. Returns an empty string on success.
-static QString moveIntoPlace(const QString& from, const QString& to, bool allowOverwrite)
+/// Creates the empty temporary file for \p target, before a byte of the document is written. On Windows a file that
+/// will replace another one has the access rights of that file from here on (review of 2027-01-02, A3): nobody else can
+/// open it while it still has the rights of the folder, because it is created without sharing. On POSIX it is private
+/// to the user until it is moved.
+static QString createTemporaryFile(const QString& folder, const QString& target, QString* error)
+{
+    for (int attempt = 0; attempt < 20; ++attempt)
+    {
+        const QString path = QDir(folder).filePath(
+            QStringLiteral(".pdf-ninja-%1.tmp").arg(QRandomGenerator::global()->generate64(), 16, 16, QLatin1Char('0')));
+#ifdef Q_OS_WIN
+        const std::wstring native = QDir::toNativeSeparators(path).toStdWString();
+        const HANDLE handle = CreateFileW(native.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr);
+        if (handle == INVALID_HANDLE_VALUE)
+        {
+            const DWORD code = GetLastError();
+            if (code == ERROR_FILE_EXISTS || code == ERROR_ALREADY_EXISTS)
+            {
+                continue;
+            }
+            *error = QObject::tr("Cannot create a file in the target folder (no write permission?): %1")
+                         .arg(qt_error_string(int(code)));
+            return QString();
+        }
+        const QString rightsError = target.isEmpty() ? QString() : carryAccessRights(target, path);
+        CloseHandle(handle);
+        if (!rightsError.isEmpty())
+        {
+            QFile::remove(path);
+            *error = rightsError;
+            return QString();
+        }
+        return path;
+#else
+        Q_UNUSED(target);
+        QFile file(path);
+        if (file.open(QIODevice::WriteOnly | QIODevice::NewOnly, QFileDevice::ReadOwner | QFileDevice::WriteOwner))
+        {
+            return path;
+        }
+        if (!QFileInfo::exists(path))
+        {
+            *error = QObject::tr("Cannot create a file in the target folder (no write permission?): %1").arg(file.errorString());
+            return QString();
+        }
+#endif
+    }
+    *error = QObject::tr("Cannot create a file in the target folder (no write permission?): %1").arg(folder);
+    return QString();
+}
+
+/// Moves \p from to \p to in one step. \p ready is asked before every attempt; an error message ends the saving.
+/// Returns an empty string on success.
+static QString moveIntoPlace(const QString& from, const QString& to, bool allowOverwrite, const std::function<QString()>& ready)
 {
 #ifdef Q_OS_WIN
     const std::wstring source = QDir::toNativeSeparators(from).toStdWString();
@@ -312,8 +364,16 @@ static QString moveIntoPlace(const QString& from, const QString& to, bool allowO
     // A virus scanner can hold a file that has just been written for a moment; a few short retries cover that.
     // Every attempt is the same single atomic move, so a retry never changes the target partially.
     DWORD error = ERROR_SUCCESS;
-    for (int attempt = 0; attempt < 6; ++attempt)
+    // The target can change while waiting, so everything that allows the replacement is looked at again each time
+    // (review of 2027-01-02, A1). What remains is the moment between that look and the move: Windows has no
+    // "replace only if unchanged".
+    constexpr int attempts = 6;
+    for (int attempt = 0; attempt < attempts; ++attempt)
     {
+        if (const QString refused = ready(); !refused.isEmpty())
+        {
+            return refused;
+        }
         if (MoveFileExW(source.c_str(), target.c_str(), flags))
         {
             return QString();
@@ -323,7 +383,10 @@ static QString moveIntoPlace(const QString& from, const QString& to, bool allowO
         {
             break;
         }
-        Sleep(DWORD(50) << attempt); // 50 ms ... 1.6 s, about 3 s in total
+        if (attempt + 1 < attempts)
+        {
+            Sleep(DWORD(50) << attempt); // 50 ms ... 0.8 s, about 1.5 s in total
+        }
     }
     if (error == ERROR_ALREADY_EXISTS || error == ERROR_FILE_EXISTS)
     {
@@ -337,6 +400,10 @@ static QString moveIntoPlace(const QString& from, const QString& to, bool allowO
     return QObject::tr("The file could not be moved into place (Windows error %1). "
                        "The target file was not changed.").arg(error);
 #else
+    if (const QString refused = ready(); !refused.isEmpty())
+    {
+        return refused;
+    }
     const QByteArray source = QFile::encodeName(from);
     const QByteArray target = QFile::encodeName(to);
     if (allowOverwrite)
@@ -364,7 +431,8 @@ static QString moveIntoPlace(const QString& from, const QString& to, bool allowO
 
 SafeWriteResult writeFileAtomically(const QString& targetPath, bool allowOverwrite,
                                     const std::function<QString(QIODevice* device)>& write,
-                                    const std::function<QString(const QString& temporaryPath)>& verify)
+                                    const std::function<QString(const QString& temporaryPath)>& verify,
+                                    const std::function<QString()>& confirm)
 {
     SafeWriteResult result;
     const QFileInfo target(targetPath);
@@ -390,36 +458,12 @@ SafeWriteResult writeFileAtomically(const QString& targetPath, bool allowOverwri
     }
 #endif
 
-    // QTemporaryFile keeps its handle open after close() (it only seeks to the start) until the object is
-    // destroyed. Windows cannot move a file with an open handle, so the object lives only while writing; afterwards
-    // the temporary file is removed explicitly on every error path.
-    QString temporaryPath;
+    const QString replaced = allowOverwrite && target.exists() ? target.absoluteFilePath() : QString();
+    const QString temporaryPath = createTemporaryFile(folder, replaced, &result.error);
+    if (temporaryPath.isEmpty())
     {
-        QTemporaryFile temporary(QDir(folder).filePath(QStringLiteral(".pdf-ninja-XXXXXX.tmp")));
-        temporary.setAutoRemove(true);
-        if (!temporary.open())
-        {
-            result.error = QObject::tr("Cannot create a file in the target folder (no write permission?): %1")
-                               .arg(temporary.errorString());
-            return result;
-        }
-
-        const QString writeError = write(&temporary);
-        if (!writeError.isEmpty())
-        {
-            result.error = writeError;
-            return result;
-        }
-        if (temporary.error() != QFileDevice::NoError || !flushToDisk(temporary))
-        {
-            result.error = QObject::tr("The file could not be written completely (disk space, network?): %1")
-                               .arg(temporary.errorString());
-            return result;
-        }
-        result.size = temporary.size();
-        temporaryPath = temporary.fileName();
-        temporary.setAutoRemove(false);
-    } // the handle is closed here
+        return result;
+    }
 
     struct RemoveUnlessKept
     {
@@ -434,28 +478,33 @@ SafeWriteResult writeFileAtomically(const QString& targetPath, bool allowOverwri
         }
     } cleanup{ temporaryPath };
 
+    {
+        QFile temporary(temporaryPath);
+        if (!temporary.open(QIODevice::ReadWrite | QIODevice::ExistingOnly))
+        {
+            result.error = QObject::tr("Cannot create a file in the target folder (no write permission?): %1")
+                               .arg(temporary.errorString());
+            return result;
+        }
+        const QString writeError = write(&temporary);
+        if (!writeError.isEmpty())
+        {
+            result.error = writeError;
+            return result;
+        }
+        if (temporary.error() != QFileDevice::NoError || !flushToDisk(temporary))
+        {
+            result.error = QObject::tr("The file could not be written completely (disk space, network?): %1")
+                               .arg(temporary.errorString());
+            return result;
+        }
+        result.size = temporary.size();
+    } // the handle is closed here: Windows cannot move a file with an open handle
+
     if (!flushClosedFileToDisk(temporaryPath))
     {
         result.error = QObject::tr("The file could not be written completely to the drive.");
         return result;
-    }
-
-#ifndef Q_OS_WIN
-    // A temporary file is private (0600); a new file gets the usual permissions of a new file (0666 & ~umask).
-    // On Windows the file inherits the permissions of the folder.
-    const mode_t mask = ::umask(0);
-    ::umask(mask);
-    ::chmod(QFile::encodeName(temporaryPath).constData(), 0666 & ~mask);
-#endif
-    // A file that replaces another one keeps the access rights of that file (review of 2027-01-01, A1-H2).
-    if (allowOverwrite && QFileInfo::exists(target.absoluteFilePath()))
-    {
-        const QString rightsError = carryAccessRights(target.absoluteFilePath(), temporaryPath);
-        if (!rightsError.isEmpty())
-        {
-            result.error = rightsError;
-            return result;
-        }
     }
 
     if (verify)
@@ -468,7 +517,31 @@ SafeWriteResult writeFileAtomically(const QString& targetPath, bool allowOverwri
         }
     }
 
-    const QString moveError = moveIntoPlace(temporaryPath, target.absoluteFilePath(), allowOverwrite);
+    const auto ready = [&]() -> QString
+    {
+        if (confirm)
+        {
+            if (const QString refused = confirm(); !refused.isEmpty())
+            {
+                return refused;
+            }
+        }
+        // A file that replaces another one keeps the access rights of that file (review of 2027-01-01, A1-H2), as they
+        // are now: they can have changed while the new file was written and checked.
+        if (allowOverwrite && QFileInfo::exists(target.absoluteFilePath()))
+        {
+            return carryAccessRights(target.absoluteFilePath(), temporaryPath);
+        }
+#ifndef Q_OS_WIN
+        // The private temporary file becomes a new file with the usual permissions of one (0666 & ~umask). On Windows
+        // it has the permissions of the folder.
+        const mode_t mask = ::umask(0);
+        ::umask(mask);
+        ::chmod(QFile::encodeName(temporaryPath).constData(), 0666 & ~mask);
+#endif
+        return QString();
+    };
+    const QString moveError = moveIntoPlace(temporaryPath, target.absoluteFilePath(), allowOverwrite, ready);
     if (!moveError.isEmpty())
     {
         result.error = moveError;

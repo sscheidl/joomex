@@ -83,6 +83,8 @@ private:
     static constexpr int objectLimit = 100000;
     /// Colour spaces nest through /Indexed and /Pattern; a deeper nesting is not examined and the page is refused.
     static constexpr int colourSpaceDepthLimit = 8;
+    /// The same for resources in the resources of forms, patterns, masks and fonts.
+    static constexpr int resourceDepthLimit = 64;
 
     void note(const QString& text)
     {
@@ -157,6 +159,31 @@ private:
         return false;
     }
 
+    /// Names may be written with escapes: /O#43 is /OC. All of them are resolved, also those that are no names.
+    static QByteArray withoutEscapes(const QByteArray& content)
+    {
+        if (!content.contains('#'))
+        {
+            return content;
+        }
+        const auto digit = [](char c) { return c >= '0' && c <= '9' ? c - '0' : c >= 'a' && c <= 'f' ? c - 'a' + 10 : c >= 'A' && c <= 'F' ? c - 'A' + 10 : -1; };
+        QByteArray result;
+        result.reserve(content.size());
+        for (qsizetype i = 0; i < content.size(); ++i)
+        {
+            if (content[i] == '#' && i + 2 < content.size() && digit(content[i + 1]) >= 0 && digit(content[i + 2]) >= 0)
+            {
+                result += char(digit(content[i + 1]) * 16 + digit(content[i + 2]));
+                i += 2;
+            }
+            else
+            {
+                result += content[i];
+            }
+        }
+        return result;
+    }
+
     /// A content stream: the names that can only be written there. "/OC" opens optional content whatever its
     /// property list is (a named resource or not, typed or not); a /Separation or /DeviceN colour space can be
     /// written in the dictionary of an inline image. The bytes are searched, not parsed: a hit inside a string or
@@ -183,7 +210,7 @@ private:
         }
         try
         {
-            const QByteArray content = m_document->getDecodedStream(object.getStream());
+            const QByteArray content = withoutEscapes(m_document->getDecodedStream(object.getStream()));
             m_findings.optionalContent = m_findings.optionalContent || hasName(content, "/OC");
             m_findings.spotColour = m_findings.spotColour || hasName(content, "/Separation") || hasName(content, "/DeviceN");
         }
@@ -280,6 +307,18 @@ private:
     {
         if (!enter(value))
         {
+            return;
+        }
+        // Forms in forms in forms: a chain that never repeats would otherwise use up the stack of the program.
+        struct Level
+        {
+            int& depth;
+            explicit Level(int& d) : depth(d) { ++depth; }
+            ~Level() { --depth; }
+        } level(m_depth);
+        if (m_depth > resourceDepthLimit)
+        {
+            note(QStringLiteral("resources nested deeper than %1").arg(resourceDepthLimit));
             return;
         }
         const pdf::PDFDictionary* resources = dictionaryOf(value, "resources");
@@ -404,6 +443,7 @@ private:
     PageFindings& m_findings;
     std::set<pdf::PDFObjectReference> m_visited;
     int m_objects = 0;
+    int m_depth = 0;
 };
 
 } // namespace

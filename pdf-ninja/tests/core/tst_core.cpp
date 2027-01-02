@@ -396,6 +396,87 @@ private slots:
 #endif
     }
 
+    /// Review of 2027-01-02, A1 and A3: the file is private from its first byte, and everything is looked at again
+    /// before every attempt to replace the target.
+    void safeWriteLooksAgainBeforeEveryAttempt()
+    {
+#ifndef Q_OS_WIN
+        QSKIP("sharing and access control lists: Windows only");
+#else
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString path = dir.filePath(QStringLiteral("target.pdf"));
+        const auto put = [&path](const QByteArray& bytes)
+        {
+            QFile file(path);
+            return file.open(QIODevice::WriteOnly | QIODevice::Truncate) && file.write(bytes) == bytes.size();
+        };
+        const auto get = [&path]
+        {
+            QFile file(path);
+            return file.open(QIODevice::ReadOnly) ? file.readAll() : QByteArray();
+        };
+        // Another program has the target open and allows writing, but not replacing it.
+        const auto hold = [&path]
+        {
+            return CreateFileW(QDir::toNativeSeparators(path).toStdWString().c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE,
+                               nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+        };
+        QVERIFY(put("old"));
+        QVERIFY(icacls({ QDir::toNativeSeparators(path), QStringLiteral("/inheritance:d") }));
+        QVERIFY(icacls({ QDir::toNativeSeparators(path), QStringLiteral("/grant"), QStringLiteral("*S-1-5-32-546:(R)") }));
+        const QString before = accessRights(path);
+        QString whileWriting;
+        const auto write = [&whileWriting](QIODevice* device)
+        {
+            whileWriting = accessRights(qobject_cast<QFile*>(device)->fileName());
+            device->write("new");
+            return QString();
+        };
+
+        HANDLE handle = hold();
+        QVERIFY(handle != INVALID_HANDLE_VALUE);
+        int asked = 0;
+        SafeWriteResult r = writeFileAtomically(path, true, write, nullptr, [&]
+        {
+            if (++asked == 1)
+            {
+                return QString();
+            }
+            put("newer");
+            CloseHandle(handle);
+            return QStringLiteral("changed");
+        });
+        QVERIFY(!r.ok);
+        QCOMPARE(r.error, QStringLiteral("changed"));
+        QCOMPARE(asked, 2);
+        QCOMPARE(get(), QByteArray("newer"));
+        QCOMPARE(whileWriting, before);
+        QCOMPARE(QDir(dir.path()).entryList(QDir::Files | QDir::Hidden).size(), 1);
+
+        // The rights of the target become narrower while the move waits: the new file has the narrower ones.
+        handle = hold();
+        QVERIFY(handle != INVALID_HANDLE_VALUE);
+        asked = 0;
+        QString narrower;
+        r = writeFileAtomically(path, true, write, nullptr, [&]
+        {
+            if (++asked == 2)
+            {
+                icacls({ QDir::toNativeSeparators(path), QStringLiteral("/remove"), QStringLiteral("*S-1-5-32-546") });
+                narrower = accessRights(path);
+                CloseHandle(handle);
+            }
+            return QString();
+        });
+        QVERIFY2(r.ok, qPrintable(r.error));
+        QCOMPARE(asked, 2);
+        QCOMPARE(get(), QByteArray("new"));
+        QVERIFY(!narrower.isEmpty() && narrower != before);
+        QCOMPARE(accessRights(path), narrower);
+#endif
+    }
+
     void sameFileThroughDifferentPaths()
     {
         QTemporaryDir dir;

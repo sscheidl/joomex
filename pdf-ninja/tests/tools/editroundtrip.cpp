@@ -636,6 +636,7 @@ int runEditRoundtrip(const QStringList& arguments)
             report.insert("invisibleTextElements", invisible);
             report.insert("stableDecomposition", first.signature == second.signature);
             report.insert("processErrors", QJsonArray::fromStringList(first.errors));
+            report.insert("processErrorsSecond", QJsonArray::fromStringList(second.errors));
             if (!lostInText.isEmpty())
             {
                 // Proposed rule R11: a parameter of the graphics state that changes inside a text object and that the
@@ -731,7 +732,7 @@ int runEditRoundtrip(const QStringList& arguments)
     PageDrawContext before(source.document);
     PageDrawContext after(reopened.source.document);
     // A page is counted once: refused (a rule), failed (the engine threw, the builder reported an error, a render
-    // reported an error or the two images cannot be compared) or compared. Only a compared page can be equal: a page
+    // or the decomposition reported an error or the two images cannot be compared) or compared. Only a compared page can be equal: a page
     // that both renders leave incomplete in the same way is not "equal" (review of 2027-01-01, A3-H1).
     int pagesRebuilt = 0;
     int pagesCompared = 0;
@@ -764,7 +765,11 @@ int runEditRoundtrip(const QStringList& arguments)
             const bool renderErrors = !errorsBefore.isEmpty() || !errorsAfter.isEmpty();
             const bool sameGeometry = source.pages[index].displaySizePoints(source.pages[index].baseQuarter) ==
                                       reopened.source.pages[index].displaySizePoints(reopened.source.pages[index].baseQuarter);
-            const bool compared = !builderErrors && !renderErrors && sameGeometry && visual.value("comparable").toBool();
+            // What the decomposition could not read is missing in the rebuilt page, whatever the two renders say
+            // (review of 2027-01-02, C1).
+            const bool processErrors = !report.value("processErrors").toArray().isEmpty() ||
+                                       !report.value("processErrorsSecond").toArray().isEmpty();
+            const bool compared = !processErrors && !builderErrors && !renderErrors && sameGeometry && visual.value("comparable").toBool();
             const bool textEqual = before.extractText(int(index)) == after.extractText(int(index));
             const bool equal = compared && visual.value("differentPixels").toDouble() == 0.0;
             const bool equalTolerant = compared && visual.value("differentBlocks").toDouble() == 0.0;

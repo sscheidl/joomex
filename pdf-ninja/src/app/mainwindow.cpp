@@ -40,7 +40,9 @@
 #include <QSplitter>
 #include <QStatusBar>
 #include <QTextBrowser>
+#include <QSignalBlocker>
 #include <QThread>
+#include <QTimer>
 #include <QToolBar>
 #include <QToolButton>
 #include <QHBoxLayout>
@@ -136,6 +138,11 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent)
     connect(m_thumbnails, &ThumbnailView::currentPageChanged, this, [this](PageUid uid)
             {
                 m_view->setPage(uid);
+                if (m_view->page() != uid)
+                {
+                    // A typed text that cannot be applied keeps its page open.
+                    QTimer::singleShot(0, this, [this] { m_thumbnails->setCurrentUid(m_view->page()); });
+                }
                 updateStatus();
             });
     connect(m_thumbnails, &ThumbnailView::deleteRequested, this, &MainWindow::deleteSelection);
@@ -185,12 +192,23 @@ MainWindow::~MainWindow() = default;
 void MainWindow::createActions()
 {
     // Texts are set in retranslate(), also when the language changes.
-    auto make = [this](const QIcon& icon, const QList<QKeySequence>& shortcuts, auto slot) -> QAction*
+    auto makeAlways = [this](const QIcon& icon, const QList<QKeySequence>& shortcuts, auto slot) -> QAction*
     {
         QAction* action = new QAction(icon, QString(), this);
         action->setShortcuts(shortcuts);
         connect(action, &QAction::triggered, this, slot);
         return action;
+    };
+    // A line of text that is being typed is part of the document before anything else happens to the document.
+    auto make = [this, makeAlways](const QIcon& icon, const QList<QKeySequence>& shortcuts, auto slot) -> QAction*
+    {
+        return makeAlways(icon, shortcuts, [this, slot]
+                          {
+                              if (finishTextEditing())
+                              {
+                                  slot();
+                              }
+                          });
     };
     using TI = QIcon::ThemeIcon;
     m_open = make(QIcon::fromTheme(TI::DocumentOpen), { QKeySequence::Open }, [this] { openWithDialog(); });
@@ -204,7 +222,7 @@ void MainWindow::createActions()
     m_ocrCurrent = make(QIcon(), { QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_E) }, [this] { startOcr(OcrScope::CurrentPage); });
     m_ocrChosen = make(QIcon(), {}, [this] { startOcr(OcrScope::ChosenPages); });
     // Close: the document goes without saving and without a question (owner's decision of 2026-12-16).
-    m_closeDocument = make(QIcon::fromTheme(TI::WindowClose), { QKeySequence(Qt::CTRL | Qt::Key_W) }, [this] { closeDocument(); });
+    m_closeDocument = makeAlways(QIcon::fromTheme(TI::WindowClose), { QKeySequence(Qt::CTRL | Qt::Key_W) }, [this] { closeDocument(); });
     m_quit = make(QIcon::fromTheme(TI::ApplicationExit), { QKeySequence(Qt::CTRL | Qt::Key_Q) }, [this] { close(); });
     m_undo = make(QIcon::fromTheme(TI::EditUndo), { QKeySequence::Undo }, [this] { m_document.undo(); });
     m_redo = make(QIcon::fromTheme(TI::EditRedo), { QKeySequence(Qt::CTRL | Qt::Key_Y), QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_Z) },
@@ -240,14 +258,14 @@ void MainWindow::createActions()
     // Del on the page list deletes pages there; in the page view it removes the selected redaction.
     m_delete = make(QIcon::fromTheme(TI::EditDelete), {}, [this] { deleteSelection(); });
 
-    m_zoomIn = make(QIcon::fromTheme(TI::ZoomIn), { QKeySequence::ZoomIn }, [this] { m_view->zoomIn(); });
-    m_zoomOut = make(QIcon::fromTheme(TI::ZoomOut), { QKeySequence::ZoomOut }, [this] { m_view->zoomOut(); });
-    m_zoom100 = make(QIcon::fromTheme(TI::ZoomFitBest), { QKeySequence(Qt::CTRL | Qt::Key_0) }, [this] { m_view->setZoom(1.0); });
-    m_fitWidth = make(QIcon::fromTheme(TI::ZoomFitBest), { QKeySequence(Qt::CTRL | Qt::Key_2) },
+    m_zoomIn = makeAlways(QIcon::fromTheme(TI::ZoomIn), { QKeySequence::ZoomIn }, [this] { m_view->zoomIn(); });
+    m_zoomOut = makeAlways(QIcon::fromTheme(TI::ZoomOut), { QKeySequence::ZoomOut }, [this] { m_view->zoomOut(); });
+    m_zoom100 = makeAlways(QIcon::fromTheme(TI::ZoomFitBest), { QKeySequence(Qt::CTRL | Qt::Key_0) }, [this] { m_view->setZoom(1.0); });
+    m_fitWidth = makeAlways(QIcon::fromTheme(TI::ZoomFitBest), { QKeySequence(Qt::CTRL | Qt::Key_2) },
                       [this] { m_view->setZoomMode(PageView::ZoomMode::FitWidth); });
-    m_fitPage = make(QIcon::fromTheme(TI::ZoomFitBest), { QKeySequence(Qt::CTRL | Qt::Key_1) },
+    m_fitPage = makeAlways(QIcon::fromTheme(TI::ZoomFitBest), { QKeySequence(Qt::CTRL | Qt::Key_1) },
                      [this] { m_view->setZoomMode(PageView::ZoomMode::FitPage); });
-    m_about = make(QIcon::fromTheme(TI::HelpAbout), { QKeySequence::HelpContents }, [this] { showAbout(); });
+    m_about = makeAlways(QIcon::fromTheme(TI::HelpAbout), { QKeySequence::HelpContents }, [this] { showAbout(); });
 
     // Language: the names are always shown in their own language.
     m_english = new QAction(QStringLiteral("English"), this);
@@ -553,6 +571,12 @@ void MainWindow::updateTitle()
 
 void MainWindow::setObjectToolActive(bool active)
 {
+    if (!active && !finishTextEditing())
+    {
+        const QSignalBlocker blocker(m_objects);
+        m_objects->setChecked(true);
+        return;
+    }
     if (active)
     {
         m_anonymize->setChecked(false);
@@ -579,17 +603,21 @@ void MainWindow::addNewText(const AddedText& place)
     start.colour = m_lastText.colour;
     NewTextDialog dialog(start, this);
     const PageUid page = m_view->page();
-    if (dialog.exec() != QDialog::Accepted)
+    while (true)
     {
-        return;
-    }
-    const AddedText text = dialog.result();
-    m_lastText = text;
-    QString error;
-    if (!m_document.addText(page, text, &error))
-    {
+        if (dialog.exec() != QDialog::Accepted)
+        {
+            return;
+        }
+        const AddedText text = dialog.result();
+        m_lastText = text;
+        QString error;
+        if (m_document.addText(page, text, &error))
+        {
+            break;
+        }
+        // The dialog comes back with what was typed.
         QMessageBox::warning(this, tr("Insert text"), error.isEmpty() ? tr("The text was not inserted.") : error);
-        return;
     }
     m_view->selectLastElement();
     statusBar()->showMessage(tr("Text inserted. Drag it to move it, double-click a line to change it, Del deletes it."), 10000);
@@ -597,6 +625,12 @@ void MainWindow::addNewText(const AddedText& place)
 
 void MainWindow::setToolActive(bool active)
 {
+    if (active && !finishTextEditing())
+    {
+        const QSignalBlocker blocker(m_anonymize);
+        m_anonymize->setChecked(false);
+        return;
+    }
     if (active)
     {
         m_objects->setChecked(false);
@@ -759,13 +793,29 @@ void MainWindow::rememberOriginal(const QString& path)
 
 QString MainWindow::suggestedName() const
 {
-    // The name of the document itself: saving under it replaces the file (owner's decision of 2026-12-16); the file
-    // dialog asks before an existing file is replaced.
+    // The name of the document itself: saving under it replaces the file (owner's decision of 2026-12-16); exportOnce()
+    // asks before an existing file is replaced.
     return m_currentPath;
+}
+
+bool MainWindow::finishTextEditing()
+{
+    QString error;
+    if (m_view->finishTextEditing(&error))
+    {
+        return true;
+    }
+    QMessageBox::warning(this, tr("Change text"), error);
+    return false;
 }
 
 bool MainWindow::maybeSave()
 {
+    // A line that is typed but not finished with Return counts as a change.
+    if (!finishTextEditing())
+    {
+        return false;
+    }
     if (!m_document.isModified() || m_document.pageCount() == 0)
     {
         return true;
@@ -1026,6 +1076,10 @@ QDialog* MainWindow::createOcrDialog(OcrScope scope)
 
 bool MainWindow::save(bool askForName, bool searchable, const QList<int>& ocrForcePages)
 {
+    if (!finishTextEditing())
+    {
+        return false;
+    }
     m_lastExports.clear();
     m_lastOffered.clear();
     const OcrScope scope = std::exchange(m_ocrScope, OcrScope::AllPages);
@@ -1115,63 +1169,103 @@ bool MainWindow::exportOnce(bool askForName, bool searchable, const QList<int>& 
     // document's own name suggested (owner's decision of 2026-12-16). The file is replaced in one step after the new
     // file was written and checked, so an error leaves it unchanged.
     QString target;
-    if (!askForName && !m_currentPath.isEmpty())
+    QString absolute;
+    bool replacingCurrent = false;
+    QStringList protectedFiles;
+    bool targetExisted = false;
+    QString targetIdentity;
+    QString targetRevision;
+    const bool withDialog = askForName || m_currentPath.isEmpty();
+    while (true)
     {
-        target = m_currentPath;
-    }
-    else
-    {
-        target = !m_testHooks.saveTarget.isEmpty()
-                     ? m_testHooks.saveTarget
-                     : QFileDialog::getSaveFileName(this, searchable ? tr("Save as searchable PDF") : tr("Save as"),
-                                                    suggestedName(), tr("PDF files (*.pdf)"));
-        if (target.isEmpty())
+        if (!withDialog)
         {
-            return false;
+            target = m_currentPath;
         }
-        if (QFileInfo(target).suffix().compare(QLatin1String("pdf"), Qt::CaseInsensitive) != 0)
+        else
         {
-            // The dialog only confirmed the name without the suffix (review finding A1-H1).
-            target += QStringLiteral(".pdf");
-            if (QFileInfo::exists(target) &&
-                QMessageBox::question(this, tr("Replace file?"),
-                                      tr("\"%1\" already exists. Replace it?").arg(QFileInfo(target).fileName()),
-                                      QMessageBox::Yes | QMessageBox::No, QMessageBox::No) != QMessageBox::Yes)
+            // The dialog of the system does not ask about an existing file: its answer would not say which version of
+            // the file was meant (review of 2027-01-02, A2). The question follows below.
+            target = !m_testHooks.saveTarget.isEmpty()
+                         ? m_testHooks.saveTarget
+                         : QFileDialog::getSaveFileName(this, searchable ? tr("Save as searchable PDF") : tr("Save as"),
+                                                        target.isEmpty() ? suggestedName() : target, tr("PDF files (*.pdf)"),
+                                                        nullptr, QFileDialog::DontConfirmOverwrite);
+            if (target.isEmpty())
             {
                 return false;
             }
+            if (QFileInfo(target).suffix().compare(QLatin1String("pdf"), Qt::CaseInsensitive) != 0)
+            {
+                target += QStringLiteral(".pdf");
+            }
         }
-    }
-    // Every other file opened or inserted in this session stays protected (review finding A1-C3).
-    const QString absolute = QFileInfo(target).absoluteFilePath();
-    const bool replacingCurrent = !m_currentPath.isEmpty() && isSameFile(m_currentPath, absolute);
-    QStringList protectedFiles;
-    QStringList candidates = m_originals;
-    for (const auto& [id, source] : m_document.sources())
-    {
-        candidates << source.filePath;
-    }
-    for (const QString& path : std::as_const(candidates))
-    {
-        if (m_currentPath.isEmpty() || !isSameFile(path, m_currentPath))
+        // Every other file opened or inserted in this session stays protected (review finding A1-C3).
+        absolute = QFileInfo(target).absoluteFilePath();
+        replacingCurrent = !m_currentPath.isEmpty() && isSameFile(m_currentPath, absolute);
+        protectedFiles.clear();
+        QStringList candidates = m_originals;
+        for (const auto& [id, source] : m_document.sources())
         {
-            protectedFiles << path;
+            candidates << source.filePath;
         }
-    }
-    for (const QString& path : std::as_const(protectedFiles))
-    {
-        if (isSameFile(path, absolute))
+        for (const QString& path : std::as_const(candidates))
         {
-            QMessageBox::warning(this, tr("Original is kept"),
-                                 tr("\"%1\" was opened or inserted in this session and is not overwritten. Only the file "
-                                    "of the current document can be replaced. Please choose another name.")
-                                     .arg(QFileInfo(absolute).fileName()));
-            return false;
+            if (m_currentPath.isEmpty() || !isSameFile(path, m_currentPath))
+            {
+                protectedFiles << path;
+            }
+        }
+        for (const QString& path : std::as_const(protectedFiles))
+        {
+            if (isSameFile(path, absolute))
+            {
+                QMessageBox::warning(this, tr("Original is kept"),
+                                     tr("\"%1\" was opened or inserted in this session and is not overwritten. Only the file "
+                                        "of the current document can be replaced. Please choose another name.")
+                                         .arg(QFileInfo(absolute).fileName()));
+                return false;
+            }
+        }
+        // The state of the target the user decides about, taken before the question: absent, or this file with this
+        // content. Whatever else is there when the new file is ready is not replaced.
+        targetExisted = QFileInfo::exists(target);
+        targetIdentity = targetExisted ? fileIdentity(target) : QString();
+        targetRevision.clear();
+        if (targetExisted)
+        {
+            // The document's own file: the bytes it was read from, so a version another program wrote since then is not
+            // overwritten (review of 2027-01-01, A1-H1). Another file chosen in Save as: what it holds now.
+            QApplication::setOverrideCursor(Qt::WaitCursor);
+            targetRevision = replacingCurrent ? m_currentRevision : fileRevision(target);
+            QApplication::restoreOverrideCursor();
+            if (targetRevision.isEmpty())
+            {
+                QMessageBox::warning(this, tr("Cannot save"),
+                                     tr("\"%1\" cannot be read, so it cannot be compared with what is replaced (it may be "
+                                        "open in another program). It was not changed. Please choose another name.")
+                                         .arg(QFileInfo(absolute).fileName()));
+                return false;
+            }
+        }
+        if (!withDialog || !targetExisted)
+        {
+            break;
+        }
+        if (!m_testHooks.saveTarget.isEmpty())
+        {
+            if (m_testHooks.replaceFile && !m_testHooks.replaceFile())
+            {
+                return false;
+            }
+            break;
+        }
+        if (QMessageBox::question(this, tr("Replace file?"), tr("\"%1\" already exists. Replace it?").arg(QFileInfo(target).fileName()),
+                                  QMessageBox::Yes | QMessageBox::No, QMessageBox::No) == QMessageBox::Yes)
+        {
+            break;
         }
     }
-    // State of the target as the user confirmed it (dialog or question above, or Save on the document's own file).
-    const bool targetExisted = QFileInfo::exists(target);
-    const QString targetIdentity = targetExisted ? fileIdentity(target) : QString();
 
     // No information dialog before saving (owner's decision of 2026-12-03): only problems that block saving are
     // reported (above) and errors after it. Graphics shared with unmasked pages are accepted: what is visible on those
@@ -1187,31 +1281,15 @@ bool MainWindow::exportOnce(bool askForName, bool searchable, const QList<int>& 
         options.ocr.pages.reset();
     }
     options.acceptSharedResources = true;
-    // Only the target the user confirmed may be replaced: it existed then and is still the same file (checked
-    // again right before the move); a file that appears later is not overwritten.
+    // Only the target the user confirmed may be replaced: it existed then and is still the same file with the same
+    // content (checked again right before the move); a file that appears later is not overwritten.
     options.allowOverwrite = targetExisted;
     options.confirmedTargetIdentity = targetIdentity;
+    options.confirmedTargetRevision = targetRevision;
     options.protectedPaths = protectedFiles;
     if (replacingCurrent)
     {
         options.replaceableOutput = m_currentPath;
-    }
-    if (targetExisted)
-    {
-        // The content the user takes the target to hold (review of 2027-01-01, A1-H1). The document's own file: the
-        // bytes it was read from, so a version another program wrote since then is not overwritten. Another file
-        // chosen in Save as: what it holds now, at the confirmation.
-        QApplication::setOverrideCursor(Qt::WaitCursor);
-        options.confirmedTargetRevision = replacingCurrent ? m_currentRevision : fileRevision(target);
-        QApplication::restoreOverrideCursor();
-        if (options.confirmedTargetRevision.isEmpty())
-        {
-            QMessageBox::warning(this, tr("Cannot save"),
-                                 tr("\"%1\" cannot be read, so it cannot be compared with what is replaced (it may be "
-                                    "open in another program). It was not changed. Please choose another name.")
-                                     .arg(QFileInfo(absolute).fileName()));
-            return false;
-        }
     }
 
     auto cancel = std::make_shared<std::atomic_bool>(false);
@@ -1464,6 +1542,7 @@ void MainWindow::closeDocument()
 
 void MainWindow::discardDocument()
 {
+    m_view->discardTextEditing();
     m_anonymize->setChecked(false);
     m_objects->setChecked(false);
     m_pageClipboard.clear();

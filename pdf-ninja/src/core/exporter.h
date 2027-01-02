@@ -32,14 +32,16 @@ struct ExportJob
     struct Page
     {
         PageUid uid = 0;
-        SourceId source = -1;
+        SourceId source = -1;           ///< key of documents; a further version of a page has a copy of its own
+        SourceId original = -1;         ///< the file the page comes from (key of originals), whatever was edited
         int sourcePage = -1;
         int quarter = 0;                ///< absolute clockwise quarter turns of the exported page
         std::vector<QRectF> masks;      ///< user space of the source page
     };
 
     std::vector<Page> pages;
-    std::map<SourceId, std::shared_ptr<const pdf::PDFDocument>> documents;
+    std::map<SourceId, std::shared_ptr<const pdf::PDFDocument>> documents;   ///< with the edits
+    std::map<SourceId, std::shared_ptr<const pdf::PDFDocument>> originals;   ///< as opened, for the redaction checks
     std::map<SourceId, std::vector<PageGeometry>> geometries;
     std::map<SourceId, QString> sourcePaths;
     std::map<SourceId, bool> encrypted;
@@ -51,10 +53,11 @@ struct ExportJob
     void applyEdits(const std::vector<std::shared_ptr<const EditedPage>>& edits);
 };
 
-/// Leaves out of a page's resources the XObjects its content does not draw, also inside its forms (\p visitedForms:
-/// forms already done). Nothing is removed when a content stream cannot be parsed.
-void pruneUndrawnXObjects(pdf::PDFDocumentBuilder& builder, pdf::PDFObjectReference pageReference,
-                          std::set<pdf::PDFObjectReference>& visitedForms);
+/// Leaves out of an edited page's resources the XObjects that \p before (its old content) draws and \p after (its new
+/// content) does not draw any more, neither directly nor through a form, a pattern, a soft mask or a Type 3 font.
+/// Nothing else is changed: no object that another page may use, and nothing at all when a content cannot be parsed.
+void dropXObjectsNoLongerDrawn(pdf::PDFDocumentBuilder& builder, pdf::PDFObjectReference pageReference,
+                               const QByteArray& before, const QByteArray& after);
 
 /// Findings before the export, shown to the user.
 struct ExportAnalysis

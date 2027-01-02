@@ -45,8 +45,11 @@ PageView::PageView(DocumentModel* document, RenderService* renderer, QWidget* pa
             });
     connect(document, &DocumentModel::changed, this, [this]
             {
-                closeTextEditor(false);   // the line may look different now (undo)
                 const PageEntry* page = entry();
+                if (m_textEditor && (!page || page->edited != m_textPage))
+                {
+                    closeTextEditor(false);   // the line may look different now (undo); a turned page keeps it
+                }
                 if (!page)
                 {
                     m_page = 0;
@@ -63,6 +66,7 @@ PageView::PageView(DocumentModel* document, RenderService* renderer, QWidget* pa
                 m_hoveredElement = -1;
                 applyZoomMode();
                 updateScrollBars();
+                placeTextEditor();
                 viewport()->update();
             });
 }
@@ -163,7 +167,10 @@ void PageView::setPage(PageUid uid)
     {
         return;
     }
-    closeTextEditor(true);
+    if (!closeTextEditor(entry() != nullptr))
+    {
+        return;   // the typed text is not lost by looking at another page
+    }
     cancelDrag();
     m_page = uid;
     setSelectedMask(0);
@@ -194,7 +201,10 @@ void PageView::setEditActive(bool active)
     {
         return;
     }
-    closeTextEditor(true);
+    if (!closeTextEditor(true))
+    {
+        return;
+    }
     m_newText = false;
     m_editActive = active;
     cancelDrag();
@@ -241,24 +251,28 @@ void PageView::setSelectedElement(int element)
     }
 }
 
-void PageView::reportEdit(bool done, const QString& error)
+bool PageView::reportEdit(bool done, const QString& error, const QString& notice)
 {
-    if (!done && !error.isEmpty())
-    {
-        Q_EMIT messageRequested(error);
-    }
+    QStringList messages{ done ? notice : error };
     // Rule R2, said once per page, not with every step.
     const std::shared_ptr<const PageContent> c = done ? content() : nullptr;
     if (c && !c->invisibleText.empty() && m_textLayerNotice != m_page && losesInvisibleText(*c, m_document->pageEdits(m_page)))
     {
         m_textLayerNotice = m_page;
-        Q_EMIT messageRequested(tr("This page loses its invisible text from a text recognition. Recognize the text again after editing."));
+        messages << tr("This page loses its invisible text from a text recognition. Recognize the text again after editing.");
     }
+    messages.removeAll(QString());
+    if (messages.isEmpty())
+    {
+        return false;
+    }
+    Q_EMIT messageRequested(messages.join(QLatin1Char(' ')));
+    return true;
 }
 
 bool PageView::deleteSelectedElement()
 {
-    if (m_selectedElement < 0)
+    if (!closeTextEditor(true) || m_selectedElement < 0)
     {
         return false;
     }
@@ -270,7 +284,7 @@ bool PageView::deleteSelectedElement()
 
 bool PageView::orderSelectedElement(bool toFront)
 {
-    if (m_selectedElement < 0)
+    if (!closeTextEditor(true) || m_selectedElement < 0)
     {
         return false;
     }
@@ -282,7 +296,10 @@ bool PageView::orderSelectedElement(bool toFront)
 
 bool PageView::editSelectedText(const QPointF& viewPos)
 {
-    closeTextEditor(true);
+    if (!closeTextEditor(true))
+    {
+        return false;
+    }
     const std::shared_ptr<const PageContent> c = content();
     if (!c || m_selectedElement < 0 || c->elements[size_t(m_selectedElement)].kind != PageElement::Kind::Text)
     {
@@ -301,7 +318,8 @@ bool PageView::editSelectedText(const QPointF& viewPos)
     }
     m_textSegment = line.segments.front();
     m_textBounds = line.bounds;
-    m_textSize = line.size;
+    m_textSize = line.size * geometry()->userUnit;
+    m_textPage = entry()->edited;
     m_textEditor = new QLineEdit(line.text, viewport());
     m_textEditor->setObjectName(QStringLiteral("textEditor"));
     m_textEditor->setAccessibleName(tr("Text of the line"));
@@ -331,18 +349,48 @@ void PageView::placeTextEditor()
     m_textEditor->setGeometry(x, qRound(line.center().y()) - height / 2, width, height);
 }
 
-void PageView::closeTextEditor(bool apply)
+bool PageView::finishTextEditing(QString* error)
 {
-    if (!m_textEditor)
+    if (closeTextEditor(true, error))
     {
-        return;
+        return true;
     }
-    // First forget the editor: taking the focus away and changing the document come back here.
+    m_textEditor->setFocus();
+    return false;
+}
+
+bool PageView::closeTextEditor(bool apply, QString* reason)
+{
+    if (!m_textEditor || m_applyingText)
+    {
+        return true;
+    }
+    bool told = false;
+    if (apply && m_textEditor->isModified())
+    {
+        QString error, notice;
+        m_applyingText = true;
+        const bool done = m_document->changeText(m_page, m_textSegment, m_textEditor->text(), &error, &notice);
+        m_applyingText = false;
+        if (!done && !error.isEmpty())
+        {
+            // The text stays where it was typed (review of 2027-01-02, B2).
+            error += QLatin1Char(' ') + tr("Your text is still in the line: change it, or press Esc to keep the old one.");
+            reportEdit(false, error);
+            viewport()->update();
+            if (reason)
+            {
+                *reason = error;
+            }
+            return false;
+        }
+        told = reportEdit(done, error, notice);
+    }
+    // First forget the editor: taking the focus away comes back here.
     QLineEdit* editor = m_textEditor;
     m_textEditor = nullptr;
+    m_textPage.reset();
     editor->removeEventFilter(this);
-    const QString text = editor->text();
-    const bool changed = editor->isModified();
     const bool hadFocus = editor->hasFocus();
     editor->hide();
     editor->deleteLater();
@@ -350,18 +398,12 @@ void PageView::closeTextEditor(bool apply)
     {
         setFocus();
     }
-    if (apply && changed)
-    {
-        QString error, notice;
-        const bool done = m_document->changeText(m_page, m_textSegment, text, &error, &notice);
-        reportEdit(done, error);
-        Q_EMIT messageRequested(done ? notice : error);
-    }
-    else
+    if (!told)
     {
         Q_EMIT messageRequested(QString());
     }
     viewport()->update();
+    return true;
 }
 
 static QRectF handleRect(const QRectF& r, int handle);
@@ -373,7 +415,10 @@ void PageView::startNewText()
         explainPage();
         return;
     }
-    closeTextEditor(true);
+    if (!closeTextEditor(true))
+    {
+        return;
+    }
     setSelectedElement(-1);
     m_newText = true;
     viewport()->setCursor(Qt::CrossCursor);
@@ -400,14 +445,17 @@ void PageView::requestNewText(const QRectF& viewRect)
         const double point = pixelsPerPoint() * m_zoom;
         rect.setWidth(std::clamp(area.right() - rect.left() - 36 * point, 60 * point, 280 * point));
     }
-    // The text is upright as the page is shown, also on a turned page.
+    // The text is upright as the page is shown, also on a turned page. Its size and width are in points, whatever the
+    // unit of the page is (/UserUnit); the matrix leads from points to that unit.
+    const double unit = geometry()->userUnit;
     const QTransform toUser = userToView().inverted();
     const QPointF corner = toUser.map(rect.topLeft());
     const QPointF right = toUser.map(rect.topRight()) - corner, down = toUser.map(rect.topLeft() + QPointF(0, 1)) - corner;
     const double width = std::hypot(right.x(), right.y()), height = std::hypot(down.x(), down.y());
     AddedText text;
-    text.matrix = QTransform(right.x() / width, right.y() / width, -down.x() / height, -down.y() / height, corner.x(), corner.y());
-    text.width = width;
+    text.matrix = QTransform(right.x() / width / unit, right.y() / width / unit, -down.x() / height / unit, -down.y() / height / unit,
+                             corner.x(), corner.y());
+    text.width = width * unit;
     // As large as the nearest text of the page.
     if (const std::shared_ptr<const PageContent> c = content())
     {
@@ -425,7 +473,7 @@ void PageView::requestNewText(const QRectF& viewRect)
                 nearest = i;
             }
         }
-        const double size = nearest < 0 ? 0.0 : m_document->textLine(m_page, nearest, corner).size;
+        const double size = nearest < 0 ? 0.0 : m_document->textLine(m_page, nearest, corner).size * unit;
         if (size > 0)
         {
             text.size = std::clamp(std::round(size * 2) / 2, 6.0, 48.0);
@@ -492,6 +540,11 @@ void PageView::mouseDoubleClickEvent(QMouseEvent* event)
         QAbstractScrollArea::mouseDoubleClickEvent(event);
         return;
     }
+    if (!closeTextEditor(true))
+    {
+        m_textEditor->setFocus();
+        return;
+    }
     // The text at this place, also when something smaller is in front of it.
     const QPointF point = userToView().inverted().map(event->position());
     const double tolerance = 3.0 / std::max(0.01, pixelsPerPoint() * m_zoom);
@@ -511,7 +564,7 @@ void PageView::mouseDoubleClickEvent(QMouseEvent* event)
 
 bool PageView::moveSelectedElement(const QPointF& viewDelta)
 {
-    if (m_selectedElement < 0)
+    if (!closeTextEditor(true) || m_selectedElement < 0)
     {
         return false;
     }
@@ -898,6 +951,11 @@ void PageView::mousePressEvent(QMouseEvent* event)
         QAbstractScrollArea::mousePressEvent(event);
         return;
     }
+    if (!closeTextEditor(true))
+    {
+        m_textEditor->setFocus();
+        return;
+    }
     const QPointF pos = event->position();
     m_dragStart = m_dragNow = pos;
     if (m_editActive && m_newText)
@@ -1064,7 +1122,11 @@ void PageView::keyPressEvent(QKeyEvent* event)
     switch (event->key())
     {
         case Qt::Key_Escape:
-            if (m_drag != Drag::None)
+            if (m_textEditor)
+            {
+                closeTextEditor(false);
+            }
+            else if (m_drag != Drag::None)
             {
                 cancelDrag();
             }
@@ -1146,6 +1208,11 @@ void PageView::keyPressEvent(QKeyEvent* event)
 
 void PageView::contextMenuEvent(QContextMenuEvent* event)
 {
+    if (!closeTextEditor(true))
+    {
+        m_textEditor->setFocus();
+        return;
+    }
     if (m_editActive)
     {
         const std::shared_ptr<const PageContent> c = content();

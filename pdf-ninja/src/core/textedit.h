@@ -70,7 +70,7 @@ private:
     pdf::PDFFontPointer m_font;
     std::map<QByteArray, QString> m_toUnicode;
     std::array<double, 256> m_widths{};
-    std::map<char32_t, Code> m_used;
+    std::map<char32_t, std::vector<Code>> m_used;   ///< every code the page uses for a character
     mutable std::map<char32_t, Code> m_found;
     mutable pdf::PDFRealizedFontPointer m_realized;
 };

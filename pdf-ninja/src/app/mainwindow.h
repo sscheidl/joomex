@@ -9,6 +9,7 @@
 #include <QMainWindow>
 #include <QSet>
 
+#include <functional>
 #include <optional>
 
 class QAction;
@@ -47,6 +48,8 @@ public:
     PageView* pageView() const { return m_view; }
     /// Starts the object tool and waits for the place of a new text.
     void insertText();
+    /// Applies a line that is still open for editing. False: not possible; the user was told.
+    bool finishTextEditing();
 
     /// The About dialog (name, version, license note, button for the license texts); the caller owns it.
     QDialog* createAboutDialog();
@@ -72,6 +75,8 @@ public:
         std::optional<OcrSettings> ocrSettings;
         /// The saved file cannot be read back after a save, as if another program held it locked.
         bool failReloadAfterSave = false;
+        /// With saveTarget: the answer of the question whether an existing file is replaced (default: yes).
+        std::function<bool()> replaceFile;
     };
     void setTestHooks(const TestHooks& hooks) { m_testHooks = hooks; }
     /// The same as the menu commands Save (writes over the document's file), Save as (\p askForName) and Save as

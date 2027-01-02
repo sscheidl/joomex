@@ -1,4 +1,4 @@
-# Architecture of PDF Ninja 1.3.1
+# Architecture of PDF Ninja 1.4.0-rc.2
 
 ## Decision
 
@@ -93,7 +93,9 @@ pdf4qt_core (static)          PDFDocumentReader · PDFRenderer/PDFPrecompiledPag
    decoded data – because it shares everything that stream draws, also what the kept page's boxes hide, review
    finding A1-C1; content streams that only place XObjects, like the `q … cm /Im0 Do Q` of scanners, do not count),
    confirmations (image or form XObjects of a masked page that also appear on an unmasked page – same
-   object or same data ≥ 256 bytes), notes (signatures become invalid).
+   object or same data ≥ 256 bytes), notes (signatures become invalid). Pages are compared as they were opened and as
+   they are after edits (`ExportJob::originals`, `Page::original`): an edit writes the content again, which must not hide
+   that two pages hold the same (review of 2027-01-02, B1). The leak check looks for both versions as well.
 3. **Masked pages** (`renderMaskedPage`): resolution = max(300 dpi, effective resolution of the page's images),
    at most 600 dpi; refused with a message above 65 535 px per side or 1.5 · 10⁹ pixels. The visible area is drawn
    unrotated in horizontal bands (16 Mpx per band) with page content and visible annotations; the mask pixels are
@@ -118,7 +120,8 @@ pdf4qt_core (static)          PDFDocumentReader · PDFRenderer/PDFPrecompiledPag
      their additional actions `AA`, and every action `A` except plain navigation (`GoTo`, `URI`, `Named`, without
      a `/Next` chain) – no scripts, launches or form submissions remain;
    * kept pages keep only the XObjects that their content streams draw (`Do`, found with the engine's lexer, inline
-     image data skipped like the renderer does); forms are pruned the same way, recursively; forms without own
+     image data skipped like the renderer does) or that fonts, patterns and soft masks without resources of their own
+     draw with the page's resources; forms are pruned the same way, recursively; forms without own
      resources count with the resources they use. Images or forms that are only inherited from the page tree or
      listed but never drawn could otherwise carry content of a masked page (review findings A1-C1, A1-C2). When a
      content stream cannot be parsed, nothing of that page is pruned;
@@ -166,19 +169,23 @@ pdf4qt_core (static)          PDFDocumentReader · PDFRenderer/PDFPrecompiledPag
    the confirmation (`ExportOptions::confirmedTargetRevision`); the target is replaced only while it still holds
    these bytes, checked before the export starts and again as the last step before the move. A version that another
    program wrote into the file since it was opened is kept, and the window offers Save as (`ExportResult::
-   targetChanged`). Between the last check and the move, which follows at once, Windows offers no way to keep another
-   program from writing; that gap remains.
-   A replaced file keeps its access rights (A1-H2): before the check of the new file, `writeFileAtomically` compares
+   targetChanged`). The move is repeated up to five times while another program holds the file (1.5 s in total); all of
+   these checks run again before every attempt (review of 2027-01-02, A1). Between the last check and the move, which follows at
+   once, Windows offers no way to keep another program from writing; that gap remains.
+   Save as asks itself whether an existing file is replaced, not the dialog of the system: identity and revision are
+   taken before the question, so the answer is about that version (A2). A target that did not exist is never replaced.
+   A replaced file keeps its access rights (A1-H2). The temporary file is created empty and without sharing, gets the rights of the
+   target and only then its content, so nobody can read it who cannot read the target (A3); a file with a new name has the
+   rights of the folder from the start, like the finished file. Before every move the rights are compared again: `writeFileAtomically` compares
    the access control list of the target with that of the new file (entries in order, protection from inheritance).
    In the usual case both have the rights of the folder and nothing is done. Otherwise the list of the target is
    written to the new file as it is (`SetFileSecurityW`, entries inherited earlier included) and read back; when it
    cannot be carried over, nothing is replaced. Volumes without access control lists (FAT, exFAT) are left out.
    The owner of the file is not carried over. POSIX: the permission bits, and a read-only target is not replaced.
    When the saved file cannot be read back for display (three attempts), the document is closed instead of going on
-   with the old pages (A1-M1). When the `.pdf` suffix is added after the dialog and that name exists, PDF Ninja
-   asks. Cancelling is checked after writing, before and after the verification; the move is the commit point
-   (A1-M1), where the interface removes its cancel button. Residual: between the last check and the rename (and its
-   short retries while a scanner holds the file) a path-based race remains possible. Exceptions of the engine during analysis or export become error messages.
+   with the old pages (A1-M1). Cancelling is checked after writing, before and after the verification; the move is the commit point
+   (A1-M1), where the interface removes its cancel button. Residual: between the last check and the rename that
+   follows it a path-based race remains possible. Exceptions of the engine during analysis or export become error messages.
 9. PDF version of the result: 1.7, or 2.0 when a source is 2.x.
 
 ## Threads
