@@ -52,10 +52,16 @@ QByteArray formatted(double value)
     return text == "-0" ? QByteArray("0") : text;
 }
 
-/// The ToUnicode map of a font, with the whole text of a code.
-std::map<QByteArray, QString> readToUnicode(const QByteArray& data)
+constexpr size_t MAP_LIMIT = 400000;          // entries of a ToUnicode map; two-byte codes have 65536 at most
+constexpr qsizetype MAP_TEXT_LIMIT = 512;     // bytes one code stands for (the limit of the PDF specification)
+constexpr size_t COMPARE_LIMIT = 4000000;     // words of a line before times after a change
+
+/// The ToUnicode map of a font, with the whole text of a code. Nothing when the map breaks the rules or is unreasonably
+/// large: a part of it would be a wrong answer (review of 2027-01-02, B5).
+std::optional<std::map<QByteArray, QString>> readToUnicode(const QByteArray& data)
 {
     std::map<QByteArray, QString> result;
+    const auto isCode = [](const QByteArray& bytes) { return bytes.size() >= 1 && bytes.size() <= 4; };
     const auto text = [](const QByteArray& utf16)
     {
         QString s;
@@ -116,6 +122,10 @@ std::map<QByteArray, QString> readToUnicode(const QByteArray& data)
             {
                 for (size_t i = 0; i + 1 < items.size(); i += 2)
                 {
+                    if (!isCode(items[i].string) || items[i + 1].string.size() > MAP_TEXT_LIMIT || result.size() >= MAP_LIMIT)
+                    {
+                        return std::nullopt;
+                    }
                     result.emplace(items[i].string, text(items[i + 1].string));
                 }
             }
@@ -124,14 +134,20 @@ std::map<QByteArray, QString> readToUnicode(const QByteArray& data)
                 for (size_t i = 0; i + 2 < items.size(); i += 3)
                 {
                     const quint32 first = codeValue(items[i].string), last = codeValue(items[i + 1].string);
-                    for (quint32 code = first; code <= last && code - first < 65536; ++code)
+                    if (!isCode(items[i].string) || items[i].string.size() != items[i + 1].string.size() ||
+                        items[i + 2].string.size() > MAP_TEXT_LIMIT ||
+                        (last >= first && (last - first >= 65536 || result.size() + (last - first) >= MAP_LIMIT)))
+                    {
+                        return std::nullopt;
+                    }
+                    for (quint64 code = first; code <= last; ++code)
                     {
                         QByteArray bytes(items[i].string.size(), '\0');
                         for (int b = 0; b < bytes.size(); ++b)
                         {
                             bytes[bytes.size() - 1 - b] = char((code >> (8 * b)) & 0xFF);
                         }
-                        const size_t index = code - first;
+                        const size_t index = size_t(code - first);
                         if (!items[i + 2].list.empty())
                         {
                             if (index < items[i + 2].list.size())
@@ -257,12 +273,29 @@ const SystemFont* systemFont(const QString& family, bool bold, bool italic)
                 font->data.resize(qsizetype(size));
                 const auto* program = reinterpret_cast<const FT_Byte*>(font->data.constData());
                 bool found = GetFontData(dc, table, 0, font->data.data(), size) == size && FT_New_Memory_Face(library, program, FT_Long(size), 0, &font->face) == 0;
-                for (FT_Long i = 1; found && family.compare(QLatin1String(font->face->family_name), Qt::CaseInsensitive) != 0 && table; ++i)
+                if (found && table)
                 {
-                    found = i < font->face->num_faces;
+                    // The face of the family with the style asked for, or its first face when Windows makes the style itself.
+                    const FT_Long count = font->face->num_faces;
+                    FT_Long chosen = -1;
+                    bool exact = false;
+                    for (FT_Long i = 0; i < count && !exact; ++i)
+                    {
+                        FT_Face face = nullptr;
+                        if (FT_New_Memory_Face(library, program, FT_Long(size), i, &face) != 0)
+                        {
+                            continue;
+                        }
+                        if (family.compare(QLatin1String(face->family_name), Qt::CaseInsensitive) == 0)
+                        {
+                            exact = ((face->style_flags & FT_STYLE_FLAG_BOLD) != 0) == bold && ((face->style_flags & FT_STYLE_FLAG_ITALIC) != 0) == italic;
+                            chosen = exact || chosen < 0 ? i : chosen;
+                        }
+                        FT_Done_Face(face);
+                    }
                     FT_Done_Face(font->face);
                     font->face = nullptr;
-                    found = found && FT_New_Memory_Face(library, program, FT_Long(size), i, &font->face) == 0;
+                    found = chosen >= 0 && FT_New_Memory_Face(library, program, FT_Long(size), chosen, &font->face) == 0;
                 }
                 if (!found)
                 {
@@ -277,7 +310,8 @@ const SystemFont* systemFont(const QString& family, bool bold, bool italic)
     if (font)
     {
         const FT_UShort permission = FT_Get_FSType_Flags(font->face);
-        if ((permission & 0x000F) == FT_FSTYPE_RESTRICTED_LICENSE_EMBEDDING || (permission & FT_FSTYPE_BITMAP_EMBEDDING_ONLY) ||
+        // The bit counts, also when a font sets others with it.
+        if ((permission & FT_FSTYPE_RESTRICTED_LICENSE_EMBEDDING) || (permission & FT_FSTYPE_BITMAP_EMBEDDING_ONLY) ||
             FT_Select_Charmap(font->face, FT_ENCODING_UNICODE) != 0 || font->face->units_per_EM == 0)
         {
             FT_Done_Face(font->face);
@@ -609,6 +643,58 @@ bool continues(const Place& place, const Place& next)
            gap < 0.8 * larger && (height < 0.12 * larger || (height < 0.55 * larger && smaller < 0.8 * larger));
 }
 
+/// True when the two pieces stand in different cells or columns although they are close: the clip path of one ends before
+/// the other, or the edge of a line, a frame or a filled area runs through the gap between them (review of 2027-01-02,
+/// B7). Without a gap there is no such edge: a highlighted word begins and ends where its background does.
+bool isSeparated(const PageContent& content, const PageEdits& edits, const Place& place, const Place& next)
+{
+    const double size = std::max(place.size, next.size);
+    const double gap = dot(next.start - place.end, place.along);
+    if (gap < 0.08 * size)
+    {
+        return false;
+    }
+    const auto endsBefore = [&](const Place& own, const QPointF& other)
+    {
+        const TextSegment& segment = content.text->segments[size_t(own.segment)];
+        const auto edit = edits.find(segment.element);
+        const bool stays = edit == edits.end() || edit->second.staysInPlace();   // a moved object has left its clip path
+        return stays && !segment.clip.isNull() && !segment.clip.adjusted(-0.5, -0.5, 0.5, 0.5).contains(other);
+    };
+    if (endsBefore(place, next.start + next.along * 0.2 * size) || endsBefore(next, place.end - place.along * 0.2 * size))
+    {
+        return true;
+    }
+    const bool horizontal = std::abs(place.along.x()) > 0.9998;
+    if (!horizontal && std::abs(place.along.y()) < 0.9998)
+    {
+        return false;   // the objects are known by upright rectangles only
+    }
+    // The gap, from the baseline to the height of small letters.
+    const QPointF up(-place.along.y(), place.along.x());
+    const double from = dot(place.end, place.along), to = dot(next.start, place.along), base = dot(place.start, up);
+    for (int i = 0; i < int(content.elements.size()); ++i)
+    {
+        if (content.elements[size_t(i)].kind != PageElement::Kind::Path)
+        {
+            continue;
+        }
+        const QRectF box = content.editedBounds(i, edits);
+        if (box.isEmpty())
+        {
+            continue;
+        }
+        const double a1 = dot(box.topLeft(), place.along), a2 = dot(box.bottomRight(), place.along);
+        const double u1 = dot(box.topLeft(), up), u2 = dot(box.bottomRight(), up);
+        const bool tall = std::min(u1, u2) < base + 0.1 * size && std::max(u1, u2) > base + 0.4 * size;
+        if (tall && ((a1 > from && a1 < to) || (a2 > from && a2 < to)))
+        {
+            return true;
+        }
+    }
+    return false;
+}
+
 /// All segments of the line that \p seed belongs to, from left to right.
 std::vector<Place> lineOf(const PageContent& content, const PageEdits& edits, int seed)
 {
@@ -634,7 +720,8 @@ std::vector<Place> lineOf(const PageContent& content, const PageEdits& edits, in
             double bestGap = 1e9;
             for (auto it = all.begin(); it != all.end(); ++it)
             {
-                if (right ? continues(end, *it) : continues(*it, end))
+                if (right ? continues(end, *it) && !isSeparated(content, edits, end, *it)
+                          : continues(*it, end) && !isSeparated(content, edits, *it, end))
                 {
                     const double gap = std::abs(right ? dot(it->start - end.end, end.along) : dot(end.start - it->end, end.along));
                     if (gap < bestGap)
@@ -723,7 +810,12 @@ TextFont::TextFont(const pdf::PDFDocument& document, const pdf::PDFDictionary& d
 
     if (const pdf::PDFObject& map = document.getObject(dictionary.get("ToUnicode")); map.isStream())
     {
-        m_toUnicode = readToUnicode(document.getDecodedStream(map.getStream()));
+        std::optional<std::map<QByteArray, QString>> codes = readToUnicode(document.getDecodedStream(map.getStream()));
+        if (!codes)
+        {
+            return;   // not usable: the text can be moved, but not changed
+        }
+        m_toUnicode = std::move(*codes);
         if (m_kind != Kind::Composite)
         {
             // Some programs write the codes of simple fonts with two bytes.
@@ -851,7 +943,11 @@ void TextFont::markUsed(const Code& code)
     const QList<uint> characters = code.text.toUcs4();
     if (characters.size() == 1 && characters.front() != QChar::ReplacementCharacter)
     {
-        m_used.emplace(char32_t(characters.front()), code);
+        std::vector<Code>& used = m_used[char32_t(characters.front())];
+        if (std::none_of(used.begin(), used.end(), [&code](const Code& other) { return other.bytes == code.bytes; }))
+        {
+            used.push_back(code);
+        }
     }
 }
 
@@ -875,14 +971,19 @@ quint64 TextFont::glyphOf(const QByteArray& bytes, const QString& text) const
     }
     // A subset keeps the place of a glyph it does not have, but not the outline.
     const pdf::PDFGlyphOutline& outline = *sequence.items.front().glyph;
-    return outline.isEmpty() && !text.front().isSpace() ? 0 : outline.getId() + 1;
+    if (outline.isEmpty())
+    {
+        return text.front().isSpace() ? 1 : 0;   // all spaces look the same
+    }
+    return outline.getId() + 1;
 }
 
 const TextFont::Code* TextFont::encode(char32_t character) const
 {
-    if (const auto used = m_used.find(character); used != m_used.end())
+    const auto used = m_used.find(character);
+    if (used != m_used.end() && used->second.size() == 1)
     {
-        return &used->second;
+        return &used->second.front();
     }
     auto [found, isNew] = m_found.emplace(character, Code());
     Code& result = found->second;
@@ -916,14 +1017,22 @@ const TextFont::Code* TextFont::encode(char32_t character) const
         bool certain = true;
         try
         {
-            if (m_kind == Kind::Composite)
+            if (used != m_used.end())
+            {
+                // The page uses several codes for this character: only when all of them look the same.
+                for (const Code& code : used->second)
+                {
+                    certain = certain && glyphOf(code.bytes, text) != 0 && consider(code.bytes);
+                }
+            }
+            else if (m_kind == Kind::Composite)
             {
                 for (auto it = m_toUnicode.begin(); certain && it != m_toUnicode.end(); ++it)
                 {
                     certain = it->second != text || consider(it->first);
                 }
             }
-            for (int code = 0; m_kind != Kind::Composite && certain && code < 256; ++code)
+            for (int code = 0; used == m_used.end() && m_kind != Kind::Composite && certain && code < 256; ++code)
             {
                 certain = consider(QByteArray(1, char(code)));
             }
@@ -1345,10 +1454,11 @@ QByteArray addedTextObject(const AddedText& added, const QByteArray& prefix, std
 
     const QTransform& m = added.matrix;
     QByteArray result = "q\n";
-    for (const double value : { m.m11(), m.m12(), m.m21(), m.m22(), m.dx(), m.dy() })
+    for (const double value : { m.m11(), m.m12(), m.m21(), m.m22() })
     {
-        result += formatted(value) + ' ';
+        result += QByteArray::number(value, 'f', 8) + ' ';
     }
+    result += formatted(m.dx()) + ' ' + formatted(m.dy()) + ' ';
     result += "cm\nBT\n";
     for (const int shift : { 16, 8, 0 })
     {
@@ -1521,6 +1631,11 @@ bool changeLineText(const PageContent& content, PageEdits& edits, int segment, c
         after.back().text += target[i];
     }
     const size_t rows = before.size(), columns = after.size();
+    if (columns + 1 > COMPARE_LIMIT / (rows + 1))
+    {
+        *error = QObject::tr("This text is too long to be changed.");
+        return false;
+    }
     std::vector<int> common((rows + 1) * (columns + 1), 0);
     const auto cell = [&](size_t i, size_t j) -> int& { return common[i * (columns + 1) + j]; };
     for (size_t i = rows; i-- > 0;)

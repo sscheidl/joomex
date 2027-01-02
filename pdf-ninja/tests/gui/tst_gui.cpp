@@ -7,6 +7,7 @@
 #include "pageview.h"
 #include "pdfengine.h"
 #include "safefile.h"
+#include "textedit.h"
 #include "thumbnails.h"
 
 #include <QAbstractButton>
@@ -497,6 +498,37 @@ private slots:
         QVERIFY(!w.close());
         QVERIFY2(asked.contains(QChar(0x0378)), qPrintable(asked));
         QVERIFY(!doc->isModified());
+        // Review of 2027-01-02, B2: the typed text is still there, for every way to leave it, until Esc.
+        const PageUid first = view->page();
+        const auto typed = [view] { return view->textEditor() && view->textEditor()->text() == QString(QChar(0x0378)); };
+        QVERIFY(typed());
+        answer(QMessageBox::Ok);
+        QVERIFY(!w.saveDocument(false, false));
+        QVERIFY(!asked.isEmpty() && typed());
+        Q_EMIT view->nextPageRequested();
+        QTest::qWait(50);
+        QCOMPARE(view->page(), first);
+        QVERIFY(typed());
+        view->setEditActive(false);
+        QVERIFY(view->editActive() && typed());
+        QVERIFY(doc->rotatePages({ first }, 1));   // the line is the same on the turned page
+        QVERIFY(typed());
+        QVERIFY(doc->undo() && typed());
+        QTest::keyClick(view->textEditor(), Qt::Key_Escape);
+        QVERIFY(!view->textEditor() && !doc->isModified());
+        // A command of the window applies what is typed first.
+        view->setFocus();
+        QVERIFY(type(QStringLiteral("Name: gedreht")));
+        for (QAction* action : w.findChildren<QAction*>())
+        {
+            if (action->shortcut() == QKeySequence(Qt::CTRL | Qt::Key_R))
+            {
+                action->trigger();
+            }
+        }
+        QCOMPARE(doc->editedPageCount(), 1);
+        QCOMPARE(doc->page(first)->userQuarter, 1);
+        QVERIFY(doc->undo() && doc->undo() && !doc->isModified());
         // Saving takes the typed line along.
         view->setFocus();
         QVERIFY(type(QStringLiteral("Name: gespeichert")));
@@ -523,6 +555,78 @@ private slots:
         QTest::keyClick(view->textEditor(), Qt::Key_Return);
         QVERIFY(doc->isModified());
         QVERIFY(!messages.isEmpty() && !messages.last().front().toString().isEmpty());
+    }
+
+    /// Review of 2027-01-02, B9 and B10: sizes of new texts are points on a page with another unit, too, and the widths
+    /// written for the standard fonts are those of the standard fonts.
+    void newTextsAreMeasuredInPoints()
+    {
+        MainWindow w;
+        w.resize(1100, 800);
+        w.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&w));
+        QVERIFY(w.openFile(fixture("edit-review.pdf")));
+        DocumentModel* doc = w.document();
+        PageView* view = w.pageView();
+        const PageUid page = doc->pages().back().uid;
+        for (int i = 1; i < doc->pageCount(); ++i)
+        {
+            Q_EMIT view->nextPageRequested();
+        }
+        QCOMPARE(view->page(), page);
+        QSignalSpy requested(view, &PageView::newTextRequested);
+        w.insertText();
+        pressInNextDialog(Qt::Key_Escape);
+        const double scale = view->zoom() * view->logicalDpiX() / 72.0;
+        const QPoint start(view->viewport()->width() / 2, 200);
+        drag(view->viewport(), start, start + QPoint(qRound(100 * scale), 60));
+        QCOMPARE(requested.count(), 1);
+        AddedText text = requested.front().front().value<AddedText>();
+        QCOMPARE(text.size, 24.0);               // as the text on the page: 12 units of 2 points
+        QCOMPARE(text.matrix.m11(), 0.5);
+        QVERIFY2(std::abs(text.width - 100.0) < 2.0, qPrintable(QString::number(text.width)));
+        text.text = QStringLiteral("Test");
+        text.size = 12.0;
+        QString error;
+        QVERIFY2(doc->addText(page, text, &error), qPrintable(error));
+        const int added = int(doc->pageContent(page)->elements.size()) - 1;
+        const QRectF box = doc->pageContent(page)->editedBounds(added, doc->pageEdits(page));
+        QVERIFY(std::abs(doc->textLine(page, added, box.center()).size - 6.0) < 0.01);
+
+        const auto widths = [&](AddedText::Family family)
+        {
+            AddedText next = text;
+            next.family = family;
+            doc->addText(page, next, &error);
+            std::vector<double> result = doc->page(page)->edited->stream.fonts.back().standardWidths;
+            result.resize(95);   // space to tilde
+            return result;
+        };
+        const std::vector<double> helvetica = {
+            278, 278, 355, 556, 556, 889, 667, 191, 333, 333, 389, 584, 278, 333, 278, 278, 556, 556, 556, 556, 556, 556, 556, 556,
+            556, 556, 278, 278, 584, 584, 584, 556, 1015, 667, 667, 722, 722, 667, 611, 778, 722, 278, 500, 667, 556, 833, 722, 778,
+            667, 778, 722, 667, 611, 722, 667, 944, 667, 667, 611, 278, 278, 278, 469, 556, 333, 556, 556, 500, 556, 556, 278, 556,
+            556, 222, 222, 500, 222, 833, 556, 556, 556, 556, 333, 500, 278, 556, 500, 722, 500, 500, 500, 334, 260, 334, 584 };
+        const std::vector<double> times = {
+            250, 333, 408, 500, 500, 833, 778, 180, 333, 333, 500, 564, 250, 333, 250, 278, 500, 500, 500, 500, 500, 500, 500, 500,
+            500, 500, 278, 278, 564, 564, 564, 444, 921, 722, 667, 667, 722, 611, 556, 722, 722, 333, 389, 722, 611, 889, 722, 722,
+            556, 722, 667, 556, 611, 722, 722, 944, 722, 722, 611, 333, 278, 333, 469, 500, 333, 444, 500, 444, 500, 444, 333, 500,
+            500, 278, 278, 500, 278, 778, 500, 500, 500, 500, 333, 389, 278, 500, 500, 722, 500, 500, 444, 480, 200, 480, 541 };
+        const auto compare = [](const std::vector<double>& got, const std::vector<double>& wanted)
+        {
+            QStringList different;
+            for (size_t i = 0; i < wanted.size(); ++i)
+            {
+                if (std::abs(got[i] - wanted[i]) > 1.0)
+                {
+                    different << QStringLiteral("%1: %2, not %3").arg(QChar(char16_t(32 + i))).arg(got[i]).arg(wanted[i]);
+                }
+            }
+            return different.join(QStringLiteral("; "));
+        };
+        QCOMPARE(compare(doc->page(page)->edited->stream.fonts.back().standardWidths, helvetica), QString());
+        QCOMPARE(compare(widths(AddedText::Family::Serif), times), QString());
+        QCOMPARE(compare(widths(AddedText::Family::Mono), std::vector<double>(95, 600.0)), QString());
     }
 
     /// A new text and a new size (docs/EDITING_DESIGN.md, section 4c): the rectangle, the dialog, the corner handles.
@@ -1162,6 +1266,42 @@ private slots:
         QVERIFY(w->saveDocument(false, false));
         QCOMPARE(int(loadPdfFile(elsewhere, [](QString*) { return false; }).source.pages.size()), pages - 2);
         QCOMPARE(contents(path), newer);
+    }
+
+    /// Review of 2027-01-02, A2: the answer to "replace it?" is about the file as it was when the question was asked.
+    void saveAsReplacesOnlyTheFileThatWasConfirmed()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString path = dir.filePath(QStringLiteral("a.pdf")), other = dir.filePath(QStringLiteral("b.pdf"));
+        QVERIFY(QFile::copy(fixture("scan.pdf"), path) && QFile::copy(fixture("ocr-ui.pdf"), other));
+        MainWindow w;
+        w.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&w));
+        QVERIFY(w.openFile(path));
+        const QByteArray old = contents(other), newer = old + "% newer\n";
+        MainWindow::TestHooks hooks;
+        hooks.saveTarget = other;
+        hooks.replaceFile = [] { return false; };
+        w.setTestHooks(hooks);
+        QVERIFY(!w.saveDocument(true, false));
+        QCOMPARE(contents(other), old);
+        // Another program writes while the question is open.
+        hooks.replaceFile = [&]
+        {
+            QFile file(other);
+            return file.open(QIODevice::WriteOnly | QIODevice::Truncate) && file.write(newer) == newer.size();
+        };
+        w.setTestHooks(hooks);
+        auto message = std::make_shared<QString>();
+        pressInNextMessageBox(Qt::Key_Return, message);
+        QVERIFY(!w.saveDocument(true, false));
+        QVERIFY2(message->contains(QStringLiteral("changed or replaced")), qPrintable(*message));
+        QCOMPARE(contents(other), newer);
+        hooks.replaceFile = [] { return true; };
+        w.setTestHooks(hooks);
+        QVERIFY(w.saveDocument(true, false));
+        QVERIFY(contents(other) != newer);
     }
 
     /// 1.3.1 (review of 2027-01-01, A1-M1): when the saved file cannot be read back, the window does not go on with

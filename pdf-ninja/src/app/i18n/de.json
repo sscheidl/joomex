@@ -294,6 +294,8 @@
  "Edit &objects": "&Objekte bearbeiten",
  "Objects": "Objekte",
  "Objects: select, move, order and delete texts, drawings and pictures of the page. Esc ends the tool.\nDouble-click a text to change it.\nDeleting is not redacting: to remove content for sure, use Redact.": "Objekte: Texte, Zeichnungen und Bilder der Seite auswählen, verschieben, anordnen und löschen. Esc beendet das Werkzeug.\nDoppelklick auf einen Text, um ihn zu ändern.\nLöschen ist kein Schwärzen: Um Inhalte sicher zu entfernen, „Schwärzen“ verwenden.",
+ "Your text is still in the line: change it, or press Esc to keep the old one.": "Ihr Text steht noch in der Zeile: Ändern Sie ihn, oder behalten Sie mit Esc den alten.",
+ "This text is too long to be changed.": "Dieser Text ist zu lang, um geändert zu werden.",
  "1 page edited": "1 Seite bearbeitet",
  "%1 pages edited": "%1 Seiten bearbeitet",
  "Click an object, drag it or use the arrow keys. Del deletes it, the right mouse button shows more. Alt+click: the object below.": "Ein Objekt anklicken und ziehen oder mit den Pfeiltasten bewegen. Entf löscht es, die rechte Maustaste zeigt mehr. Alt+Klick: das Objekt darunter."

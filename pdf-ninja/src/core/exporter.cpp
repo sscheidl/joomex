@@ -49,6 +49,7 @@ ExportJob ExportJob::fromModel(const DocumentModel& model)
         Page page;
         page.uid = entry.uid;
         page.source = entry.source;
+        page.original = entry.source;
         page.sourcePage = entry.sourcePage;
         page.quarter = model.effectiveQuarter(entry);
         for (const Mask& mask : entry.masks)
@@ -62,6 +63,7 @@ ExportJob ExportJob::fromModel(const DocumentModel& model)
         {
             const SourceDocument* source = model.source(entry.source);
             job.documents[entry.source] = source->document;
+            job.originals[entry.source] = source->document;
             job.geometries[entry.source] = source->pages;
             job.sourcePaths[entry.source] = source->filePath;
             job.encrypted[entry.source] = source->encrypted;
@@ -483,16 +485,32 @@ static ExportAnalysis analyzeExportUnguarded(const ExportJob& job)
         return analysis;
     }
 
-    // Content of every page, computed once per source page.
-    std::map<std::pair<SourceId, int>, MaskedPageContent> contents;
+    // What every page holds, once per page: as it is now and, for an edited page, also as it was. An edit writes the
+    // content of a page again, so it has another number and another hash than the same content elsewhere, and a
+    // duplicated page has another source; the redacted text is there all the same (review of 2027-01-02, B1).
+    struct Contents
+    {
+        MaskedPageContent now;
+        MaskedPageContent before;
+    };
+    std::map<std::pair<SourceId, int>, Contents> contents;
     for (const ExportJob::Page& page : job.pages)
     {
         const auto key = std::make_pair(page.source, page.sourcePage);
         if (!contents.count(key) && !job.encrypted.at(page.source))
         {
-            contents.emplace(key, collectPageContent(*job.documents.at(page.source), page.sourcePage));
+            const auto& now = job.documents.at(page.source);
+            const auto& before = job.originals.at(page.original);
+            Contents both;
+            both.now = collectPageContent(*now, page.sourcePage);
+            both.before = now == before ? both.now : collectPageContent(*before, page.sourcePage);
+            contents.emplace(key, std::move(both));
         }
     }
+    const auto overlap = [](const auto& a, const auto& b)
+    {
+        return std::any_of(a.begin(), a.end(), [&b](const auto& item) { return b.count(item) > 0; });
+    };
 
     for (int i = 0; i < int(job.pages.size()); ++i)
     {
@@ -501,7 +519,7 @@ static ExportAnalysis analyzeExportUnguarded(const ExportJob& job)
         {
             continue;
         }
-        const MaskedPageContent& maskedContent = contents.at({ masked.source, masked.sourcePage });
+        const Contents& maskedContent = contents.at({ masked.source, masked.sourcePage });
 
         std::vector<int> duplicates;
         std::vector<int> sharing;
@@ -513,48 +531,28 @@ static ExportAnalysis analyzeExportUnguarded(const ExportJob& job)
             {
                 continue;
             }
-            if (kept.source == masked.source && kept.sourcePage == masked.sourcePage)
+            if (kept.original == masked.original && kept.sourcePage == masked.sourcePage)
             {
                 duplicates.push_back(j + 1);
                 continue;
             }
-            const MaskedPageContent& keptContent = contents.at({ kept.source, kept.sourcePage });
-            bool contentShared = false;
-            if (kept.source == masked.source)
+            const Contents& keptContent = contents.at({ kept.source, kept.sourcePage });
+            // Object numbers mean the same object in the files as they were opened only.
+            const bool sameFile = kept.original == masked.original;
+            bool contentShared = sameFile && overlap(maskedContent.before.paintingContentIds, keptContent.before.paintingContentIds);
+            bool shared = sameFile && overlap(maskedContent.before.graphicIds, keptContent.before.graphicIds);
+            for (const MaskedPageContent* a : { &maskedContent.before, &maskedContent.now })
             {
-                for (const auto& id : maskedContent.paintingContentIds)
+                for (const MaskedPageContent* b : { &keptContent.before, &keptContent.now })
                 {
-                    contentShared = contentShared || keptContent.paintingContentIds.count(id) > 0;
+                    contentShared = contentShared || overlap(a->paintingContentHashes, b->paintingContentHashes);
+                    shared = shared || overlap(a->graphicHashes, b->graphicHashes);
                 }
-            }
-            for (const QByteArray& hash : maskedContent.paintingContentHashes)
-            {
-                contentShared = contentShared || keptContent.paintingContentHashes.count(hash) > 0;
             }
             if (contentShared)
             {
                 sharedContent.push_back(j + 1);
                 continue;
-            }
-            bool shared = false;
-            if (kept.source == masked.source)
-            {
-                for (const auto& id : maskedContent.graphicIds)
-                {
-                    if (keptContent.graphicIds.count(id))
-                    {
-                        shared = true;
-                        break;
-                    }
-                }
-            }
-            for (const QByteArray& hash : maskedContent.graphicHashes)
-            {
-                if (shared || keptContent.graphicHashes.count(hash))
-                {
-                    shared = true;
-                    break;
-                }
             }
             if (shared)
             {
@@ -813,8 +811,94 @@ static bool isForm(const pdf::PDFObjectStorage& storage, const pdf::PDFObject& o
     return subtype.isName() && subtype.getString() == "Form";
 }
 
-/// Keeps in \p resourcesObject only the XObjects that are drawn (\p drawn, plus what forms without own resources
-/// draw with them); forms with own resources are pruned the same way. Returns the new resources (a direct
+/// Adds to \p drawn the XObjects of \p resources that are drawn indirectly with these resources (review of 2027-01-02,
+/// B3): by forms without resources of their own, by tiling patterns, groups of soft masks and glyphs of Type 3 fonts
+/// without them. Patterns, masks and fonts count whether the content uses them or not. False: a content cannot be read.
+static bool addIndirectlyDrawn(pdf::PDFDocumentBuilder& builder, const pdf::PDFDictionary* resources, std::set<QByteArray>& drawn)
+{
+    const pdf::PDFObjectStorage* storage = builder.getStorage();
+    const auto dictionaryIn = [storage](const pdf::PDFObject& object) -> const pdf::PDFDictionary*
+    {
+        const pdf::PDFObject& resolved = storage->getObject(object);
+        return resolved.isDictionary() ? resolved.getDictionary() : resolved.isStream() ? resolved.getStream()->getDictionary() : nullptr;
+    };
+    std::vector<QByteArray> queue(drawn.begin(), drawn.end());
+    const auto read = [&](const pdf::PDFObject& object)
+    {
+        const pdf::PDFObject content = storage->getObject(object);
+        if (!content.isStream())
+        {
+            return true;
+        }
+        ContentUse use;
+        bool decodedOk = false;
+        const QByteArray data = decodeStream(builder, content.getStream(), &decodedOk);
+        if (!decodedOk || !analyzeContent(data, use))
+        {
+            return false;
+        }
+        for (const QByteArray& name : use.drawnNames)
+        {
+            if (drawn.insert(name).second)
+            {
+                queue.push_back(name);
+            }
+        }
+        return true;
+    };
+    const auto entries = [&](const char* category, const auto& examine)
+    {
+        const pdf::PDFDictionary* all = dictionaryIn(resources->get(category));
+        for (size_t i = 0; all && i < all->getCount(); ++i)
+        {
+            const pdf::PDFDictionary* entry = dictionaryIn(all->getValue(i));
+            if (entry && !examine(all->getValue(i), entry))
+            {
+                return false;
+            }
+        }
+        return true;
+    };
+    const bool readable =
+        entries("Pattern", [&](const pdf::PDFObject& object, const pdf::PDFDictionary* pattern)
+                { return pattern->hasKey("Resources") || read(object); }) &&
+        entries("ExtGState", [&](const pdf::PDFObject&, const pdf::PDFDictionary* state)
+                {
+                    const pdf::PDFDictionary* mask = dictionaryIn(state->get("SMask"));
+                    const pdf::PDFDictionary* group = mask ? dictionaryIn(mask->get("G")) : nullptr;
+                    return !group || group->hasKey("Resources") || read(mask->get("G"));
+                }) &&
+        entries("Font", [&](const pdf::PDFObject&, const pdf::PDFDictionary* font)
+                {
+                    const pdf::PDFDictionary* glyphs = font->hasKey("Resources") ? nullptr : dictionaryIn(font->get("CharProcs"));
+                    for (size_t i = 0; glyphs && i < glyphs->getCount(); ++i)
+                    {
+                        if (!read(glyphs->getValue(i)))
+                        {
+                            return false;
+                        }
+                    }
+                    return true;
+                });
+    if (!readable)
+    {
+        return false;
+    }
+    const pdf::PDFDictionary* xobjects = dictionaryIn(resources->get("XObject"));
+    while (xobjects && !queue.empty())
+    {
+        const QByteArray name = queue.back();
+        queue.pop_back();
+        const pdf::PDFObject form = storage->getObject(xobjects->get(name));
+        if (isForm(*storage, form) && !form.getStream()->getDictionary()->hasKey("Resources") && !read(xobjects->get(name)))
+        {
+            return false;
+        }
+    }
+    return true;
+}
+
+/// Keeps in \p resourcesObject only the XObjects that are drawn (\p drawn, plus what addIndirectlyDrawn() finds); forms with own resources are pruned the same way. Returns the new resources (a direct
 /// dictionary) or the unchanged object. Whenever a content stream cannot be parsed, everything is kept.
 static pdf::PDFObject pruneXObjects(pdf::PDFDocumentBuilder& builder, const pdf::PDFObject& resourcesObject,
                                     std::set<QByteArray> drawn, std::set<pdf::PDFObjectReference>& visitedForms, int depth)
@@ -833,31 +917,9 @@ static pdf::PDFObject pruneXObjects(pdf::PDFDocumentBuilder& builder, const pdf:
     }
     const pdf::PDFDictionary* xobjects = resolvedXObjects.getDictionary();
 
-    // Forms without own resources draw with these resources.
-    std::vector<QByteArray> queue(drawn.begin(), drawn.end());
-    while (!queue.empty())
+    if (!addIndirectlyDrawn(builder, resources, drawn))
     {
-        const QByteArray name = queue.back();
-        queue.pop_back();
-        const pdf::PDFObject form = storage->getObject(xobjects->get(name));
-        if (!isForm(*storage, form) || form.getStream()->getDictionary()->hasKey("Resources"))
-        {
-            continue;
-        }
-        ContentUse use;
-        bool decodedOk = false;
-        const QByteArray formContent = decodeStream(builder, form.getStream(), &decodedOk);
-        if (!decodedOk || !analyzeContent(formContent, use))
-        {
-            return resourcesObject;
-        }
-        for (const QByteArray& inner : use.drawnNames)
-        {
-            if (drawn.insert(inner).second)
-            {
-                queue.push_back(inner);
-            }
-        }
+        return resourcesObject;
     }
 
     // Forms with own resources: the same for their resources (every form object once).
@@ -909,10 +971,43 @@ static pdf::PDFObject pruneXObjects(pdf::PDFDocumentBuilder& builder, const pdf:
     return pdf::PDFObject::createDictionary(std::move(newResources));
 }
 
+void dropXObjectsNoLongerDrawn(pdf::PDFDocumentBuilder& builder, pdf::PDFObjectReference pageReference,
+                               const QByteArray& before, const QByteArray& after)
+{
+    const pdf::PDFObjectStorage* storage = builder.getStorage();
+    const pdf::PDFObject pageObject = builder.getObjectByReference(pageReference);
+    const pdf::PDFObject resourcesObject = pageObject.isDictionary() ? storage->getObject(pageObject.getDictionary()->get("Resources")) : pdf::PDFObject();
+    const pdf::PDFObject xobjectsObject = resourcesObject.isDictionary() ? storage->getObject(resourcesObject.getDictionary()->get("XObject")) : pdf::PDFObject();
+    ContentUse old, now;
+    if (!xobjectsObject.isDictionary() || !analyzeContent(before, old) || !analyzeContent(after, now) ||
+        !addIndirectlyDrawn(builder, resourcesObject.getDictionary(), now.drawnNames))
+    {
+        return;
+    }
+    pdf::PDFDictionaryBuilder kept(*xobjectsObject.getDictionary());
+    bool changed = false;
+    for (const QByteArray& name : old.drawnNames)
+    {
+        if (!now.drawnNames.count(name) && xobjectsObject.getDictionary()->hasKey(name))
+        {
+            kept.removeEntry(name);
+            changed = true;
+        }
+    }
+    if (changed)
+    {
+        pdf::PDFDictionaryBuilder resources(*resourcesObject.getDictionary());
+        resources.setEntry(pdf::PDFInplaceOrMemoryString("XObject"), pdf::PDFObject::createDictionary(std::move(kept)));
+        pdf::PDFDictionaryBuilder page(*pageObject.getDictionary());
+        page.setEntry(pdf::PDFInplaceOrMemoryString("Resources"), pdf::PDFObject::createDictionary(std::move(resources)));
+        builder.setObject(pageReference, pdf::PDFObject::createDictionary(std::move(page)));
+    }
+}
+
 /// A retained page keeps only the XObjects it draws (review findings A1-C1, A1-C2): images or forms that are
 /// inherited from the page tree or listed but never drawn could hold content of a redacted page.
-void pruneUndrawnXObjects(pdf::PDFDocumentBuilder& builder, pdf::PDFObjectReference pageReference,
-                          std::set<pdf::PDFObjectReference>& visitedForms)
+static void pruneUndrawnXObjects(pdf::PDFDocumentBuilder& builder, pdf::PDFObjectReference pageReference,
+                                 std::set<pdf::PDFObjectReference>& visitedForms)
 {
     const pdf::PDFObjectStorage* storage = builder.getStorage();
     const pdf::PDFObject pageObject = builder.getObjectByReference(pageReference);
@@ -1173,9 +1268,13 @@ static QString checkForLeaks(const ExportJob& job, const pdf::PDFDocument& resul
         {
             continue;
         }
-        const MaskedPageContent content = collectPageContent(*job.documents.at(page.source), page.sourcePage);
-        maskedStreams.insert(content.streamHashes.begin(), content.streamHashes.end());
-        maskedStrings.insert(content.strings.begin(), content.strings.end());
+        // The page as it was as well: an edit must not leave the old content behind either.
+        for (const auto& document : { job.documents.at(page.source), job.originals.at(page.original) })
+        {
+            const MaskedPageContent content = collectPageContent(*document, page.sourcePage);
+            maskedStreams.insert(content.streamHashes.begin(), content.streamHashes.end());
+            maskedStrings.insert(content.strings.begin(), content.strings.end());
+        }
     }
     // ... may only be in the result where a retained page of the result really holds it (review finding A1-C1: the
     // retained pages of the sources could hold more than the result keeps after pruning).
@@ -2167,6 +2266,7 @@ static ExportResult exportPdfUnguarded(const ExportJob& job, const QString& targ
 
     // Cancelling is possible until the file is moved into place (review finding A1-M1).
     bool cancelledWhileWriting = false;
+    bool commitStarted = false;
     auto cancelled = [&]() -> bool
     {
         cancelledWhileWriting = cancelledWhileWriting || (cancel && cancel->load());
@@ -2207,9 +2307,13 @@ static ExportResult exportPdfUnguarded(const ExportJob& job, const QString& targ
             {
                 return leak;
             }
-            // Last point before the move: cancelled? Has the target become a protected file meanwhile? Is it still
-            // the file the user confirmed (or still absent)?
-            if (cancelled())
+            return QString();
+        },
+        [&]() -> QString
+        {
+            // Last point before every attempt to move: cancelled? Has the target become a protected file meanwhile? Is
+            // it still the file the user confirmed (or still absent)?
+            if (!commitStarted && cancelled())
             {
                 return QObject::tr("Cancelled.");
             }
@@ -2233,10 +2337,11 @@ static ExportResult exportPdfUnguarded(const ExportJob& job, const QString& targ
             {
                 return changed;
             }
-            if (options.commitStarted)
+            if (!commitStarted && options.commitStarted)
             {
                 options.commitStarted();
             }
+            commitStarted = true;
             return QString();
         });
 

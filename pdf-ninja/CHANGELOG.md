@@ -1,5 +1,37 @@
 # Changelog
 
+## 1.4.0-rc.2 – not released
+
+Corrections after the review of 2027-01-02 (Codex, pull request #92: HOLD, 6 findings P1, 9 P2). All findings were
+confirmed in the source; those that show in a file were reproduced with 1.4.0-rc.1 first. Table with the tests:
+`docs/CODEX_REVIEW_1_4_0.md`. A1 to A3 and the last point of B3 also concern the released 1.3.1.
+
+* **Redaction (B1, P1).** A redacted page whose original appears again without the redaction blocks the save also when one
+  of the two was edited. 1.4.0-rc.1 saved such a file with the redacted text on the other page. The same for two pages
+  that share their content.
+* **Saving (A1, A3, both P1; A2).** Content, identity and access rights of the target are looked at again before every
+  attempt to replace it, not only before the first. The temporary file has the access rights of the target before the
+  first byte is written. *Save as* asks itself whether a file is replaced, and the answer is valid only for the file
+  as it was when the question was asked.
+* **Typed text (B2, P1).** A change that is not possible leaves the editor open with the typed text until it is corrected
+  or dropped with Esc; saving, closing, another page and another tool wait. Commands apply an open line first. The
+  dialog for new texts comes back with the text when it could not be inserted.
+* **Resources (B3, P1).** An edit takes an image out of the page's resources only when the old content drew it and the new
+  one does not, also counting fonts, patterns and soft masks without resources of their own. Shared forms are not changed.
+  An edit after which the engine reports a new paint error is refused. The clean-up of a redacting save counts
+  the same indirect uses on the pages that stay.
+* **Layers (B4, P1).** A comment in front of the name of a layer does not hide it any more, and every edit is checked for the
+  layers around every object.
+* **Text.** `/ToUnicode` maps against the rules or of unreasonable size make a text not editable (B5); cells of a table are
+  separate lines when a rule, a frame or a clip path separates them (B7); a character with several codes on the page is
+  reused only when they look the same (B8); sizes of new texts are points on pages with `/UserUnit`, too (B9);
+  a font with the *restricted* bit is not used, whatever other bits it has (B10).
+* **Limits (B6).** Resources nested deeper than 64, pages with more than 256 MB or 3 million instructions of content are
+  not editable; a line with too many words is not compared but refused.
+* Test tool (C1, C2): a page whose decomposition reports an error is not counted as compared; names with escapes are found.
+* Tests: fixture `edit-review.pdf`, export test E06, two more pages in `edit-roundtrip.pdf`, comments in
+  `edit-layers.pdf`, core and interface tests.
+
 ## 1.4.0-rc.1 – not released
 
 Release candidate for the owner's tests and the review (`docs/CODEX_REVIEW_1_4_0.md`): editing of digital PDFs. The download stays 1.3.1.

@@ -1,5 +1,32 @@
 # Review order for Codex – PDF Ninja 1.4.0-rc.1, everything since 1.3.0
 
+## Done: result of 2027-01-02 and corrections in 1.4.0-rc.2
+
+Report: pull request #92 (HOLD; 6 findings P1, 9 P2). A re-check needs only the corrections:
+`git diff 8be5443..<head of 1.4.0-rc.2> -- pdf-ninja/src`, the tests named here, and no full test run.
+
+| Finding | Correction | Test |
+|---|---|---|
+| A1 P1 | `moveIntoPlace`: `confirm` and the access rights before every attempt | core `safeWriteLooksAgainBeforeEveryAttempt` |
+| A2 P2 | own question, bound to identity and revision (`MainWindow::exportOnce`) | interface `saveAsReplacesOnlyTheFileThatWasConfirmed` |
+| A3 P1 | `createTemporaryFile`: rights of the target before the first byte | core, same test |
+| B1 P1 | `ExportJob::originals`, `analyzeExport`, `checkForLeaks` | E06 (rc.1 saves the secret) |
+| B2 P1 | `PageView::closeTextEditor`, commands finish the line first | interface `openTextEditorCountsAsChange` |
+| B3 P1 | `dropXObjectsNoLongerDrawn`, `addIndirectlyDrawn`, `PageContent::paintErrors` | E06 (rc.1 drops the image of the glyph) |
+| B4 P1 | `operandName` with the lexer, `PageElement::layers` compared | E05 (rc.1 loses the layer) |
+| B5 P2 | `readToUnicode` refuses | E06 |
+| B6 P2 | depth 64 in `scanResources`, limits in `splitContent` and `changeLineText` | E01 page 27; the limits for size and words NOT tested |
+| B7 P2 | `isSeparated` | E06 |
+| B8 P2 | `TextFont::markUsed`, `encode` | E06 |
+| B9 P2 | `PageView::requestNewText` | interface `newTextsAreMeasuredInPoints` |
+| B10 P2 | bit test, face by style | widths of Helvetica, Times and Courier (space to tilde) equal the standard ones within 1; restricted fonts and `.ttc` NOT tested |
+| C1, C2 P2 | `editroundtrip.cpp`, `withoutEscapes` | E01 pages 3 and 26 |
+
+Not taken over: a pixel comparison with every edit while working (it takes too long; E02 to E06 do it with Poppler), and a
+private file for a *new* name (it has the rights of the folder from the start, as the finished file has). The POSIX branch of `safefile.cpp` is not compiled.
+
+The order as it was given follows.
+
 **One accumulated review** (owner's decision of 2027-01-02). The last review (2027-01-01, pull request #86) covered 1.3.0 and the
 design with Phase 0. Nothing after it has had a full review: not 1.3.1, not the corrections to Phase 0, not the editing.
 Only the automatic Codex comments on pull requests #89 and #90 exist: four findings (one P1, three P2), corrected in

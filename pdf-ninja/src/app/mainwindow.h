@@ -9,6 +9,7 @@
 #include <QMainWindow>
 #include <QSet>
 
+#include <functional>
 #include <optional>
 
 class QAction;
@@ -74,6 +75,8 @@ public:
         std::optional<OcrSettings> ocrSettings;
         /// The saved file cannot be read back after a save, as if another program held it locked.
         bool failReloadAfterSave = false;
+        /// With saveTarget: the answer of the question whether an existing file is replaced (default: yes).
+        std::function<bool()> replaceFile;
     };
     void setTestHooks(const TestHooks& hooks) { m_testHooks = hooks; }
     /// The same as the menu commands Save (writes over the document's file), Save as (\p askForName) and Save as

@@ -1444,14 +1444,15 @@ def t_edit_roundtrip() -> str:
     report = tool('edit-roundtrip', source, output)
     pages = report['pages']
     summary = report['summary']
-    assert len(pages) == 25 and summary['failed'] == 0 and summary['unstableDecomposition'] == 0, summary
+    # Page 3 failed: its decomposition reports the tiling pattern it drops (review of 2027-01-02, C1).
+    assert len(pages) == 27 and summary['failed'] == 1 and summary['unstableDecomposition'] == 0, summary
     assert not any('exception' in p for p in pages), pages
     # Review of 2027-01-01, A3-H1: every page is refused, failed or compared, and only a compared page can be equal -
     # one that was built without an error and rendered without an error before and after.
-    assert summary['refused'] + summary['failed'] + summary['compared'] == 25 and summary['rebuilt'] == summary['compared'], summary
+    assert summary['refused'] + summary['failed'] + summary['compared'] == 27 and summary['rebuilt'] == summary['compared'] + 1, summary
     assert summary['withBuilderErrors'] == 0 and summary['withRenderErrors'] == 0, summary
     for page in pages:
-        assert page['status'] == ('refused' if 'refused' in page else 'compared'), page
+        assert page['status'] == ('refused' if 'refused' in page else 'failed' if page['page'] == 3 else 'compared'), page
         if page['status'] == 'compared':
             assert page['compared'] and not page['builderErrors'] and not page['renderErrorsBefore'] and not page['renderErrorsAfter'], page
     # R3: the page with optional content is refused and stays as it is. Proposed rule R10 (risk E8): so is the page
@@ -1465,20 +1466,22 @@ def t_edit_roundtrip() -> str:
     # when it cannot look. Pages 21 to 25 went through the scan as it was before (all five were rebuilt, four were
     # called equal): optional content only inside a tiling pattern (21), an annotation of a layer (22), a /Separation
     # space in the innermost of 20 nested forms (23), a soft mask that refers to a missing object (24), a /Separation
-    # space in the dictionary of an inline image (25).
+    # space in the dictionary of an inline image (25). Review of 2027-01-02, C2 and B6: a layer whose name has an escape
+    # and no property list (26), forms nested deeper than the scan goes (27).
     assert [(p['page'], p['refused'][:7]) for p in pages if 'refused' in p] == [
         (4, 'optiona'), (11, 'shading'), (15, 'graphic'), (16, 'soft ma'), (17, 'spot co'), (18, 'soft ma'), (19, 'spot co'),
-        (21, 'optiona'), (22, 'optiona'), (23, 'spot co'), (24, 'not ful'), (25, 'spot co')], pages
+        (21, 'optiona'), (22, 'optiona'), (23, 'spot co'), (24, 'not ful'), (25, 'spot co'),
+        (26, 'optiona'), (27, 'not ful')], pages
     assert [p['page'] for p in pages if p['softMask']] == [16, 18], pages
     assert [p['page'] for p in pages if p['spotColour']] == [17, 19, 23, 25], pages
     assert [p['page'] for p in pages if p['shadingPattern']] == [11], pages
     assert [(p['page'], p['scanIncomplete']) for p in pages if p['scanIncomplete']] == [
-        (24, ['unresolved reference: soft mask'])], pages
+        (24, ['unresolved reference: soft mask']), (27, ['resources nested deeper than 64'])], pages
     assert all(p['refusedBy'][0] == p['refused'] for p in pages if 'refused' in p), pages
     assert pages[14]['refused'].endswith('renderingIntent'), pages[14]
     assert report['graphicsStateChangesInText'] == {'alphaFilling': 1, 'dashPattern': 2, 'lineCap': 2, 'lineJoin': 2,
                                                     'lineWidth': 3, 'miterLimit': 1, 'renderingIntent': 1}, report
-    assert [p['page'] for p in pages if p['optionalContent']] == [4, 21, 22], pages
+    assert [p['page'] for p in pages if p['optionalContent']] == [4, 21, 22, 26], pages
     # R4 and R2 are recognized.
     assert [p['page'] for p in pages if p['tagged']] == [5], pages
     assert [p['page'] for p in pages if p.get('invisibleTextElements')] == [6], pages
@@ -1884,6 +1887,60 @@ def t_edit_layers() -> str:
     return '5 edits, each looked at with the layers as they are and the other way round; hidden objects untouched; layer inside a text object refused'
 
 
+def t_edit_review() -> str:
+    """The findings of the review of 2027-01-02 that show in a file (docs/reviews)."""
+    require('pdftotext', 'pdftoppm', 'qpdf')
+    name = 'edit-review.pdf'
+    source = FX / name
+    mask = [[60, 690, 300, 720]]
+    note = {'add': [{'text': 'NOTES', 'x': 300, 'y': 300}]}
+    moved = {'edits': [{'element': 1, 'dx': 50}]}
+    # B1: the same page twice, or two pages with the same content, one redacted and the other not. An edit of either
+    # must not hide that, in both orders.
+    count = 0
+    for other in (0, 1):
+        for edit_masked, edit_kept in ((note, {}), (moved, {}), ({}, note), ({}, moved), (note, moved), ({}, {})):
+            masked = {'source': 0, 'page': 0, 'masks': mask, **edit_masked}
+            kept = {'source': 0, 'page': other, **edit_kept}
+            for pages in ([masked, kept], [kept, masked]):
+                result, out = export('edit-review-b1', [name], pages, acceptShared=True)
+                assert not result.get('ok') and not out.exists() and 'redact' in json.dumps(result).lower(), (other, pages, result)
+                count += 1
+    # Both redacted, or the page alone: the secret is gone, the rest of an edited page is there.
+    for tag, pages in {'both': [{'source': 0, 'page': 0, 'masks': mask, **note}, {'source': 0, 'page': 1, 'masks': mask}],
+                       'alone': [{'source': 0, 'page': 0, 'masks': mask, **moved}]}.items():
+        result, out = export(f'edit-review-{tag}', [name], pages, acceptShared=True)
+        assert result['ok'] and b'SYNTHETIC_SECRET' not in decompressed(out) and 'SYNTHETIC' not in text(out), result
+
+    # B3: what only a font and a soft mask draw stays, whatever is edited; an image that was deleted goes.
+    hole = lambda x0, y0, x1, y1: (x0 - 2, 842 - y1 - 2, x1 + 2, 842 - y0 + 2)
+    before = render(source, 3, 72, 'er')
+    for tag, edit, where, gone in (('rectangle', {'element': 0, 'delete': True}, hole(72, 700, 152, 740), b''),
+                                   ('image', {'element': 3, 'delete': True}, hole(72, 300, 152, 380), b'/Im7')):
+        result, out = export(f'edit-review-{tag}', [name], [{'source': 0, 'page': 2, 'edits': [edit]}])
+        assert result['ok'], result
+        assert diff_outside(before, render(out, 1, 72, 'er'), [where], 0) == (0, 0), f'{tag}: other places changed'
+        raw = decompressed(out)
+        kept = [n for n in (b'/Im6', b'/Im7', b'/Im8', b'/Im9') if re.search(n + rb' \d+ 0 R', raw)]
+        assert kept == [n for n in (b'/Im6', b'/Im7', b'/Im8', b'/Im9') if n != gone], (tag, kept)
+    blank = render(source, 3, 72, 'er')
+    assert diff_outside(blank, (blank[0], blank[1], b'\xff' * len(blank[2])), [(0, 0, 595, 842 - 560), (200, 0, 595, 842), (0, 842 - 510, 595, 842)], 0)[1] > 0, \
+        'the image of the glyph is not drawn at all'
+
+    # B7: cells next to each other are different lines; a highlighted word is not a cell.
+    lines = [line['text'] for line in tool('texts', source)['pages'][3]['lines']]
+    assert lines == ['LEFT', 'RIGHT', 'LEFT', 'RIGHT', 'LEFT RIGHT', 'LEFT', 'RIGHT', 'MOREHIGHLIGHT', 'LEFT', 'RIGHT'], lines
+    # B8: the page has two codes for the A, which look different: neither is taken for a new one.
+    result, out = export('edit-review-b8', [name], [{'source': 0, 'page': 4, 'texts': [{'line': 1, 'text': 'AAA'}]}])
+    if result.get('ok'):
+        assert b'/PNinja' in decompressed(out), 'a code was chosen that is not certain'
+    # B5: maps against the rules: such text is not offered for editing, but can be moved.
+    assert tool('texts', source)['pages'][5]['lines'] == [], tool('texts', source)['pages'][5]
+    result, out = export('edit-review-b5', [name], [{'source': 0, 'page': 5, 'edits': [{'element': 0, 'dx': 20}]}])
+    assert result['ok'], result
+    return f'{count} exports of a page redacted in one place only refused; resources, cells, codes and maps'
+
+
 def main() -> int:
     global TOOL, WORK, FX, MANIFEST, ONLY
     # Details may contain any Unicode character (subscripts, arrows); a Windows console code page must not end the run.
@@ -1944,6 +2001,7 @@ def main() -> int:
     record('E02', 'editing objects: an edit changes the edited object and nothing else', t_edit_objects)
     record('E04', 'resizing objects, new texts', t_edit_new)
     record('E05', 'editing pages with layers: every object stays in its layer', t_edit_layers)
+    record('E06', 'editing: the findings of the review of 2027-01-02', t_edit_review)
     record('E01', 'editing design, Phase 0: round trip of the page content editor without edits', t_edit_roundtrip)
 
     environment = {'platform': platform.platform(), 'python': platform.python_version(),

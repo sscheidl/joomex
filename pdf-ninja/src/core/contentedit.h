@@ -6,6 +6,7 @@
 #include <QPointF>
 #include <QRectF>
 #include <QString>
+#include <QStringList>
 #include <QTransform>
 
 #include <map>
@@ -38,6 +39,7 @@ struct PageElement
     bool movable = true;      ///< false: painted with a pattern, which is fixed to the page and would not move along
     int firstOperator = 0;    ///< range in PageContent::operators
     int lastOperator = 0;
+    std::vector<QByteArray> layers;   ///< the instructions that begin the layers around it, from outside to inside
 };
 
 struct PageText;
@@ -107,6 +109,7 @@ struct PageContent
     std::shared_ptr<const PageText> text;
     int newTexts = 0;                    ///< how many of the last objects are new texts (addTextToPage)
     QRectF pageBox;                      ///< the visible part of the page
+    QStringList paintErrors;             ///< what the engine reports when it paints the page
     QString error;                       ///< why the page cannot be edited; empty: it can
     QString detail;                      ///< the technical reason, for the test tool only
 
@@ -155,7 +158,7 @@ struct PageStream
 PageStream editedContentStream(const PageContent& content, const PageEdits& edits);
 
 /// A copy of \p document in which the pages of \p contents (page index -> new content stream) have that content.
-/// Resources the new content no longer draws are left out of the page. The other objects are shared, not copied.
+/// Images and forms that only the old content draws are left out of the page's resources. The other objects are shared, not copied.
 std::shared_ptr<const pdf::PDFDocument> documentWithContents(const pdf::PDFDocument& document,
                                                              const std::map<int, PageStream>& contents,
                                                              bool withoutOutline = false);

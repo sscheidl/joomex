@@ -53,7 +53,7 @@ as it did for redaction.
 | E1 | The builder writes no marked content (`BDC`/`BMC`/`EMC` are only named, not written). | Optional content (`/OC`) membership is lost: hidden content of an edited page would become **visible**. Tags of tagged PDFs no longer reach the edited page. → §5 rules R3, R4. |
 | E2 | Form XObjects are decomposed; the page is written as one flat stream. | Shared forms (letterheads) are copied into the edited page; size can grow. Other pages are not affected. |
 | E3 | Tiling patterns with more than 512 tiles are not painted (`MAXIMUM_TILING_PATTERN_TILE_COUNT`). | Content can disappear silently. → visual check (§6). |
-| E4 | The XObject dictionary of the original page is carried over. | A deleted image would stay in the file. → prune undrawn XObjects (`pruneUndrawnXObjects` exists). |
+| E4 | The XObject dictionary of the original page is carried over. | A deleted image would stay in the file. → leave out what is no longer drawn (`dropXObjectsNoLongerDrawn`, §4a). |
 | E5 | Fallback glyphs come from Windows system fonts; the engine does not look at the font's embedding permission (no `fsType` check in `pdfeditorfallbackfont.cpp`). A character missing in every substitute font becomes an empty glyph with an error message. | Rule R7. |
 | E6 | A text object is whatever the producer put into one `BT … ET`: a word, a line fragment or a whole paragraph. | Editing works per text object; a sentence across lines can be two objects. No reflow. |
 | E7 | **Measured in Phase 0:** the engine anchors the tiles of a tiling pattern at the filled path, not at the pattern origin, and draws the original the same way. | The rebuilt page (tiles as paths) is shifted for other viewers while the engine's own comparison calls it equal: the visual check of §6 cannot see it. → pages that paint with a tiling pattern are not editable until this is solved (proposed rule R8, `docs/EDITING_PHASE0.md` §3). |
@@ -109,9 +109,10 @@ an edited page again from what it understood. Phase 1 does not use that editor (
 * **Moving** deletes at the old place and repeats the object's own bytes there, in `q … Q`, with the graphics state
   and the clip path that were valid for it, shifted as a whole. A picture moves together with its frame.
 * **Order** is the same, written in front of or behind the whole page.
-* `/Resources` stay (without XObjects that are no longer drawn). No font, colour, code or form is written anew.
+* `/Resources` stay, except XObjects that the page drew itself and does not draw any more, neither directly nor through a
+  form, font, pattern or soft mask (`dropXObjectsNoLongerDrawn`). Objects that other pages may share are not changed. No font, colour, code or form is written anew.
 * **Check of every edit:** the edited page is read again and must hold exactly the expected objects at the expected
-  places; else the edit is refused and nothing changes. This takes the place of the visual check of §6.
+  places, in the same layers, and the engine must report no paint error that was not there before; else the edit is refused and nothing changes. This takes the place of the visual check of §6.
 * **Model:** `PageEntry::edited` is an immutable version of the page with its edits; undo, copies of pages, view and
   thumbnails use it. The export puts all edited pages of a file into one copy of it; then redactions, as before.
 
@@ -130,7 +131,9 @@ Built on §4a (`src/core/textedit.*`); the engine's text editor is not used.
 * **What the user edits is a line**, not a text object: Word and LibreOffice write one text object for every change of
   the format, so "Name: **bold** and more" is three. A line is what follows on the same baseline with a gap of less
   than 0.8 of the font size (raised and lowered figures included). What follows on the line moves by as much as the text
-  in front of it became longer or shorter; a column further away and all other lines stay. There is no reflow.
+  in front of it became longer or shorter; a column further away and all other lines stay. Closer pieces are separate
+  when the clip path of one ends before the other, or when the edge of a line, frame or filled area runs through the gap
+  between them (cells of a table). Not seen: a grid that is one single path, and cells with nothing at all between them. There is no reflow.
 * **Reading.** Codes, widths and `/ToUnicode` come from the font dictionary. The engine's own table keeps one
   character per code: it reads a "fi" or "tt" ligature as one letter, and a new "i" could get the code of the ligature. A wide
   gap in a `TJ` array reads as a space. Characters with an `/ActualText` of their own (LibreOffice puts "ä" together
@@ -138,11 +141,11 @@ Built on §4a (`src/core/textedit.*`); the engine's text editor is not used.
 * **Changing (R13).** Old and new text are compared by words, then by letters at both ends of a changed word.
   Characters that stay keep code, font and spacing; instructions without a change keep their bytes. New characters
   take the format of what they replace, else of what is in front of them.
-* **New characters** get a code of the font only when it is certain: the page uses it already, or exactly one code
-  has that text, a width and an outline (a subset keeps the place of glyphs it does not contain). Else R7.
+* **New characters** get a code of the font only when it is certain: the page uses exactly one code for it (or several that
+  look the same), or exactly one code has that text, a width and an outline (a subset keeps the place of glyphs it does not contain). Else R7.
 * **R7 as built:** the outline of an installed font goes into a Type 3 font of the page; no font program is embedded.
   First the same family, then Arial, Times New Roman or Courier New by kind, then Segoe UI and Segoe UI Symbol; a
-  font whose `fsType` is *restricted* or *bitmap only* is not used. The status bar names the font and the characters.
+  font whose `fsType` has the bit *restricted* (also together with others) or *bitmap only* is not used. The status bar names the font and the characters.
   No permitted font has it: refused, the character is named.
 * **Check:** the page is read again; every character of every text must be there with its text at the calculated place.
 * **Not possible:** text the file gives no letters for (no `/ToUnicode`, only glyph numbers), text in a form XObject,

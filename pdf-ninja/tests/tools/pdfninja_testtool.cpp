@@ -118,6 +118,7 @@ static bool readJob(const QString& path, ExportJob* job, ExportOptions* options,
             return false;
         }
         job->documents[i] = source.document;
+        job->originals[i] = source.document;
         job->geometries[i] = source.pages;
         job->sourcePaths[i] = source.filePath;
         job->encrypted[i] = source.encrypted;
@@ -130,6 +131,7 @@ static bool readJob(const QString& path, ExportJob* job, ExportOptions* options,
         ExportJob::Page page;
         page.uid = quint64(job->pages.size() + 1);
         page.source = p.value("source").toInt();
+        page.original = page.source;
         page.sourcePage = p.value("page").toInt();
         if (!job->geometries.count(page.source) || page.sourcePage < 0 ||
             page.sourcePage >= int(job->geometries[page.source].size()))

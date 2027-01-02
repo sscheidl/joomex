@@ -919,6 +919,13 @@ def make_edit_roundtrip(out: Path, manifest: dict) -> None:
     for _ in range(19):
         nested = pdf.add(PDF.stream(f'/Type /XObject /Subtype /Form /BBox [0 0 300 200] /Resources << /XObject << /Fn {nested} 0 R >> >>'.encode(),
                                     b'/Fn Do'))
+    # Pages 26 and 27: a layer whose name is written with an escape and has no property list; more forms in each other
+    # than are examined.
+    escaped_layer = pdf.add(PDF.stream(b'/Type /XObject /Subtype /Form /BBox [0 0 50 50]', b'/O#43 /L9 BDC 1 0 0 rg 0 0 50 50 re f EMC'))
+    chain = pdf.add(PDF.stream(b'/Type /XObject /Subtype /Form /BBox [0 0 50 50]', b'0 0 1 rg 0 0 50 50 re f'))
+    for _ in range(80):
+        chain = pdf.add(PDF.stream(f'/Type /XObject /Subtype /Form /BBox [0 0 50 50] /Resources << /XObject << /Fn {chain} 0 R >> >>'.encode(),
+                                   b'/Fn Do'))
     dangling = pdf.add(b'<< /Type /ExtGState /SMask 999999 0 R >>')
     inline_image = (f'BI /W 2 /H 2 /BPC 8 /CS [/Separation /NinjaInline /DeviceRGB {plain_tint}] ID '.encode()
                     + bytes((0, 85, 170, 255)) + b' EI')
@@ -1006,6 +1013,10 @@ def make_edit_roundtrip(out: Path, manifest: dict) -> None:
         ('BT /F1 14 Tf 72 760 Td (EDIT_MASK_UNRESOLVED) Tj ET\nq /GD gs 0 0 1 rg 100 300 300 200 re f Q\n',
          f'{fonts} /ExtGState << /GD {dangling} 0 R >>', ''),
         (b'BT /F1 14 Tf 72 760 Td (EDIT_SPOT_INLINE) Tj ET\nq 100 0 0 100 100 400 cm ' + inline_image + b' Q\n', fonts, ''),
+        ('BT /F1 14 Tf 72 760 Td (EDIT_LAYER_ESCAPED) Tj ET\nq 1 0 0 1 100 400 cm /Fe Do Q\n',
+         f'{fonts} /XObject << /Fe {escaped_layer} 0 R >>', ''),
+        ('BT /F1 14 Tf 72 760 Td (EDIT_NESTED_FORMS) Tj ET\nq 1 0 0 1 100 400 cm /Fc Do Q\n',
+         f'{fonts} /XObject << /Fc {chain} 0 R >>', ''),
     ]
     refs = [pdf.reserve() for _ in bodies]
     for ref, (body, resources, extra) in zip(refs, bodies):
@@ -1118,7 +1129,7 @@ def make_edit_layers(out: Path, manifest: dict) -> None:
     resources = pdf.add(f'<< /Font << /F1 {font} 0 R >> /XObject << /Fm1 {form} 0 R >> /Properties << /L1 {off} 0 R /L2 {on} 0 R >> >>'.encode())
     first = (b'0.9 0.9 0.6 rg 60 200 400 500 re f\n'                                            # 0
              b'/OC /L1 BDC 1 0 0 rg 100 600 80 40 re f EMC\n'                                    # 1: hidden
-             b'/O#43 /L2 BDC 0 0 1 rg 100 500 80 40 re f\n'                                      # 2: in the visible layer
+             b'% a comment (/OC\n/O#43 % and one more\n /L2 BDC 0 0 1 rg 100 500 80 40 re f\n'    # 2: in the visible layer
              b'/Span << /Lang (en) >> BDC BT 0 g /F1 14 Tf 72 740 Td (EDIT_IN_LAYER) Tj ET EMC\n'  # 3: also in it
              b'/OC /L1 BDC BT 0 g /F1 14 Tf 72 720 Td (EDIT_NESTED_OFF) Tj ET EMC EMC\n'         # 4: hidden, nested
              b'q 1 0 0 1 300 600 cm /Fm1 Do Q\n'                                                 # 5: hidden form
@@ -1133,6 +1144,64 @@ def make_edit_layers(out: Path, manifest: dict) -> None:
                      f'/OCProperties << /OCGs [{off} 0 R {on} 0 R] /D << /OFF [{off} 0 R] >> >> >>'.encode())
     (out / 'edit-layers.pdf').write_bytes(pdf.serialize(catalog))
     manifest['edit-layers.pdf'] = {'pages': [{'markers': {}}, {'markers': {}}], 'secrets': []}
+
+
+def make_edit_review(out: Path, manifest: dict) -> None:
+    """The cases of the review of 2027-01-02. Pages 1 and 2 share one content stream (B1). Page 3: images that only a
+    Type 3 font and a soft mask draw, both without resources of their own (B3). Page 4: cells of tables (B7). Page 5: a
+    character with two codes that look different (B8). Page 6: /ToUnicode maps against the rules (B5). Page 7: a page
+    whose unit is two points (B9)."""
+    pdf = PDF()
+    catalog, pages_ref = pdf.reserve(), pdf.reserve()
+    helvetica = lambda extra: pdf.add(b'<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding /FirstChar 32 /LastChar 255 '
+                                      b'/Widths [' + b'500 ' * 224 + b'] ' + extra + b' >>')
+    font = helvetica(b'')
+    image = lambda seed: pdf.add(PDF.stream(b'/Type /XObject /Subtype /Image /Width 16 /Height 16 /ColorSpace /DeviceGray /BitsPerComponent 8',
+                                            bytes((x * 15 + y * seed) % 256 for y in range(16) for x in range(16))))
+    glyph = pdf.add(PDF.stream(b'', b'1000 0 d0 40 w 0 0 1000 1000 re S q 600 0 0 600 200 200 cm /Im9 Do Q'))
+    drawn_font = pdf.add(f'<< /Type /Font /Subtype /Type3 /FontBBox [0 0 1000 1000] /FontMatrix [0.001 0 0 0.001 0 0] /FirstChar 97 /LastChar 97 '
+                         f'/Widths [1000] /Encoding << /Type /Encoding /Differences [97 /a] >> /CharProcs << /a {glyph} 0 R >> >>'.encode())
+    group = pdf.add(PDF.stream(f'/Type /XObject /Subtype /Form /BBox [0 0 {A4[0]} {A4[1]}] /Group << /S /Transparency /CS /DeviceGray >>'.encode(),
+                               b'q 100 0 0 100 300 500 cm /Im8 Do Q'))
+    masked = pdf.add(f'<< /Type /ExtGState /SMask << /Type /Mask /S /Luminosity /G {group} 0 R >> >>'.encode())
+    wide = pdf.add(PDF.stream(b'', b'900 0 d0 0 0 800 700 re f'))
+    narrow = pdf.add(PDF.stream(b'', b'400 0 d0 0 0 200 700 re f'))
+    both_a = pdf.add(PDF.stream(b'', b'begincmap 1 begincodespacerange <00> <FF> endcodespacerange 2 beginbfchar <61> <0041> <62> <0041> endbfchar endcmap'))
+    two_codes = pdf.add(f'<< /Type /Font /Subtype /Type3 /FontBBox [0 0 1000 1000] /FontMatrix [0.001 0 0 0.001 0 0] /FirstChar 97 /LastChar 98 '
+                        f'/Widths [900 400] /Encoding << /Type /Encoding /Differences [97 /a /b] >> /CharProcs << /a {wide} 0 R /b {narrow} 0 R >> '
+                        f'/ToUnicode {both_a} 0 R >>'.encode())
+    bad_map = lambda body: helvetica(b'/ToUnicode %d 0 R' % pdf.add(PDF.stream(b'', b'begincmap ' + body + b' endcmap')))
+    too_wide = bad_map(b'1 beginbfrange <0000000041> <000000005A> <0041> endbfrange')
+    too_many = bad_map(b'100 beginbfrange ' + b''.join(b'<%08X> <%08X> <0041> ' % (i << 16, (i << 16) + 65535) for i in range(100)) + b'endbfrange')
+    shared = pdf.add(PDF.stream(b'', b'BT /F1 14 Tf 72 700 Td (SYNTHETIC_SECRET) Tj ET\nBT /F1 14 Tf 72 500 Td (SAMPLE) Tj ET\n'))
+    cell = lambda x, y, word: f'BT /F1 12 Tf {x} {y} Td ({word}) Tj ET\n'
+    cells = (cell(72, 700, 'LEFT') + cell(100, 700, 'RIGHT') + '97.5 695 0.5 20 re f\n'                                   # a rule between them
+             + 'q 72 650 26 20 re W n ' + cell(72, 655, 'LEFT') + 'Q q 99 650 60 20 re W n ' + cell(100, 655, 'RIGHT') + 'Q\n'   # clip paths
+             + cell(72, 610, 'LEFT') + cell(100, 610, 'RIGHT')                                                            # nothing: one line
+             + '70 555 28 20 re S 98 555 60 20 re S\n' + cell(72, 560, 'LEFT') + cell(100, 560, 'RIGHT')                  # frames
+             + '1 1 0 rg 96 505 24 16 re f 0 g\n' + cell(72, 510, 'MORE') + cell(96, 510, 'HIGH') + cell(120, 510, 'LIGHT')   # highlighted word
+             + 'q 0 1 -1 0 400 100 cm ' + cell(0, 0, 'LEFT') + cell(28, 0, 'RIGHT') + '25.5 -5 0.5 20 re f Q\n')           # turned
+    bodies = [
+        (shared, f'/Font << /F1 {font} 0 R >>', A4, ''),
+        (shared, f'/Font << /F1 {font} 0 R >>', A4, ''),
+        ('0.8 0.9 1 rg 72 700 80 40 re f\nBT 0 g /T3 60 Tf 72 500 Td (a) Tj ET\nq /GM gs 0 0 1 rg 300 500 100 100 re f Q\n'
+         'q 80 0 0 80 72 300 cm /Im7 Do Q\n',
+         f'/Font << /T3 {drawn_font} 0 R >> /ExtGState << /GM {masked} 0 R >> '
+         f'/XObject << /Im6 {image(3)} 0 R /Im7 {image(5)} 0 R /Im8 {image(7)} 0 R /Im9 {image(11)} 0 R >>', A4, ''),
+        (cells, f'/Font << /F1 {font} 0 R >>', A4, ''),
+        ('BT /TA 20 Tf 72 700 Td (a) Tj ET\nBT /TA 20 Tf 72 650 Td (bb) Tj ET\n', f'/Font << /TA {two_codes} 0 R >>', A4, ''),
+        ('BT /F5 12 Tf 72 700 Td (WIDE) Tj ET\nBT /F6 12 Tf 72 650 Td (MANY) Tj ET\n', f'/Font << /F5 {too_wide} 0 R /F6 {too_many} 0 R >>', A4, ''),
+        ('BT /F1 12 Tf 20 300 Td (UNIT) Tj ET\n', f'/Font << /F1 {font} 0 R >>', (298, 421), ' /UserUnit 2'),
+    ]
+    refs = [pdf.reserve() for _ in bodies]
+    for ref, (body, resources, size, extra) in zip(refs, bodies):
+        content = body if isinstance(body, int) else pdf.add(PDF.stream(b'', body.encode()))
+        pdf.set(ref, f'<< /Type /Page /Parent {pages_ref} 0 R /MediaBox [0 0 {size[0]} {size[1]}] /Resources << {resources} >> '
+                     f'/Contents {content} 0 R{extra} >>'.encode())
+    page_tree(pdf, refs, pages_ref)
+    pdf.set(catalog, f'<< /Type /Catalog /Pages {pages_ref} 0 R >>'.encode())
+    (out / 'edit-review.pdf').write_bytes(pdf.serialize(catalog))
+    manifest['edit-review.pdf'] = {'pages': [{'markers': {}} for _ in bodies], 'secrets': []}
 
 
 def make_signed(out: Path, manifest: dict) -> None:
@@ -1179,6 +1248,7 @@ def main() -> int:
     make_edit_objects(out, manifest)
     make_edit_text(out, manifest)
     make_edit_layers(out, manifest)
+    make_edit_review(out, manifest)
     make_scans(out, 'scan-60.pdf', 60, ocr=True, manifest=manifest)
     (out / 'fixtures.json').write_text(json.dumps(manifest, indent=1))
     return 0
