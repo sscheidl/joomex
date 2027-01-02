@@ -9,6 +9,7 @@
 //   pdf-ninja-testtool ocr-image <image> <dpi> <profile>  the recognizer alone on an image (words with boxes)
 //   pdf-ninja-testtool edit-roundtrip <in.pdf> <out.pdf>  editing design, Phase 0: decompose and rebuild every page
 //                                                         without edits and compare (tools/editroundtrip.cpp)
+//   pdf-ninja-testtool texts <in.pdf>                   the lines of text that can be changed on every page
 //   pdf-ninja-testtool objects <in.pdf> [check]         the objects the edit tool finds on every page; "check": moves
 //                                                       up to 20 of them per page, one at a time, and counts the
 //                                                       edits that pass the program's own check (no file is written)
@@ -34,6 +35,7 @@
 #include "ocrengine.h"
 #include "safefile.h"
 #include "pdfengine.h"
+#include "textedit.h"
 
 #include <QElapsedTimer>
 #include <QFile>
@@ -46,6 +48,7 @@
 #include <QTextStream>
 
 #include <cstdio>
+#include <set>
 
 using namespace pdfninja;
 
@@ -71,6 +74,30 @@ static bool load(const QString& path, SourceDocument* source, QString* error)
     }
     *source = std::move(result.source);
     return true;
+}
+
+/// Every line of text of a page that can be changed, in the order of its first object.
+static QList<TextLine> pageLines(const PageContent& content, const PageEdits& edits)
+{
+    QList<TextLine> lines;
+    std::set<int> seen;
+    for (int i = 0; content.text && i < int(content.text->segments.size()); ++i)
+    {
+        const TextSegment& segment = content.text->segments[size_t(i)];
+        if (!segment.editable || seen.count(i))
+        {
+            continue;
+        }
+        const auto edit = edits.find(segment.element);
+        const TextLine line = textLineAt(content, edits, segment.element,
+                                         segment.matrix.map(QPointF(0, 0)) + (edit == edits.end() ? QPointF() : edit->second.offset));
+        if (!line.segments.empty() && !seen.count(line.segments.front()))
+        {
+            seen.insert(line.segments.begin(), line.segments.end());
+            lines.append(line);
+        }
+    }
+    return lines;
 }
 
 static bool readJob(const QString& path, ExportJob* job, ExportOptions* options, QString* error)
@@ -118,7 +145,7 @@ static bool readJob(const QString& path, ExportJob* job, ExportOptions* options,
         }
         // Edits of the page's objects: [{"element": 3, "dx": 10, "dy": 0, "layer": 0, "delete": false}, ...]
         std::shared_ptr<const EditedPage> edited;
-        if (p.contains("edits"))
+        if (p.contains("edits") || p.contains("texts"))
         {
             PageEdits changes;
             for (const QJsonValue& e : p.value("edits").toArray())
@@ -128,6 +155,18 @@ static bool readJob(const QString& path, ExportJob* job, ExportOptions* options,
                                                         o.value("layer").toInt() };
             }
             const auto content = readPageContent(*job->documents[page.source], page.sourcePage);
+            // [{"line": 0, "text": "..."}]: a new text for the line that starts at this index of "lines" (command "texts").
+            for (const QJsonValue& t : p.value("texts").toArray())
+            {
+                const TextLine line = pageLines(*content, changes).value(t.toObject().value("line").toInt());
+                QString notice;
+                if (line.segments.empty() || !changeLineText(*content, changes, line.segments.front(), t.toObject().value("text").toString(), error, &notice))
+                {
+                    *error = error->isEmpty() ? QStringLiteral("no such line") : *error;
+                    return false;
+                }
+                QTextStream(stderr) << "notice: " << notice << Qt::endl;
+            }
             edited = buildEditedPage(*job->documents[page.source], page.sourcePage, *content, changes, error);
             if (!edited)
             {
@@ -194,6 +233,35 @@ int main(int argc, char* argv[])
     if (command == QLatin1String("edit-roundtrip"))
     {
         return runEditRoundtrip(args);
+    }
+    if (command == QLatin1String("texts"))
+    {
+        SourceDocument source;
+        if (!load(args[2], &source, &error))
+        {
+            QTextStream(stderr) << error << Qt::endl;
+            return 2;
+        }
+        QJsonArray pages;
+        for (int i = 0; i < int(source.pages.size()); ++i)
+        {
+            const auto content = readPageContent(*source.document, i);
+            QJsonArray lines;
+            int locked = 0;
+            if (content->text)
+            {
+                locked = int(std::count_if(content->text->segments.begin(), content->text->segments.end(), [](const TextSegment& s) { return !s.editable; }));
+                for (const TextLine& line : pageLines(*content, {}))
+                {
+                    const QRectF& b = line.bounds;
+                    lines.append(QJsonObject{ { "text", line.text }, { "parts", int(line.segments.size()) },
+                                              { "box", QJsonArray{ b.left(), b.top(), b.right(), b.bottom() } } });
+                }
+            }
+            pages.append(QJsonObject{ { "page", i }, { "error", content->error }, { "locked", locked }, { "lines", lines } });
+        }
+        QTextStream(stdout) << QJsonDocument(QJsonObject{ { "pages", pages } }).toJson(QJsonDocument::Compact) << Qt::endl;
+        return 0;
     }
     if (command == QLatin1String("objects"))
     {

@@ -1,4 +1,4 @@
-// PDF Ninja - editing the objects of a page: move, order, delete (docs/EDITING_DESIGN.md)
+// PDF Ninja - editing the objects of a page: move, order, delete, change text (docs/EDITING_DESIGN.md)
 // SPDX-License-Identifier: MIT
 #pragma once
 
@@ -6,6 +6,7 @@
 #include <QPointF>
 #include <QRectF>
 #include <QString>
+#include <QTransform>
 
 #include <map>
 #include <memory>
@@ -39,6 +40,28 @@ struct PageElement
     int lastOperator = 0;
 };
 
+struct PageText;
+struct SubstituteFont;
+
+/// A character of a changed text: one of the original ones (kept with its code), or a new one.
+struct TextPiece
+{
+    int glyph = -1;           ///< index in PageText::glyphs; -1: new
+    char32_t character = 0;   ///< the new character
+    int show = 0;             ///< the instruction it belongs to (index in PageText::shows): size, colour, place
+    int font = 0;             ///< the font wanted for a new character
+
+    bool operator==(const TextPiece&) const = default;
+};
+
+struct SegmentEdit
+{
+    std::vector<TextPiece> pieces;
+    double shift = 0.0;       ///< along the line, in text space: what stands in front of it became longer or shorter
+
+    bool operator==(const SegmentEdit&) const = default;
+};
+
 /// What the user did with one object. Objects without an entry are not touched.
 struct ElementEdit
 {
@@ -46,7 +69,10 @@ struct ElementEdit
     QPointF offset;           ///< default user space
     int layer = 0;            ///< 0: its own place; > 0: in front of the page (higher = further front); < 0: behind it
 
-    bool isNothing() const { return !deleted && offset.isNull() && layer == 0; }
+    std::map<int, SegmentEdit> text;   ///< changed text, by index in PageText::segments
+    QRectF textBounds;        ///< where the changed text is, without the offset; null: not known yet
+
+    bool isNothing() const { return !deleted && offset.isNull() && layer == 0 && text.empty(); }
     bool operator==(const ElementEdit&) const = default;
 };
 
@@ -74,6 +100,8 @@ struct PageContent
     std::vector<PageElement> elements;
     /// Text that is not visible (the text layer of a scan): first and last operator. An edited page loses it (R2).
     std::vector<std::pair<int, int>> invisibleText;
+    std::shared_ptr<const PageText> text;
+    QRectF pageBox;                      ///< the visible part of the page
     QString error;                       ///< why the page cannot be edited; empty: it can
     QString detail;                      ///< the technical reason, for the test tool only
 
@@ -88,13 +116,43 @@ struct PageContent
 /// Reads the content of a page. Never fails: see PageContent::error.
 std::shared_ptr<const PageContent> readPageContent(const pdf::PDFDocument& document, int pageIndex);
 
-/// The content stream of the page with \p edits.
-QByteArray editedContentStream(const PageContent& content, const PageEdits& edits);
+/// A line of text as the user reads it. It can go through several text objects (Word and LibreOffice write one for
+/// every change of the format).
+struct TextLine
+{
+    std::vector<int> segments;           ///< indexes in PageText::segments, from left to right
+    QString text;
+    QTransform matrix;                   ///< of the first segment, with its edits: text space -> default user space
+    QRectF bounds;                       ///< default user space
+    double size = 0.0;                   ///< of the characters, in points of the default user space
+};
+
+/// The line of \p element nearest to \p point, \p edits applied. No segments: there is no text that can be changed.
+TextLine textLineAt(const PageContent& content, const PageEdits& edits, int element, const QPointF& point);
+
+/// Gives the line that starts with \p segment a new text. Characters that stay keep their codes (rule R13); what
+/// follows on the line moves along. False: \p error says why. \p notice: what the user should know.
+bool changeLineText(const PageContent& content, PageEdits& edits, int segment, const QString& text, QString* error,
+                    QString* notice);
+
+/// The content stream of an edited page and the fonts it needs in addition.
+struct PageStream
+{
+    QByteArray data;
+    std::vector<SubstituteFont> fonts;
+
+    PageStream();
+    PageStream(const PageStream&);
+    PageStream& operator=(const PageStream&);
+    ~PageStream();
+};
+
+PageStream editedContentStream(const PageContent& content, const PageEdits& edits);
 
 /// A copy of \p document in which the pages of \p contents (page index -> new content stream) have that content.
 /// Resources the new content no longer draws are left out of the page. The other objects are shared, not copied.
 std::shared_ptr<const pdf::PDFDocument> documentWithContents(const pdf::PDFDocument& document,
-                                                             const std::map<int, QByteArray>& contents,
+                                                             const std::map<int, PageStream>& contents,
                                                              bool withoutOutline = false);
 
 /// An edited page: immutable, shared by the page list and its history.
@@ -102,7 +160,7 @@ struct EditedPage
 {
     quint64 id = 0;                                       ///< differs for every edit (key of cached images)
     PageEdits edits;
-    QByteArray stream;
+    PageStream stream;
     std::shared_ptr<const pdf::PDFDocument> document;     ///< the source document with this page edited
 };
 

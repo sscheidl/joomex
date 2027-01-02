@@ -1,14 +1,16 @@
-// PDF Ninja - editing the objects of a page: move, order, delete
+// PDF Ninja - editing the objects of a page: move, order, delete, change text
 // SPDX-License-Identifier: MIT
 #include "contentedit.h"
 
 #include "exporter.h"
 #include "pagescan.h"
+#include "textedit.h"
 
 #include "pdfcms.h"
 #include "pdfconstants.h"
 #include "pdfdocument.h"
 #include "pdfdocumentbuilder.h"
+#include "pdfencoding.h"
 #include "pdfexception.h"
 #include "pdffont.h"
 #include "pdfimage.h"
@@ -110,6 +112,51 @@ QByteArray pdfNumber(double value)
     return text == "-0" ? QByteArray("0") : text;
 }
 
+/// What the text of a marked part reads as, when the instruction itself says so and has no identifier of the
+/// structure (which must not appear twice): such marks belong to the text and go with it.
+QString actualText(const PageContent& content, const Operator& op)
+{
+    const QByteArray bytes = bytesOf(content, op);
+    if (op.name != "BDC" || !bytes.contains("/ActualText") || bytes.contains("/MCID"))
+    {
+        return QString();
+    }
+    for (int i = 0; i + 1 < int(op.operands.size()); ++i)
+    {
+        if (operandBytes(content, op, i) == "/ActualText")
+        {
+            pdf::PDFLexicalAnalyzer lexer(content.data.constBegin() + op.operands[size_t(i)], content.data.constBegin() + op.operands[size_t(i) + 1]);
+            const pdf::PDFLexicalAnalyzer::Token token = lexer.fetch();
+            return token.type == TokenType::String ? pdf::PDFEncoding::convertTextString(token.data.toByteArray()) : QString();
+        }
+    }
+    return QString();
+}
+
+/// The marks within the instructions first..last that go with a repeated object.
+std::set<int> marksToKeep(const PageContent& content, int first, int last)
+{
+    std::set<int> result;
+    std::vector<std::pair<int, bool>> open;
+    for (int i = first; i <= last; ++i)
+    {
+        const Operator& op = content.operators[size_t(i)];
+        if (op.name == "BMC" || op.name == "BDC")
+        {
+            open.emplace_back(i, !actualText(content, op).isEmpty());
+        }
+        else if (op.name == "EMC" && !open.empty())
+        {
+            if (open.back().second)
+            {
+                result.insert({ open.back().first, i });
+            }
+            open.pop_back();
+        }
+    }
+    return result;
+}
+
 /// Splits the content into instructions. Throws when it cannot be read.
 void splitContent(PageContent& content)
 {
@@ -172,6 +219,12 @@ public:
         bool paints = false;
         bool image = false;
         bool invisibleText = false;
+        // The state of the text, for the instructions that show text.
+        pdf::PDFFontPointer font;
+        double fontSize = 0.0;
+        double characterSpacing = 0.0;
+        double wordSpacing = 0.0;
+        double horizontalScale = 1.0;
     };
     std::vector<Painted> instructions;
     /// Inline images: the engine does not report "BI" as an instruction. Key: number of instructions before it.
@@ -182,7 +235,15 @@ protected:
     {
         if (order == ProcessOrder::AfterOperation)
         {
-            --m_depth;
+            if (--m_depth == 0 && isTextShow(instructions.back().name))
+            {
+                Painted& shown = instructions.back();
+                shown.font = getGraphicState()->getTextFont();
+                shown.fontSize = getGraphicState()->getTextFontSize();
+                shown.characterSpacing = getGraphicState()->getTextCharacterSpacing();
+                shown.wordSpacing = getGraphicState()->getTextWordSpacing();
+                shown.horizontalScale = getGraphicState()->getTextHorizontalScaling() * 0.01;
+            }
             return;
         }
         if (m_depth++ == 0)
@@ -267,10 +328,269 @@ struct ReadState
     int renderMode = 0;
     bool fillPattern = false;
     bool strokePattern = false;
+    QByteArray fontName;      ///< of the last Tf; empty: not known
+    double leading = 0.0;
+};
+
+/// Reads the text of the page: the characters of every instruction and where they start.
+class TextReader
+{
+public:
+    TextReader(const PageContent& content, const pdf::PDFDocument& document, const pdf::PDFPage* page)
+        : m_content(content), m_document(document), m_text(std::make_shared<PageText>())
+    {
+        const pdf::PDFDictionary* resources = document.getDictionaryFromObject(page->getResources());
+        m_fontResources = resources ? document.getDictionaryFromObject(resources->get("Font")) : nullptr;
+        m_states = resources ? document.getDictionaryFromObject(resources->get("ExtGState")) : nullptr;
+        for (int i = 1; m_text->substitutePrefix.isEmpty(); ++i)
+        {
+            const QByteArray prefix = "PNinja" + QByteArray::number(i) + '_';
+            bool used = false;
+            for (size_t k = 0; m_fontResources && k < m_fontResources->getCount(); ++k)
+            {
+                used = used || m_fontResources->getKey(k).getString().startsWith(prefix);
+            }
+            if (!used)
+            {
+                m_text->substitutePrefix = prefix;
+            }
+        }
+    }
+
+    std::shared_ptr<PageText> text() const { return m_text; }
+
+    void begin()
+    {
+        m_matrix = m_line = QTransform();
+        m_open = false;
+        m_start = { m_text->segments.size(), m_text->shows.size(), m_text->glyphs.size() };
+    }
+
+    /// The end of a text object; \p element < 0: its text is not visible and is forgotten.
+    void end(int element, bool pattern)
+    {
+        if (element < 0)
+        {
+            m_text->segments.resize(m_start[0]);
+            m_text->shows.resize(m_start[1]);
+            m_text->glyphs.resize(m_start[2]);
+        }
+        for (size_t i = m_start[0]; i < m_text->segments.size(); ++i)
+        {
+            m_text->segments[i].element = element;
+            m_text->segments[i].editable = m_text->segments[i].editable && !pattern;
+        }
+        m_open = false;
+    }
+
+    void position(const Operator& op, ReadState& state)
+    {
+        if (op.name == "Tm")
+        {
+            m_line = QTransform(number(m_content, op, 5), number(m_content, op, 4), number(m_content, op, 3),
+                                number(m_content, op, 2), number(m_content, op, 1), number(m_content, op, 0));
+        }
+        else if (op.name == "Td" || op.name == "TD")
+        {
+            if (op.name == "TD")
+            {
+                state.leading = -number(m_content, op, 0);
+            }
+            m_line = QTransform::fromTranslate(number(m_content, op, 1), number(m_content, op, 0)) * m_line;
+        }
+        else   // T*, ' and "
+        {
+            m_line = QTransform::fromTranslate(0, -state.leading) * m_line;
+        }
+        m_matrix = m_line;
+        m_open = false;
+    }
+
+    void mark(const Operator& op)
+    {
+        if (op.name == "BMC" || op.name == "BDC")
+        {
+            m_marks.push_back({ actualText(m_content, op), m_text->shows.size(), m_text->glyphs.size() });
+            return;
+        }
+        if (op.name != "EMC" || m_marks.empty())
+        {
+            return;
+        }
+        const Mark mark = m_marks.back();
+        m_marks.pop_back();
+        const size_t count = m_text->glyphs.size() - std::min(mark.glyph, m_text->glyphs.size());
+        if (mark.text.isEmpty() || m_text->shows.size() != mark.show + 1 || count < 1 || count > 8)
+        {
+            return;
+        }
+        QString own;
+        for (size_t i = mark.glyph; i < m_text->glyphs.size(); ++i)
+        {
+            own += m_text->glyphs[i].code.text;
+        }
+        if (own == mark.text)
+        {
+            return;
+        }
+        for (size_t i = mark.glyph; i < m_text->glyphs.size(); ++i)
+        {
+            m_text->glyphs[i].code.text = i == mark.glyph ? mark.text : QString();
+        }
+        m_text->glyphs[mark.glyph].composed = true;
+    }
+
+    void graphicsState(const Operator& op, ReadState& state)
+    {
+        const pdf::PDFDictionary* dictionary = nullptr;
+        if (m_states && !op.operands.empty())
+        {
+            dictionary = m_document.getDictionaryFromObject(m_states->get(operandBytes(m_content, op, int(op.operands.size()) - 1).mid(1)));
+        }
+        if (!dictionary || dictionary->hasKey("Font"))
+        {
+            state.fontName.clear();
+        }
+    }
+
+    void show(int index, const ReadState& state, const PaintRecorder::Painted& painted)
+    {
+        const Operator& op = m_content.operators[size_t(index)];
+        if (!m_open)
+        {
+            TextSegment segment;
+            segment.firstShow = int(m_text->shows.size());
+            segment.matrix = m_matrix * state.matrix;
+            segment.clip = state.clip.value_or(QRectF());
+            m_text->segments.push_back(segment);
+            m_open = true;
+        }
+        TextSegment& segment = m_text->segments.back();
+        ++segment.showCount;
+        TextShow show;
+        show.op = index;
+        show.segment = int(m_text->segments.size()) - 1;
+        show.size = painted.fontSize;
+        show.characterSpacing = painted.characterSpacing;
+        show.wordSpacing = painted.wordSpacing;
+        show.scale = painted.horizontalScale;
+        show.firstGlyph = int(m_text->glyphs.size());
+        show.font = font(state.fontName, painted.font);
+        double advance = 0.0;
+        if (show.font < 0 || show.size <= 0 || show.scale <= 0 || !read(op, show, &advance))
+        {
+            m_text->glyphs.resize(size_t(show.firstGlyph));
+            segment.editable = false;
+            advance = 0.0;
+        }
+        show.glyphCount = int(m_text->glyphs.size()) - show.firstGlyph;
+        m_text->shows.push_back(show);
+        m_matrix = QTransform::fromTranslate(advance, 0) * m_matrix;
+    }
+
+private:
+    int font(const QByteArray& name, const pdf::PDFFontPointer& pointer)
+    {
+        if (name.isEmpty() || !pointer || !m_fontResources)
+        {
+            return -1;
+        }
+        for (size_t i = 0; i < m_text->fonts.size(); ++i)
+        {
+            if (m_text->fonts[i]->resource() == name)
+            {
+                return m_text->fonts[i]->engineFont() == pointer && m_text->fonts[i]->isUsable() ? int(i) : -1;
+            }
+        }
+        const pdf::PDFDictionary* dictionary = m_document.getDictionaryFromObject(m_fontResources->get(name));
+        if (!dictionary)
+        {
+            return -1;
+        }
+        m_text->fonts.push_back(std::make_shared<TextFont>(m_document, *dictionary, name, pointer));
+        return m_text->fonts.back()->isUsable() ? int(m_text->fonts.size()) - 1 : -1;
+    }
+
+    bool read(const Operator& op, TextShow& show, double* advance)
+    {
+        TextFont& font = *m_text->fonts[size_t(show.font)];
+        QByteArray numbers;
+        double sum = 0.0;
+        std::vector<TextFont::Code> codes;
+        const auto add = [&](const TextFont::Code& code)
+        {
+            TextGlyph glyph;
+            glyph.show = int(m_text->shows.size());
+            const bool first = int(m_text->glyphs.size()) == show.firstGlyph;
+            if (sum <= -200 && !first && !m_text->glyphs.back().code.text.endsWith(QLatin1Char(' ')) && code.text != QLatin1String(" "))
+            {
+                // A wide gap between two words, without a space in the file: the user sees and edits a space.
+                glyph.before = numbers;
+                glyph.beforeValue = sum;
+                glyph.code.text = QStringLiteral(" ");
+                m_text->glyphs.push_back(glyph);
+                numbers.clear();
+                sum = 0.0;
+            }
+            glyph.before = numbers;
+            glyph.beforeValue = sum;
+            glyph.code = code;
+            m_text->glyphs.push_back(glyph);
+            numbers.clear();
+            sum = 0.0;
+            *advance += (code.width / 1000 * show.size + show.characterSpacing +
+                         (!font.isComposite() && code.bytes == " " ? show.wordSpacing : 0.0)) * show.scale;
+        };
+        for (int i = 0; i < int(op.operands.size()); ++i)
+        {
+            const int begin = i == 0 ? op.begin : op.operands[size_t(i) - 1];
+            pdf::PDFLexicalAnalyzer lexer(m_content.data.constBegin() + begin, m_content.data.constBegin() + op.operands[size_t(i)]);
+            const pdf::PDFLexicalAnalyzer::Token token = lexer.fetch();
+            if (token.type == TokenType::String)
+            {
+                codes.clear();
+                if (!font.decode(token.data.toByteArray(), &codes))
+                {
+                    return false;
+                }
+                for (const TextFont::Code& code : codes)
+                {
+                    font.markUsed(code);
+                    add(code);
+                }
+            }
+            else if (op.name == "TJ" && (token.type == TokenType::Integer || token.type == TokenType::Real))
+            {
+                numbers += ' ' + operandBytes(m_content, op, i);
+                sum += token.data.toDouble();
+                *advance -= token.data.toDouble() / 1000 * show.size * show.scale;
+            }
+        }
+        show.after = numbers;
+        show.afterValue = sum;
+        return true;
+    }
+
+    const PageContent& m_content;
+    const pdf::PDFDocument& m_document;
+    std::shared_ptr<PageText> m_text;
+    const pdf::PDFDictionary* m_fontResources = nullptr;
+    const pdf::PDFDictionary* m_states = nullptr;
+    QTransform m_matrix;
+    QTransform m_line;
+    bool m_open = false;
+    std::array<size_t, 3> m_start{};
+    struct Mark
+    {
+        QString text;
+        size_t show;
+        size_t glyph;
+    };
+    std::vector<Mark> m_marks;
 };
 
 /// Finds the objects. \p painted are the engine's instructions in the same order, without inline images.
-void findElements(PageContent& content, const PaintRecorder& recorder)
+void findElements(PageContent& content, const PaintRecorder& recorder, TextReader& reader)
 {
     std::vector<ReadState> stack;
     ReadState state;
@@ -373,11 +693,32 @@ void findElements(PageContent& content, const PaintRecorder& recorder)
             }
             (n[0] >= 'A' && n[0] <= 'Z' ? state.strokePattern : state.fillPattern) = pattern;
         }
+        else if (n == "Tf")
+        {
+            state.fontName = op.operands.size() == 2 ? operandBytes(content, op, 0).mid(1) : QByteArray();
+        }
+        else if (n == "TL")
+        {
+            state.leading = number(content, op, 0);
+        }
+        else if (n == "gs")
+        {
+            reader.graphicsState(op, state);
+        }
+        else if (isMarkedContent(n))
+        {
+            reader.mark(op);
+        }
+        else if (isOneOf(n, { "Td", "TD", "Tm", "T*" }))
+        {
+            reader.position(op, state);
+        }
         else if (n == "BT")
         {
             textStart = i;
             visibleText = anyText = textPattern = false;
             textBounds = QRectF();
+            reader.begin();
         }
         else if (isTextShow(n))
         {
@@ -394,6 +735,11 @@ void findElements(PageContent& content, const PaintRecorder& recorder)
             visibleText = visibleText || state.renderMode != 3;
             textPattern = textPattern || (state.renderMode != 1 && state.fillPattern) || (state.renderMode != 0 && state.strokePattern);
             textBounds = textBounds.united(painted.bounds);
+            if (n == "'" || n == "\"")
+            {
+                reader.position(op, state);
+            }
+            reader.show(i, state, painted);
         }
         else if (n == "ET")
         {
@@ -409,6 +755,7 @@ void findElements(PageContent& content, const PaintRecorder& recorder)
             {
                 content.invisibleText.emplace_back(textStart, i);
             }
+            reader.end(visibleText ? int(content.elements.size()) - 1 : -1, textPattern);
             textStart = -1;
         }
         else if (isPathConstruction(n))
@@ -632,11 +979,15 @@ QRectF PageContent::editedBounds(int element, const PageEdits& edits) const
     {
         return QRectF();
     }
-    const QRectF box = elements[size_t(element)].bounds;
+    QRectF box = elements[size_t(element)].bounds;
     const auto edit = edits.find(element);
     if (edit == edits.end())
     {
         return box;
+    }
+    if (!edit->second.text.empty() && !edit->second.textBounds.isNull())
+    {
+        box = edit->second.textBounds;
     }
     return edit->second.deleted ? QRectF() : box.translated(edit->second.offset);
 }
@@ -686,7 +1037,10 @@ static void readObjects(const pdf::PDFDocument& document, int pageIndex, PageCon
     {
         recorder.processContents();
     }
-    findElements(content, recorder);
+    TextReader reader(content, document, page);
+    findElements(content, recorder, reader);
+    content.text = reader.text();
+    content.pageBox = page->getCropBox().isEmpty() ? page->getMediaBox() : page->getCropBox();
 }
 
 std::shared_ptr<const PageContent> readPageContent(const pdf::PDFDocument& document, int pageIndex)
@@ -732,8 +1086,14 @@ std::shared_ptr<const PageContent> readPageContent(const pdf::PDFDocument& docum
     return content;
 }
 
-QByteArray editedContentStream(const PageContent& content, const PageEdits& edits)
+PageStream::PageStream() = default;
+PageStream::PageStream(const PageStream&) = default;
+PageStream& PageStream::operator=(const PageStream&) = default;
+PageStream::~PageStream() = default;
+
+PageStream editedContentStream(const PageContent& content, const PageEdits& edits)
 {
+    PageStream stream;
     // Ranges whose painting instructions go: edited objects (written again elsewhere if moved) and invisible text.
     struct Range
     {
@@ -751,7 +1111,8 @@ QByteArray editedContentStream(const PageContent& content, const PageEdits& edit
     }
     if (ranges.empty())
     {
-        return content.data;
+        stream.data = content.data;
+        return stream;
     }
     for (const auto& [first, last] : content.invisibleText)
     {
@@ -786,10 +1147,15 @@ QByteArray editedContentStream(const PageContent& content, const PageEdits& edit
                         copy += "1 0 0 1 " + pdfNumber(edit.offset.x()) + ' ' + pdfNumber(edit.offset.y()) + " cm\n";
                     }
                     copy += live.all();
-                    for (int k = i; k <= range.last; ++k)
+                    if (!edit.text.empty())
+                    {
+                        copy += editedTextObject(content, range.element, edit, &stream.fonts);
+                    }
+                    const std::set<int> marks = marksToKeep(content, i, range.last);
+                    for (int k = i; k <= range.last && edit.text.empty(); ++k)
                     {
                         // Marked content stays at the old place: its identifiers must not appear twice.
-                        if (!isMarkedContent(content.operators[size_t(k)].name))
+                        if (!isMarkedContent(content.operators[size_t(k)].name) || marks.count(k))
                         {
                             copy += bytesOf(content, content.operators[size_t(k)]);
                         }
@@ -872,7 +1238,7 @@ QByteArray editedContentStream(const PageContent& content, const PageEdits& edit
         }
     }
 
-    QByteArray result;
+    QByteArray& result = stream.data;
     for (const auto& entry : back)
     {
         result += entry.second;
@@ -882,11 +1248,11 @@ QByteArray editedContentStream(const PageContent& content, const PageEdits& edit
     {
         result += entry.second;
     }
-    return result;
+    return stream;
 }
 
 std::shared_ptr<const pdf::PDFDocument> documentWithContents(const pdf::PDFDocument& document,
-                                                             const std::map<int, QByteArray>& contents, bool withoutOutline)
+                                                             const std::map<int, PageStream>& contents, bool withoutOutline)
 {
     pdf::PDFDocumentBuilder builder(&document);
     std::set<pdf::PDFObjectReference> visitedForms;
@@ -899,7 +1265,7 @@ std::shared_ptr<const pdf::PDFDocument> documentWithContents(const pdf::PDFDocum
         {
             throw pdf::PDFException(QStringLiteral("the page object is not a dictionary"));
         }
-        QByteArray data = qCompress(stream, 6).mid(4);   // without Qt's length: a zlib stream, as FlateDecode wants it
+        QByteArray data = qCompress(stream.data, 6).mid(4);   // without Qt's length: a zlib stream, as FlateDecode wants it
         pdf::PDFDictionaryBuilder streamDictionary;
         streamDictionary.setEntry(pdf::PDFInplaceOrMemoryString("Filter"), pdf::PDFObject::createName("FlateDecode"));
         streamDictionary.setEntry(pdf::PDFInplaceOrMemoryString("Length"), pdf::PDFObject::createInteger(data.size()));
@@ -908,7 +1274,22 @@ std::shared_ptr<const pdf::PDFDocument> documentWithContents(const pdf::PDFDocum
 
         pdf::PDFDictionaryBuilder edited(*dictionary);
         edited.setEntry(pdf::PDFInplaceOrMemoryString("Contents"), pdf::PDFObject::createReference(streamReference));
-        edited.setEntry(pdf::PDFInplaceOrMemoryString("Resources"), page->getResources());   // also inherited ones
+        pdf::PDFObject resources = page->getResources();   // also inherited ones
+        if (!stream.fonts.empty())
+        {
+            const pdf::PDFDictionary* old = document.getDictionaryFromObject(resources);
+            pdf::PDFDictionaryBuilder changed = old ? pdf::PDFDictionaryBuilder(*old) : pdf::PDFDictionaryBuilder();
+            const pdf::PDFDictionary* oldFonts = old ? document.getDictionaryFromObject(old->get("Font")) : nullptr;
+            pdf::PDFDictionaryBuilder fonts = oldFonts ? pdf::PDFDictionaryBuilder(*oldFonts) : pdf::PDFDictionaryBuilder();
+            for (const SubstituteFont& font : stream.fonts)
+            {
+                fonts.setEntry(pdf::PDFInplaceOrMemoryString(font.resource),
+                               pdf::PDFObject::createReference(builder.addObject(substituteFontObject(builder, font))));
+            }
+            changed.setEntry(pdf::PDFInplaceOrMemoryString("Font"), pdf::PDFObject::createDictionary(std::move(fonts)));
+            resources = pdf::PDFObject::createDictionary(std::move(changed));
+        }
+        edited.setEntry(pdf::PDFInplaceOrMemoryString("Resources"), resources);
         // Private data of other programs (and of PDF Ninja's text layer) describe the page as it was.
         edited.removeEntry("PieceInfo");
         edited.removeEntry("Thumb");
@@ -928,8 +1309,9 @@ std::shared_ptr<const pdf::PDFDocument> documentWithContents(const pdf::PDFDocum
     return std::make_shared<const pdf::PDFDocument>(builder.build());
 }
 
-/// The objects of the edited page must be the expected ones, in order and place.
-static bool holdsExpectedElements(const PageContent& before, const PageEdits& edits, const PageContent& after)
+/// The objects of the edited page must be the expected ones, in order and place, with every character of their texts.
+/// Fills in where changed texts are now.
+static bool holdsExpectedElements(const PageContent& before, PageEdits& edits, const PageContent& after)
 {
     std::vector<std::pair<int, int>> order;   // layer, element
     for (int i = 0; i < int(before.elements.size()); ++i)
@@ -947,8 +1329,28 @@ static bool holdsExpectedElements(const PageContent& before, const PageEdits& ed
     }
     for (size_t i = 0; i < order.size(); ++i)
     {
-        const QRectF expected = before.editedBounds(order[i].second, edits);
         const PageElement& actual = after.elements[i];
+        const auto edit = edits.find(order[i].second);
+        if (actual.kind == PageElement::Kind::Text)
+        {
+            const std::vector<PlacedText> wanted = placedText(before, order[i].second, edit == edits.end() ? nullptr : &edit->second);
+            const std::vector<PlacedText> found = placedText(after, int(i), nullptr);
+            if (!std::equal(wanted.begin(), wanted.end(), found.begin(), found.end(), [](const PlacedText& a, const PlacedText& b)
+                            { return a.text == b.text && std::abs(a.origin.x() - b.origin.x()) < 0.02 && std::abs(a.origin.y() - b.origin.y()) < 0.02; }))
+            {
+                return false;
+            }
+        }
+        if (edit != edits.end() && !edit->second.text.empty() && edit->second.textBounds.isNull())
+        {
+            edit->second.textBounds = actual.bounds.translated(-edit->second.offset);
+            if (actual.kind != PageElement::Kind::Text)
+            {
+                return false;
+            }
+            continue;
+        }
+        const QRectF expected = before.editedBounds(order[i].second, edits);
         const double tolerance = 0.02 + 1e-6 * (std::abs(expected.right()) + std::abs(expected.bottom()));
         if (actual.kind != before.elements[size_t(order[i].second)].kind || expected.isEmpty() != actual.bounds.isEmpty() ||
             (!expected.isEmpty() && (std::abs(expected.left() - actual.bounds.left()) > tolerance ||

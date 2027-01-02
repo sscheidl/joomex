@@ -77,7 +77,7 @@ void ExportJob::applyEdits(const std::vector<std::shared_ptr<const EditedPage>>&
     // All edits of a source go into one copy of it, so its bookmarks, forms and shared objects stay together. Only
     // when a source page appears in two versions (a duplicated page) the further versions come from copies of their own.
     std::map<std::pair<SourceId, int>, std::shared_ptr<const EditedPage>> versions;
-    std::map<SourceId, std::map<int, QByteArray>> contents;
+    std::map<SourceId, std::map<int, PageStream>> contents;
     std::map<std::shared_ptr<const EditedPage>, SourceId> copies;
     SourceId nextCopy = -2;   // real sources have positive ids
     for (size_t i = 0; i < pages.size(); ++i)
@@ -103,8 +103,8 @@ void ExportJob::applyEdits(const std::vector<std::shared_ptr<const EditedPage>>&
         {
             const SourceId id = nextCopy--;
             documents[id] = documentWithContents(*documents.at(original),
-                                                 edited ? std::map<int, QByteArray>{ { page.sourcePage, edited->stream } }
-                                                        : std::map<int, QByteArray>(), true);
+                                                 edited ? std::map<int, PageStream>{ { page.sourcePage, edited->stream } }
+                                                        : std::map<int, PageStream>(), true);
             geometries[id] = geometries.at(original);
             sourcePaths[id] = sourcePaths.at(original);
             encrypted[id] = encrypted.at(original);

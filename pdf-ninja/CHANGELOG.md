@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+**Changing text (Phase 2 of 1.4.0; requested by the owner on 2027-01-02).** With the *Objects* tool, a double-click on a
+text (or Return, F2, the right mouse button) opens its line for editing; Return or a click elsewhere applies, Esc
+cancels. What follows on the line moves along; other lines stay, there is no reflow.
+
+* Characters that stay keep their codes, font and spacing (rule R13, `docs/EDITING_DESIGN.md` §4b).
+* Characters the font in the file does not contain are drawn with an installed font, the same family if there is one; the
+  status bar says which. If no font may be used for it, the change is refused.
+* Not possible: text the file gives no letters for, text inside a form XObject, new text boxes.
+* Moving an object now keeps the note how a composed letter reads (`/ActualText`).
+* Tests: fixture `edit-text.pdf`, export test E03, interface test, test tool command `texts`.
+
 **Editing objects (Phase 1 of 1.4.0; requested by the owner on 2027-01-01).** New tool *Objects* in the tool bar and
 the Edit menu: click a text, drawing or picture of a digital PDF, drag it or use the arrow keys (Shift: ten points),
 Del deletes it, the right mouse button brings it to the front or the back, Alt+click takes the object below, Tab goes
@@ -12,7 +23,7 @@ through the objects. Every action is one undo step.
 * Not editable, with a message: pages with layers, encrypted files, pages that cannot be read completely. Pages with
   soft masks or spot colours can be edited (the owner's decision, after a measurement without damage; design §4a). Objects filled with a pattern can be deleted and ordered, not moved.
 * An edited page loses its invisible text layer (run OCR again). Deleting is not redacting.
-* Not included: changing text, new text, resizing. A form XObject is one object, however much it holds.
+* Not included: new text boxes, resizing. A form XObject is one object, however much it holds.
 * Tests: fixture `edit-objects.pdf`, export test E02 (Poppler: 8 objects moved one at a time, 0 different pixels
   elsewhere, same character codes), interface test, test tool command `objects`.
 
