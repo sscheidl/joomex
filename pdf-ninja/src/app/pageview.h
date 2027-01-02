@@ -44,6 +44,9 @@ public:
     bool orderSelectedElement(bool toFront);
     /// Opens the line of the selected text at \p viewPos for editing. Return or a click elsewhere applies, Esc cancels.
     bool editSelectedText(const QPointF& viewPos);
+    /// The next rectangle drawn (or a click) is the place of a new text; newTextRequested follows. Needs the object tool.
+    void startNewText();
+    void selectLastElement();      ///< the new text
     QLineEdit* textEditor() const { return m_textEditor; }   ///< null: no line is open
 
     double zoom() const { return m_zoom; }   ///< 1.0 = 100 % (physical size on the screen)
@@ -63,6 +66,7 @@ Q_SIGNALS:
     void previousPageRequested();
     void selectedMaskChanged(pdfninja::MaskUid mask);
     void selectedElementChanged(int element);
+    void newTextRequested(const pdfninja::AddedText& text);   ///< place, width and size; the text itself is empty
     void messageRequested(const QString& text);   ///< for the status bar
 
 protected:
@@ -88,7 +92,9 @@ private:
         Create,
         Move,
         Resize,
-        MoveElement
+        MoveElement,
+        ResizeElement,
+        NewText
     };
 
     const PageEntry* entry() const;
@@ -114,6 +120,9 @@ private:
     void reportEdit(bool done, const QString& error);
     void closeTextEditor(bool apply);
     void placeTextEditor();
+    int elementHandleAt(const QPointF& pos) const;        ///< a corner of the selected object; -1: none
+    double resizeFactor() const;                          ///< while a corner is dragged
+    void requestNewText(const QRectF& viewRect);
     void explainPage();                                   ///< says so when the page cannot be edited
 
     DocumentModel* m_document;
@@ -124,6 +133,8 @@ private:
     int m_selectedElement = -1;
     int m_hoveredElement = -1;
     bool m_keptByPress = false;
+    PageUid m_textLayerNotice = 0;  ///< the page for which the loss of the invisible text was announced
+    bool m_newText = false;        ///< startNewText() waits for the rectangle
     QLineEdit* m_textEditor = nullptr;
     int m_textSegment = -1;        ///< the line that is open
     QRectF m_textBounds;           ///< where it is, default user space

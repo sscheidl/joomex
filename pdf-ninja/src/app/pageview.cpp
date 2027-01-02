@@ -195,6 +195,7 @@ void PageView::setEditActive(bool active)
         return;
     }
     closeTextEditor(true);
+    m_newText = false;
     m_editActive = active;
     cancelDrag();
     setSelectedMask(0);
@@ -245,6 +246,13 @@ void PageView::reportEdit(bool done, const QString& error)
     if (!done && !error.isEmpty())
     {
         Q_EMIT messageRequested(error);
+    }
+    // Rule R2, said once per page, not with every step.
+    const std::shared_ptr<const PageContent> c = done ? content() : nullptr;
+    if (c && !c->invisibleText.empty() && m_textLayerNotice != m_page && losesInvisibleText(*c, m_document->pageEdits(m_page)))
+    {
+        m_textLayerNotice = m_page;
+        Q_EMIT messageRequested(tr("This page loses its invisible text from a text recognition. Recognize the text again after editing."));
     }
 }
 
@@ -354,6 +362,104 @@ void PageView::closeTextEditor(bool apply)
         Q_EMIT messageRequested(QString());
     }
     viewport()->update();
+}
+
+static QRectF handleRect(const QRectF& r, int handle);
+
+void PageView::startNewText()
+{
+    if (!content())
+    {
+        explainPage();
+        return;
+    }
+    closeTextEditor(true);
+    setSelectedElement(-1);
+    m_newText = true;
+    viewport()->setCursor(Qt::CrossCursor);
+    Q_EMIT messageRequested(tr("Draw a rectangle where the text shall be, or click there. Esc cancels."));
+}
+
+void PageView::selectLastElement()
+{
+    if (const std::shared_ptr<const PageContent> c = content())
+    {
+        setSelectedElement(int(c->elements.size()) - 1);
+        setFocus();
+    }
+}
+
+void PageView::requestNewText(const QRectF& viewRect)
+{
+    m_newText = false;
+    viewport()->setCursor(Qt::ArrowCursor);
+    const QRectF area = pageRect();
+    QRectF rect = viewRect;
+    if (rect.width() < 12)   // a click: up to the margin, but not wider than a note
+    {
+        const double point = pixelsPerPoint() * m_zoom;
+        rect.setWidth(std::clamp(area.right() - rect.left() - 36 * point, 60 * point, 280 * point));
+    }
+    // The text is upright as the page is shown, also on a turned page.
+    const QTransform toUser = userToView().inverted();
+    const QPointF corner = toUser.map(rect.topLeft());
+    const QPointF right = toUser.map(rect.topRight()) - corner, down = toUser.map(rect.topLeft() + QPointF(0, 1)) - corner;
+    const double width = std::hypot(right.x(), right.y()), height = std::hypot(down.x(), down.y());
+    AddedText text;
+    text.matrix = QTransform(right.x() / width, right.y() / width, -down.x() / height, -down.y() / height, corner.x(), corner.y());
+    text.width = width;
+    // As large as the nearest text of the page.
+    if (const std::shared_ptr<const PageContent> c = content())
+    {
+        const PageEdits edits = m_document->pageEdits(m_page);
+        double best = 1e18;
+        int nearest = -1;
+        for (int i = 0; i < int(c->elements.size()); ++i)
+        {
+            const QRectF box = c->elements[size_t(i)].kind == PageElement::Kind::Text ? c->editedBounds(i, edits) : QRectF();
+            const double dx = std::max({ box.left() - corner.x(), corner.x() - box.right(), 0.0 });
+            const double dy = std::max({ box.top() - corner.y(), corner.y() - box.bottom(), 0.0 });
+            if (!box.isEmpty() && std::hypot(dx, dy) < best)
+            {
+                best = std::hypot(dx, dy);
+                nearest = i;
+            }
+        }
+        const double size = nearest < 0 ? 0.0 : m_document->textLine(m_page, nearest, corner).size;
+        if (size > 0)
+        {
+            text.size = std::clamp(std::round(size * 2) / 2, 6.0, 48.0);
+        }
+    }
+    Q_EMIT newTextRequested(text);
+}
+
+int PageView::elementHandleAt(const QPointF& pos) const
+{
+    const QRectF box = elementViewRect(m_selectedElement);
+    const std::shared_ptr<const PageContent> c = content();
+    if (box.isNull() || !c || !c->elements[size_t(m_selectedElement)].movable)
+    {
+        return -1;
+    }
+    for (const int corner : { 0, 2, 4, 6 })
+    {
+        if (handleRect(box.adjusted(-6, -6, 6, 6), corner).adjusted(-2, -2, 2, 2).contains(pos))
+        {
+            return corner;
+        }
+    }
+    return -1;
+}
+
+double PageView::resizeFactor() const
+{
+    // The opposite corner stays; the mouse is projected on the diagonal, so the proportions stay as well.
+    const QPointF corners[4] = { m_dragOriginal.topLeft(), m_dragOriginal.topRight(), m_dragOriginal.bottomRight(), m_dragOriginal.bottomLeft() };
+    const QPointF fixed = corners[(m_handle / 2 + 2) % 4], diagonal = corners[m_handle / 2] - fixed;
+    const double length = QPointF::dotProduct(diagonal, diagonal);
+    const double factor = length > 0 ? QPointF::dotProduct(diagonal + m_dragNow - m_dragStart, diagonal) / length : 1.0;
+    return std::clamp(factor, 0.05, 20.0);
 }
 
 bool PageView::eventFilter(QObject* watched, QEvent* event)
@@ -682,8 +788,39 @@ void PageView::paintEvent(QPaintEvent*)
                 }
                 box.translate(delta);
             }
+            if (m_drag == Drag::ResizeElement)
+            {
+                const double factor = resizeFactor();
+                const QPointF corners[4] = { box.topLeft(), box.topRight(), box.bottomRight(), box.bottomLeft() };
+                const QPointF fixed = corners[(m_handle / 2 + 2) % 4];
+                const QRectF old = box;
+                box = QRectF(fixed + (old.topLeft() - fixed) * factor, old.size() * factor);
+                if (!image.isNull())
+                {
+                    const double sx = image.width() / rect.width(), sy = image.height() / rect.height();
+                    painter.setOpacity(0.6);
+                    painter.drawImage(box, image, QRectF((old.left() - rect.left()) * sx, (old.top() - rect.top()) * sy, old.width() * sx, old.height() * sy));
+                    painter.setOpacity(1.0);
+                }
+            }
             painter.setPen(QPen(accent, 2));
             painter.drawRect(box.adjusted(-2, -2, 2, 2));
+            const std::shared_ptr<const PageContent> c = content();
+            if (m_drag == Drag::None && c && c->elements[size_t(m_selectedElement)].movable && !m_textEditor)
+            {
+                painter.setPen(QPen(accent, 1));
+                painter.setBrush(Qt::white);
+                for (const int corner : { 0, 2, 4, 6 })
+                {
+                    painter.drawRect(handleRect(box.adjusted(-6, -6, 6, 6), corner));
+                }
+                painter.setBrush(Qt::NoBrush);
+            }
+        }
+        if (m_drag == Drag::NewText)
+        {
+            painter.setPen(QPen(accent, 1, Qt::DashLine));
+            painter.drawRect(QRectF(m_dragStart, m_dragNow).normalized().intersected(rect));
         }
     }
     if (hasFocus())
@@ -732,7 +869,9 @@ void PageView::updateCursor(const QPointF& pos)
             m_hoveredElement = hovered;
             viewport()->update();
         }
-        viewport()->setCursor(hovered >= 0 ? Qt::SizeAllCursor : Qt::ArrowCursor);
+        const int corner = elementHandleAt(pos);
+        viewport()->setCursor(m_newText ? Qt::CrossCursor : corner >= 0 ? (corner % 4 == 0 ? Qt::SizeFDiagCursor : Qt::SizeBDiagCursor)
+                              : hovered >= 0 ? Qt::SizeAllCursor : Qt::ArrowCursor);
         return;
     }
     const int handle = handleAt(pos, selectedMaskViewRect());
@@ -761,6 +900,21 @@ void PageView::mousePressEvent(QMouseEvent* event)
     }
     const QPointF pos = event->position();
     m_dragStart = m_dragNow = pos;
+    if (m_editActive && m_newText)
+    {
+        if (pageRect().contains(pos))
+        {
+            m_drag = Drag::NewText;
+        }
+        return;
+    }
+    if (const int corner = m_editActive ? elementHandleAt(pos) : -1; corner >= 0)
+    {
+        m_drag = Drag::ResizeElement;
+        m_handle = corner;
+        m_dragOriginal = elementViewRect(m_selectedElement);
+        return;
+    }
     if (m_editActive)
     {
         explainPage();
@@ -822,6 +976,28 @@ void PageView::mouseReleaseEvent(QMouseEvent* event)
         return;
     }
     m_dragNow = event->position();
+    if (m_drag == Drag::NewText)
+    {
+        m_drag = Drag::None;
+        viewport()->update();
+        requestNewText(QRectF(m_dragStart, m_dragNow).normalized().intersected(pageRect()));
+        return;
+    }
+    if (m_drag == Drag::ResizeElement)
+    {
+        const double factor = resizeFactor();
+        m_drag = Drag::None;
+        if ((m_dragNow - m_dragStart).manhattanLength() >= 3.0)
+        {
+            const QPointF corners[4] = { m_dragOriginal.topLeft(), m_dragOriginal.topRight(), m_dragOriginal.bottomRight(), m_dragOriginal.bottomLeft() };
+            QString error;
+            const bool done = m_document->scaleElement(m_page, m_selectedElement, factor,
+                                                       userToView().inverted().map(corners[(m_handle / 2 + 2) % 4]), &error);
+            reportEdit(done, error);
+        }
+        viewport()->update();
+        return;
+    }
     if (m_drag == Drag::MoveElement)
     {
         const QPointF delta = m_dragNow - m_dragStart;
@@ -895,6 +1071,12 @@ void PageView::keyPressEvent(QKeyEvent* event)
             else if (m_selectedMask)
             {
                 setSelectedMask(0);
+            }
+            else if (m_newText)
+            {
+                m_newText = false;
+                viewport()->setCursor(Qt::ArrowCursor);
+                Q_EMIT messageRequested(QString());
             }
             else if (m_selectedElement >= 0)
             {
@@ -976,6 +1158,15 @@ void PageView::contextMenuEvent(QContextMenuEvent* event)
         }
         if (m_selectedElement < 0)
         {
+            if (c && pageRect().contains(QPointF(event->pos())))
+            {
+                QMenu menu(this);
+                const QAction* insert = menu.addAction(tr("Insert text here"));
+                if (menu.exec(event->globalPos()) == insert)
+                {
+                    requestNewText(QRectF(QPointF(event->pos()), QSizeF(0, 0)));
+                }
+            }
             return;
         }
         QMenu menu(this);

@@ -43,6 +43,7 @@ endif()
 add_library(pdf_ninja_ui STATIC
     mainwindow.h mainwindow.cpp
     pageview.h pageview.cpp
+    newtextdialog.h newtextdialog.cpp
     thumbnails.h thumbnails.cpp
     renderservice.h renderservice.cpp
     language.h language.cpp

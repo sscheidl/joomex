@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: MIT
 #include "language.h"
 #include "mainwindow.h"
+#include "newtextdialog.h"
 #include "pageview.h"
 #include "pdfengine.h"
 #include "safefile.h"
@@ -21,6 +22,7 @@
 #include <QMenuBar>
 #include <QMessageBox>
 #include <QMimeData>
+#include <QPlainTextEdit>
 #include <QPushButton>
 #include <QScreen>
 #include <QScrollArea>
@@ -325,6 +327,25 @@ private slots:
         QCOMPARE(view->selectedElement(), 7);
         QCOMPARE(messages.count(), 1);
         QVERIFY(!doc->pageEdits(page).count(7));
+        // The first edit of a page with an invisible text layer says that the layer goes; a new text keeps it.
+        const PageUid scan = doc->pages()[1].uid;
+        AddedText note;
+        note.text = QStringLiteral("note");
+        note.matrix = QTransform::fromTranslate(72, 200);
+        QVERIFY(doc->addText(scan, note));
+        QVERIFY(!losesInvisibleText(*doc->pageContent(scan), doc->pageEdits(scan)));
+        Q_EMIT view->nextPageRequested();
+        QCOMPARE(view->page(), scan);
+        view->setFocus();
+        messages.clear();
+        QTest::keyClick(view, Qt::Key_Tab);
+        QCOMPARE(view->selectedElement(), 0);
+        QTest::keyClick(view, Qt::Key_Right);
+        QTest::keyClick(view, Qt::Key_Right);
+        QVERIFY(losesInvisibleText(*doc->pageContent(scan), doc->pageEdits(scan)));
+        QCOMPARE(messages.count(), 1);
+        Q_EMIT view->previousPageRequested();
+        QCOMPARE(view->page(), page);
         // Undo to the start leaves an unmodified document.
         while (doc->canUndo())
         {
@@ -342,9 +363,9 @@ private slots:
         QVERIFY(!context.extractText(0).contains(QStringLiteral("EDIT_BULLET")));
         QVERIFY(context.extractText(0).contains(QStringLiteral("EDIT_INHERITS")));
 
-        // A page with layers: a message instead of objects.
-        QVERIFY(w.openFile(fixture("edit-roundtrip.pdf")));
-        view->setPage(doc->pages()[3].uid);
+        // A page that cannot be read completely: a message instead of objects.
+        QVERIFY(w.openFile(fixture("edit-layers.pdf")));
+        view->setPage(doc->pages()[1].uid);
         messages.clear();
         view->setEditActive(false);
         view->setEditActive(true);
@@ -420,6 +441,110 @@ private slots:
         view->setEditActive(false);     // leaving the tool applies, like a click elsewhere
         QVERIFY(!doc->canUndo());
         QVERIFY(std::any_of(messages.begin(), messages.end(), [](const auto& m) { return m.front().toString().contains(QChar(0x0378)); }));
+    }
+
+    /// A new text and a new size (docs/EDITING_DESIGN.md, section 4c): the rectangle, the dialog, the corner handles.
+    void newTextsAndResizing()
+    {
+        MainWindow w;
+        w.resize(1100, 800);
+        w.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&w));
+        QVERIFY(w.openFile(fixture("edit-text.pdf")));
+        DocumentModel* doc = w.document();
+        PageView* view = w.pageView();
+        view->setZoomMode(PageView::ZoomMode::FitPage);
+        const PageUid page = view->page();
+        const size_t objects = doc->pageContent(page)->elements.size();
+        const auto at = [view](const QPointF& user)
+        {
+            const double scale = view->zoom() * view->logicalDpiX() / 72.0;
+            const double left = std::round((view->viewport()->width() - 595.28 * scale) / 2.0);
+            return QPoint(qRound(left + user.x() * scale), qRound(16.0 + (841.89 - user.y()) * scale));
+        };
+        // Fills in the dialog, or cancels it.
+        bool seen = false;
+        const auto answer = [&seen](const QString& text, bool accept)
+        {
+            seen = false;
+            QTimer::singleShot(200, qApp, [&seen, text, accept]
+            {
+                auto* dialog = qobject_cast<NewTextDialog*>(QApplication::activeModalWidget());
+                if (!dialog)
+                {
+                    return;
+                }
+                seen = true;
+                auto* ok = dialog->findChild<QDialogButtonBox*>()->button(QDialogButtonBox::Ok);
+                auto* edit = dialog->findChild<QPlainTextEdit*>();
+                seen = !ok->isEnabled();     // nothing to insert yet
+                edit->setPlainText(text);
+                if (qEnvironmentVariableIsSet("PDF_NINJA_SHOTS"))
+                {
+                    dialog->grab().save(qEnvironmentVariable("PDF_NINJA_SHOTS") + "/dialog.png");
+                }
+                accept ? ok->click() : dialog->reject();
+            });
+        };
+        // Esc ends waiting for the rectangle, not the tool.
+        w.insertText();
+        QVERIFY(view->editActive());
+        QSignalSpy requested(view, &PageView::newTextRequested);
+        QTest::keyClick(view, Qt::Key_Escape);
+        QVERIFY(view->editActive());
+        drag(view->viewport(), at({ 320, 400 }), at({ 480, 300 }));
+        QCOMPARE(requested.count(), 0);
+        // Cancelled in the dialog: nothing happens.
+        w.insertText();
+        answer("x", false);
+        drag(view->viewport(), at({ 320, 400 }), at({ 480, 300 }));
+        QVERIFY(seen && requested.count() == 1 && !doc->canUndo());
+        // A text in the rectangle, broken at its width, as large as the text nearby; it is selected.
+        w.insertText();
+        answer(QStringLiteral("Notiz zu dieser Aufgabe: bitte noch einmal lesen"), true);
+        drag(view->viewport(), at({ 320, 400 }), at({ 480, 300 }));
+        QVERIFY(seen);
+        QCOMPARE(doc->pageContent(page)->elements.size(), objects + 1);
+        QCOMPARE(view->selectedElement(), int(objects));
+        QRectF box = doc->pageContent(page)->editedBounds(int(objects), doc->pageEdits(page));
+        QVERIFY2(box.left() > 318 && box.right() < 482 && box.bottom() < 402 && box.height() > 20,
+                 qPrintable(QStringLiteral("%1 %2 %3 %4").arg(box.left()).arg(box.right()).arg(box.bottom()).arg(box.height())));
+        QCOMPARE(doc->textLine(page, int(objects), QPointF(box.left() + 5, box.bottom() - 5)).size, 12.0);
+        // Drag the upper right corner: twice as large, the lower left corner stays.
+        const double scale = view->zoom() * view->logicalDpiX() / 72.0;
+        const QPoint corner = at(box.bottomRight()) + QPoint(6, -6);
+        drag(view->viewport(), corner, corner + QPoint(qRound(box.width() * scale * 0.5), -qRound(box.height() * scale * 0.5)));
+        QRectF larger = doc->pageContent(page)->editedBounds(int(objects), doc->pageEdits(page));
+        QVERIFY2(std::abs(larger.width() / box.width() - 1.5) < 0.05, qPrintable(QString::number(larger.width() / box.width())));
+        QVERIFY(std::abs(larger.left() - box.left()) < 1.0 && std::abs(larger.top() - box.top()) < 1.0);
+        if (qEnvironmentVariableIsSet("PDF_NINJA_SHOTS"))
+        {
+            QTest::qWait(1500);
+            w.grab().save(qEnvironmentVariable("PDF_NINJA_SHOTS") + "/window.png");
+        }
+        // The new text is a line like the others.
+        QString error;
+        const TextLine line = doc->textLine(page, int(objects), QPointF(larger.left() + 5, larger.bottom() - 5));
+        QVERIFY(line.text.startsWith(QStringLiteral("Notiz")));
+        QVERIFY2(doc->changeText(page, line.segments.front(), QStringLiteral("Hinweis"), &error, nullptr), qPrintable(error));
+        // Every step back: change, size, text.
+        QVERIFY(doc->undo() && doc->undo());
+        QCOMPARE(doc->pageContent(page)->editedBounds(int(objects), doc->pageEdits(page)), box);
+        QVERIFY(doc->undo());
+        QCOMPARE(doc->pageContent(page)->elements.size(), objects);
+        QVERIFY(!doc->isModified());
+        QVERIFY(doc->redo());
+        QCOMPARE(doc->pageContent(page)->elements.size(), objects + 1);
+        QVERIFY(doc->undo());
+        // On a turned page the text is upright as the page is shown: along the y axis of the page itself.
+        QVERIFY(doc->rotatePages({ page }, 1));
+        w.insertText();
+        answer(QStringLiteral("turned"), true);
+        QTest::mouseClick(view->viewport(), Qt::LeftButton, Qt::NoModifier, view->viewport()->rect().center());
+        QVERIFY(seen);
+        QCOMPARE(doc->pageContent(page)->elements.size(), objects + 1);
+        box = doc->pageContent(page)->elements.back().bounds;
+        QVERIFY(box.height() > 1.5 * box.width());
     }
 
     void masksAreShownWhiteAndFollowRotation()

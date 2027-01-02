@@ -1,4 +1,4 @@
-// PDF Ninja - editing the objects of a page: move, order, delete, change text (docs/EDITING_DESIGN.md)
+// PDF Ninja - editing the objects of a page: move, order, delete, change text, add text (docs/EDITING_DESIGN.md)
 // SPDX-License-Identifier: MIT
 #pragma once
 
@@ -69,10 +69,13 @@ struct ElementEdit
     QPointF offset;           ///< default user space
     int layer = 0;            ///< 0: its own place; > 0: in front of the page (higher = further front); < 0: behind it
 
+    double scale = 1.0;       ///< about the origin of the default user space, before the offset
     std::map<int, SegmentEdit> text;   ///< changed text, by index in PageText::segments
-    QRectF textBounds;        ///< where the changed text is, without the offset; null: not known yet
+    QRectF textBounds;        ///< where the changed text is, without scale and offset; null: not known yet
 
-    bool isNothing() const { return !deleted && offset.isNull() && layer == 0 && text.empty(); }
+    QTransform matrix() const { return QTransform(scale, 0, 0, scale, offset.x(), offset.y()); }
+    bool staysInPlace() const { return offset.isNull() && scale == 1.0; }
+    bool isNothing() const { return !deleted && staysInPlace() && layer == 0 && text.empty(); }
     bool operator==(const ElementEdit&) const = default;
 };
 
@@ -98,9 +101,11 @@ struct PageContent
     QByteArray data;                     ///< all content streams of the page, joined
     std::vector<Operator> operators;
     std::vector<PageElement> elements;
-    /// Text that is not visible (the text layer of a scan): first and last operator. An edited page loses it (R2).
+    /// Text that is not visible (the text layer of a scan): first and last operator. An edited page loses it (R2), but not
+    /// when only new texts were added or edited.
     std::vector<std::pair<int, int>> invisibleText;
     std::shared_ptr<const PageText> text;
+    int newTexts = 0;                    ///< how many of the last objects are new texts (addTextToPage)
     QRectF pageBox;                      ///< the visible part of the page
     QString error;                       ///< why the page cannot be edited; empty: it can
     QString detail;                      ///< the technical reason, for the test tool only
@@ -155,6 +160,27 @@ std::shared_ptr<const pdf::PDFDocument> documentWithContents(const pdf::PDFDocum
                                                              const std::map<int, PageStream>& contents,
                                                              bool withoutOutline = false);
 
+/// A new text on the page. It becomes an ordinary text object and can be edited like the others afterwards.
+struct AddedText
+{
+    enum class Family
+    {
+        Sans,
+        Serif,
+        Mono
+    };
+    QString text;
+    QTransform matrix;        ///< text space (origin: upper left corner, y upwards, points) -> default user space
+    double width = 0.0;       ///< lines are broken at this width; 0: only where the text says so
+    double size = 12.0;
+    Family family = Family::Sans;
+    bool bold = false;
+    bool italic = false;
+    unsigned int colour = 0;  ///< 0xRRGGBB
+
+    bool operator==(const AddedText&) const = default;
+};
+
 /// An edited page: immutable, shared by the page list and its history.
 struct EditedPage
 {
@@ -162,11 +188,30 @@ struct EditedPage
     PageEdits edits;
     PageStream stream;
     std::shared_ptr<const pdf::PDFDocument> document;     ///< the source document with this page edited
+    /// New texts. With them, the edits refer to \p base: the page of the source with the new texts at its end.
+    std::vector<AddedText> added;
+    std::shared_ptr<const PageContent> base;
+    std::shared_ptr<const pdf::PDFDocument> baseDocument;
+    std::vector<SubstituteFont> baseFonts;
+
+    EditedPage();
+    ~EditedPage();
 };
 
 /// Applies \p edits and checks the result: read again, the page must hold exactly the expected objects at the
 /// expected places. Returns null and an error text when it does not.
 std::shared_ptr<const EditedPage> buildEditedPage(const pdf::PDFDocument& document, int pageIndex,
                                                   const PageContent& content, PageEdits edits, QString* error);
+
+/// Rule R2: true when an object of the page itself is edited. A new text on a scan leaves the scan searchable.
+bool losesInvisibleText(const PageContent& content, const PageEdits& edits);
+
+/// The same for a page that may have new texts already: \p previous (may be null) says which.
+std::shared_ptr<const EditedPage> changeEdits(const pdf::PDFDocument& source, int pageIndex, const PageContent& content,
+                                              const std::shared_ptr<const EditedPage>& previous, PageEdits edits, QString* error);
+
+/// Adds a text to the page. It is the last object of EditedPage::base.
+std::shared_ptr<const EditedPage> addTextToPage(const pdf::PDFDocument& source, int pageIndex, const PageContent& content,
+                                                const std::shared_ptr<const EditedPage>& previous, const AddedText& text, QString* error);
 
 } // namespace pdfninja

@@ -1,7 +1,7 @@
 # Design: editing text and objects of digital PDFs (PDF Ninja 1.4.0)
 
-Status: **Phase 1 (objects, §4a) implemented on 2027-01-01 and Phase 2 (text, §4b) on 2027-01-02, both with another
-method than first designed: rule R13.** Sections 2 to 4 describe the first design, with the page content editor of the
+Status: **Phase 1 (objects, §4a) implemented on 2027-01-01, Phase 2 (text, §4b) and Phase 3 (new texts, sizes, layers,
+§4c) on 2027-01-02, all with another method than first designed: rule R13.** Sections 2 to 4 describe the first design, with the page content editor of the
 engine; they stay as the reasons for the change. Statements about the engine
 are from reading the sources of PDF4QT 1.7.1.0 as built by PDF Ninja (`Pdf4QtLibCore`, source archive of
 1.3.0-rc.2); they are **NOT MEASURED** unless marked otherwise. Phase 0 measures them.
@@ -27,7 +27,7 @@ and pages with a spot colour (R12) are refused (§5).
 * **Redaction stays as it is.** Deleting an object is an edit, not a removal that PDF Ninja guarantees; the only
   guaranteed removal remains *Redact* (rasterized page, clean-up, leak check).
 
-Not in 1.4.0: scans, new text boxes, reflow of paragraphs, changing fonts or sizes, resizing or rotating objects,
+Not in 1.4.0: scans, reflow of paragraphs, changing the font of existing text, rotating objects,
 editing annotations or form fields, editing several pages at once.
 
 ## 2. What the engine provides (read, not measured)
@@ -116,7 +116,7 @@ an edited page again from what it understood. Phase 1 does not use that editor (
   thumbnails use it. The export puts all edited pages of a file into one copy of it; then redactions, as before.
 
 What this means for the rules: R8, R10 and R11 are not needed (an object filled with a pattern can be deleted and
-ordered, not moved, because a pattern is fixed to the page). R3 is applied as decided. **R9 and R12 are lifted for this
+ordered, not moved, because a pattern is fixed to the page). R3 was applied as decided until §4c. **R9 and R12 are lifted for this
 method** (owner's decision of 2027-01-01, on the condition that the measurement shows no damage): their reason, that
 the engine does not write masks and spot colours back, does not hold where nothing is written anew. MEASURED
 2027-01-01, Poppler at 72 dpi, 29 pages (the fixture of Phase 0 and the editable pages of 7 files of the owner):
@@ -152,14 +152,41 @@ MEASURED 2027-01-02 (Poppler, 72 dpi): 7 files of the owner, 74 changes of lines
 pixel outside the line differs by more than 8 of 255 levels; 14 of them needed a substitute font. Two of the files give no
 letters for part of their text. A worksheet made for the test, written by Word and by LibreOffice: every line can be changed.
 
+## 4c. New texts, sizes, layers (2027-01-02)
+
+Requested by the owner ("new text boxes anywhere, for example for notes in the document").
+
+* **New text** (`AddedText`, `addTextToPage`). The user draws a rectangle or clicks; a dialog asks for text, font
+  (Arial, Times New Roman, Courier New), size, bold, italic and colour. Lines are broken at the width of the rectangle
+  when the text is inserted; afterwards it is ordinary text of the page: one object, changed line by line (§4b), no
+  reflow, not an annotation. On a turned page it is upright as the page is shown.
+* It is written with the standard fonts every viewer has (Helvetica, Times, Courier; `WinAnsiEncoding`, `/Widths`
+  from the installed font of the same metrics); no font program is embedded. Other characters follow R7.
+* **Model:** the new texts are put at the end of the page first (`EditedPage::base`), in the graphics state of its
+  start, also where the page has unbalanced `q`/`Q`; edits refer to that page, so a new text can be moved, resized,
+  changed and deleted like any object. A new text alone leaves an invisible text layer (R2) in place: a note on a
+  scan leaves the scan searchable.
+* **Resizing** (`ElementEdit::scale`): the four corners of the selected object; the opposite corner stays, and so do the
+  proportions. Written as one matrix in front of the object's own bytes (R13). Objects with a fixed pattern cannot be resized.
+* **Layers (R3 lifted for this method).** The reason of R3, that the engine does not write `/OC` back, does not
+  hold where nothing is written anew. A moved object stays inside its marked part; an object brought to the front or
+  back takes the `/OC` parts around it along. What a switched-off layer holds is not shown, not selectable and not
+  touched. A page with a layer that begins or ends inside a text object is refused.
+
+MEASURED 2027-01-02: synthetic fixtures with Poppler at 72 dpi (export tests E04, E05; the layers also switched the
+other way round): 0 different pixels outside the edited places. 7 files of the owner, 13 pages, Poppler at 50 dpi: all objects
+(up to 40) put back at their places, one object at half the size, one new text; 39 exports, no pixel outside the changed
+place differs by more than 8 of 255 levels. The file with layers (20 pages), refused before, can be edited; one page is
+still refused (text as a clip path). NOT MEASURED: layers switched in other viewers, printing.
+
 ## 5. Rules
 
 * **R1 – only edited pages are rewritten.** Every other page stays byte-for-byte as today.
 * **R2 – invisible text is not editable.** Text with rendering mode 3 or 7 (OCR layers, PDF Ninja's own layer
   included) is neither shown as an element nor selectable. When a page with such a layer is edited, the layer is
   dropped from that page (it would no longer match) and the status bar says that the page needs OCR again.
-* **R3 – pages with optional content cannot be edited** in 1.4.0 (E1): the tool says so on that page. Lifting this
-  needs the builder to keep `/OC` membership (upstream change or own wrapper) – later.
+* **R3 – pages with optional content cannot be edited** with the engine's editor (E1). Lifted for the method of §4a on
+  2027-01-02, because it keeps `/OC` membership (§4c).
 * **R4 – tagged PDFs:** an edited page loses its structure tags (E1). Allowed without a question: PDF Ninja is used by
   the owner alone (owner's answer of 2026-12-16). Mentioned in the help text only.
 * **R5 – deleting is not redacting.** Text deleted from a page can still be in the file elsewhere (other pages,
@@ -251,7 +278,7 @@ In addition to today's checks (re-open, structure, leak check for masked pages, 
 | **0 – measurement** | `pdf-ninja-testtool edit-roundtrip <in> <out>`: decompose and rebuild every page **without** edits, apply the visual check, list element counts, builder errors, size change, pages refused by R3; for R7, which substitute font Windows supplies for a few test characters and its `fsType`. Synthetic fixtures (standard font, embedded subset TrueType, vectors, image, form XObject, form fields, optional content, tagged page, tiling pattern). The owner runs it on about 20 everyday PDFs – **letters, forms and worksheets** (owner's answer of 2026-12-16) – on the owner's own computer and reports only the numbers (no file leaves the computer). | Results in `docs/EDITING_PHASE0.md`, **MEASURED**; the owner decides go / no-go. |
 | **1 – objects (built 2027-01-01, §4a)** | Model, `buildEditedPage`, Edit tool: select, move, order, delete; export and checks; tests. | 1.4.0-rc.1 |
 | **2 – text (built 2027-01-02, §4b)** | Inline text editor, markup mapping, fallback font; tests. | 1.4.0-rc.2 |
-| 3 – later | New text boxes, resize, optional content (R3). | – |
+| **3 – new texts, sizes, layers (built 2027-01-02, §4c)** | New text boxes, resize, optional content (R3). | 1.4.0-rc.1 |
 
 Tests follow the existing split: `tests/core` (edit list, markup mapping, `buildEditedPage`), `tests/gui` (tool,
 undo), `tests/run_export_tests.py` (Poppler: `pdftotext` shows the new words, `pdfimages` no longer lists a deleted

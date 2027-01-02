@@ -45,6 +45,8 @@ public:
 
     DocumentModel* document() { return &m_document; }
     PageView* pageView() const { return m_view; }
+    /// Starts the object tool and waits for the place of a new text.
+    void insertText();
 
     /// The About dialog (name, version, license note, button for the license texts); the caller owns it.
     QDialog* createAboutDialog();
@@ -123,6 +125,7 @@ private:
     void showAbout();
     void setToolActive(bool active);
     void setObjectToolActive(bool active);
+    void addNewText(const AddedText& place);
     QString suggestedName() const;
     void rememberOriginal(const QString& path);
 
@@ -160,6 +163,8 @@ private:
     QAction* m_redo = nullptr;
     QAction* m_anonymize = nullptr;
     QAction* m_objects = nullptr;
+    QAction* m_insertText = nullptr;
+    AddedText m_lastText;          ///< the look of the last new text
     QAction* m_removeMask = nullptr;
     QAction* m_rotateLeft = nullptr;
     QAction* m_rotateRight = nullptr;

@@ -1102,6 +1102,35 @@ def make_edit_text(out: Path, manifest: dict) -> None:
     manifest['edit-text.pdf'] = {'pages': [{'markers': {}}], 'secrets': []}
 
 
+def make_edit_layers(out: Path, manifest: dict) -> None:
+    """Editing pages with layers (rule R3 as lifted, docs/EDITING_DESIGN.md, section 4c). /L1 is off, /L2 is on.
+    Page 2: a layer begins inside a text object, which cannot be taken apart."""
+    pdf = PDF()
+    catalog, pages_ref = pdf.reserve(), pdf.reserve()
+    font = pdf.add(b'<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>')
+    off = pdf.add(b'<< /Type /OCG /Name (EDIT_LAYER_OFF) >>')
+    on = pdf.add(b'<< /Type /OCG /Name (EDIT_LAYER_ON) >>')
+    form = pdf.add(PDF.stream(f'/Type /XObject /Subtype /Form /BBox [0 0 60 40] /OC {off} 0 R'.encode(), b'0 0.6 0 rg 0 0 60 40 re f'))
+    resources = pdf.add(f'<< /Font << /F1 {font} 0 R >> /XObject << /Fm1 {form} 0 R >> /Properties << /L1 {off} 0 R /L2 {on} 0 R >> >>'.encode())
+    first = (b'0.9 0.9 0.6 rg 60 200 400 500 re f\n'                                            # 0
+             b'/OC /L1 BDC 1 0 0 rg 100 600 80 40 re f EMC\n'                                    # 1: hidden
+             b'/OC /L2 BDC 0 0 1 rg 100 500 80 40 re f\n'                                        # 2: in the visible layer
+             b'/Span << /Lang (en) >> BDC BT 0 g /F1 14 Tf 72 740 Td (EDIT_IN_LAYER) Tj ET EMC\n'  # 3: also in it
+             b'/OC /L1 BDC BT 0 g /F1 14 Tf 72 720 Td (EDIT_NESTED_OFF) Tj ET EMC EMC\n'         # 4: hidden, nested
+             b'q 1 0 0 1 300 600 cm /Fm1 Do Q\n'                                                 # 5: hidden form
+             b'0 0.5 0.5 rg 140 520 80 40 re f\n')                                               # 6: no layer, over 2
+    second = b'BT /F1 14 Tf 72 740 Td (EDIT_BEFORE) Tj /OC /L2 BDC 0 -20 Td (EDIT_INSIDE) Tj EMC ET\n'
+    refs = [pdf.reserve(), pdf.reserve()]
+    for ref, body in zip(refs, (first, second)):
+        pdf.set(ref, f'<< /Type /Page /Parent {pages_ref} 0 R /MediaBox [0 0 {A4[0]} {A4[1]}] /Resources {resources} 0 R '
+                     f'/Contents {pdf.add(PDF.stream(b"", body))} 0 R >>'.encode())
+    page_tree(pdf, refs, pages_ref)
+    pdf.set(catalog, f'<< /Type /Catalog /Pages {pages_ref} 0 R '
+                     f'/OCProperties << /OCGs [{off} 0 R {on} 0 R] /D << /OFF [{off} 0 R] >> >> >>'.encode())
+    (out / 'edit-layers.pdf').write_bytes(pdf.serialize(catalog))
+    manifest['edit-layers.pdf'] = {'pages': [{'markers': {}}, {'markers': {}}], 'secrets': []}
+
+
 def make_signed(out: Path, manifest: dict) -> None:
     """A document with a signature dictionary (/ByteRange); the signature itself is not valid - only for detection."""
     pdf = PDF()
@@ -1145,6 +1174,7 @@ def main() -> int:
     make_edit_roundtrip(out, manifest)
     make_edit_objects(out, manifest)
     make_edit_text(out, manifest)
+    make_edit_layers(out, manifest)
     make_scans(out, 'scan-60.pdf', 60, ocr=True, manifest=manifest)
     (out / 'fixtures.json').write_text(json.dumps(manifest, indent=1))
     return 0
