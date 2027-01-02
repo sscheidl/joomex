@@ -43,7 +43,8 @@ through the objects. Every action is one undo step.
 
 Editing design for 1.4.0, Phase 0 (measurement only; the application is unchanged):
 
-* `docs/CODEX_REVIEW_1_3_1.md`: short follow-up review order for 1.3.1 and the corrections below.
+* `docs/CODEX_REVIEW_1_4_0.md`: one review order for everything since 1.3.0 (1.3.1, the corrections below, the editing);
+  it replaces the separate order for 1.3.1.
 * After the independent review of 2027-01-01 (Codex, pull request #86; report section 10.11): the page scan of the
   test tool is one walk over everything a page can reach, without a depth limit, and refuses a page it cannot
   examine completely (findings A3-H2, A3-H3); a page with a builder or render error is no longer counted as equal
