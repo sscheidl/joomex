@@ -443,6 +443,88 @@ private slots:
         QVERIFY(std::any_of(messages.begin(), messages.end(), [](const auto& m) { return m.front().toString().contains(QChar(0x0378)); }));
     }
 
+    /// Review of pull requests #89 and #90: what is typed in the line editor is not lost when the window is closed or the
+    /// document is saved, and the note about a lost text layer stays in the status bar.
+    void openTextEditorCountsAsChange()
+    {
+        QTemporaryDir dir;
+        const QString path = dir.filePath("text.pdf");
+        QVERIFY(QFile::copy(fixture("edit-text.pdf"), path));
+        MainWindow w;
+        w.resize(1100, 800);
+        w.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&w));
+        QVERIFY(w.openFile(path));
+        DocumentModel* doc = w.document();
+        PageView* view = w.pageView();
+        view->setEditActive(true);
+        view->setFocus();
+        const auto type = [view](const QString& text)
+        {
+            QTest::keyClick(view, Qt::Key_Tab);
+            QTest::keyClick(view, Qt::Key_F2);
+            if (view->textEditor())
+            {
+                view->textEditor()->selectAll();
+                view->textEditor()->insert(text);
+            }
+            return view->textEditor() != nullptr;
+        };
+        // Answers the next message box with \p button and keeps its text.
+        QString asked;
+        const auto answer = [&asked](QMessageBox::StandardButton button)
+        {
+            asked.clear();
+            QTimer::singleShot(200, qApp, [&asked, button]
+            {
+                if (auto* box = qobject_cast<QMessageBox*>(QApplication::activeModalWidget()))
+                {
+                    asked = box->text();
+                    box->button(button)->click();
+                }
+            });
+        };
+        QVERIFY(type(QStringLiteral("Name: neu")));
+        QVERIFY(!doc->isModified());
+        answer(QMessageBox::Cancel);
+        QVERIFY(!w.close());
+        QVERIFY(!asked.isEmpty() && w.isVisible() && doc->isModified());
+        QVERIFY(doc->undo());
+        // A change that is not possible: the window stays and says why.
+        view->setFocus();
+        QVERIFY(type(QString(QChar(0x0378))));
+        answer(QMessageBox::Ok);
+        QVERIFY(!w.close());
+        QVERIFY2(asked.contains(QChar(0x0378)), qPrintable(asked));
+        QVERIFY(!doc->isModified());
+        // Saving takes the typed line along.
+        view->setFocus();
+        QVERIFY(type(QStringLiteral("Name: gespeichert")));
+        QVERIFY(w.saveDocument(false, false));
+        const LoadResult written = loadPdfFile(path, [](QString*) { return false; });
+        QCOMPARE(written.status, LoadResult::Status::Ok);
+        PageDrawContext context(written.source.document);
+        QVERIFY(context.extractText(0).contains(QStringLiteral("gespeichert")));
+        // Page 2 has an invisible text layer: the last message is the note about it, not an empty one.
+        Q_EMIT view->nextPageRequested();
+        view->setEditActive(true);
+        view->setFocus();
+        QSignalSpy messages(view, &PageView::messageRequested);
+        const auto content = doc->pageContent(view->page());
+        QVERIFY(content && content->isEditable() && !content->invisibleText.empty());
+        const TextLine line = doc->textLine(view->page(), 0, QPointF(80, 724));
+        QCOMPARE(line.text, QStringLiteral("Below"));
+        const double scale = view->zoom() * view->logicalDpiX() / 72.0;
+        const double left = std::max(16.0, std::round((view->viewport()->width() - 595.28 * scale) / 2.0));
+        QTest::mouseDClick(view->viewport(), Qt::LeftButton, Qt::NoModifier,
+                           QPoint(qRound(left + 80 * scale), qRound(16.0 + (841.89 - 724) * scale) - view->verticalScrollBar()->value()));
+        QVERIFY(view->textEditor());
+        view->textEditor()->insert(QStringLiteral("x"));
+        QTest::keyClick(view->textEditor(), Qt::Key_Return);
+        QVERIFY(doc->isModified());
+        QVERIFY(!messages.isEmpty() && !messages.last().front().toString().isEmpty());
+    }
+
     /// A new text and a new size (docs/EDITING_DESIGN.md, section 4c): the rectangle, the dialog, the corner handles.
     void newTextsAndResizing()
     {

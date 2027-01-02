@@ -241,19 +241,23 @@ void PageView::setSelectedElement(int element)
     }
 }
 
-void PageView::reportEdit(bool done, const QString& error)
+bool PageView::reportEdit(bool done, const QString& error, const QString& notice)
 {
-    if (!done && !error.isEmpty())
-    {
-        Q_EMIT messageRequested(error);
-    }
+    QStringList messages{ done ? notice : error };
     // Rule R2, said once per page, not with every step.
     const std::shared_ptr<const PageContent> c = done ? content() : nullptr;
     if (c && !c->invisibleText.empty() && m_textLayerNotice != m_page && losesInvisibleText(*c, m_document->pageEdits(m_page)))
     {
         m_textLayerNotice = m_page;
-        Q_EMIT messageRequested(tr("This page loses its invisible text from a text recognition. Recognize the text again after editing."));
+        messages << tr("This page loses its invisible text from a text recognition. Recognize the text again after editing.");
     }
+    messages.removeAll(QString());
+    if (messages.isEmpty())
+    {
+        return false;
+    }
+    Q_EMIT messageRequested(messages.join(QLatin1Char(' ')));
+    return true;
 }
 
 bool PageView::deleteSelectedElement()
@@ -331,11 +335,16 @@ void PageView::placeTextEditor()
     m_textEditor->setGeometry(x, qRound(line.center().y()) - height / 2, width, height);
 }
 
-void PageView::closeTextEditor(bool apply)
+bool PageView::finishTextEditing(QString* error)
+{
+    return closeTextEditor(true, error);
+}
+
+bool PageView::closeTextEditor(bool apply, QString* reason)
 {
     if (!m_textEditor)
     {
-        return;
+        return true;
     }
     // First forget the editor: taking the focus away and changing the document come back here.
     QLineEdit* editor = m_textEditor;
@@ -354,14 +363,24 @@ void PageView::closeTextEditor(bool apply)
     {
         QString error, notice;
         const bool done = m_document->changeText(m_page, m_textSegment, text, &error, &notice);
-        reportEdit(done, error);
-        Q_EMIT messageRequested(done ? notice : error);
+        if (!reportEdit(done, error, notice))
+        {
+            Q_EMIT messageRequested(QString());
+        }
+        viewport()->update();
+        if (!done && !error.isEmpty())
+        {
+            if (reason)
+            {
+                *reason = error;
+            }
+            return false;
+        }
+        return true;
     }
-    else
-    {
-        Q_EMIT messageRequested(QString());
-    }
+    Q_EMIT messageRequested(QString());
     viewport()->update();
+    return true;
 }
 
 static QRectF handleRect(const QRectF& r, int handle);

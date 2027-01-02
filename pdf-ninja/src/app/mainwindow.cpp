@@ -764,8 +764,24 @@ QString MainWindow::suggestedName() const
     return m_currentPath;
 }
 
+bool MainWindow::finishTextEditing()
+{
+    QString error;
+    if (m_view->finishTextEditing(&error))
+    {
+        return true;
+    }
+    QMessageBox::warning(this, tr("Change text"), error);
+    return false;
+}
+
 bool MainWindow::maybeSave()
 {
+    // A line that is typed but not finished with Return counts as a change.
+    if (!finishTextEditing())
+    {
+        return false;
+    }
     if (!m_document.isModified() || m_document.pageCount() == 0)
     {
         return true;
@@ -1026,6 +1042,10 @@ QDialog* MainWindow::createOcrDialog(OcrScope scope)
 
 bool MainWindow::save(bool askForName, bool searchable, const QList<int>& ocrForcePages)
 {
+    if (!finishTextEditing())
+    {
+        return false;
+    }
     m_lastExports.clear();
     m_lastOffered.clear();
     const OcrScope scope = std::exchange(m_ocrScope, OcrScope::AllPages);

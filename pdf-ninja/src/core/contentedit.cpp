@@ -93,6 +93,31 @@ QByteArray operandBytes(const PageContent& content, const Operator& op, int i)
     return content.data.mid(begin, op.operands[size_t(i)] - begin).trimmed();
 }
 
+/// The operand as a name with its slash, without escapes (/O#43 is /OC); empty: not a name.
+QByteArray operandName(const PageContent& content, const Operator& op, int i)
+{
+    const QByteArray bytes = operandBytes(content, op, i);
+    if (!bytes.startsWith('/'))
+    {
+        return QByteArray();
+    }
+    QByteArray name;
+    for (int k = 0; k < bytes.size(); ++k)
+    {
+        bool ok = false;
+        const int code = bytes[k] == '#' && k + 2 < bytes.size() ? bytes.mid(k + 1, 2).toInt(&ok, 16) : 0;
+        name += ok ? char(code) : bytes[k];
+        k += ok ? 2 : 0;
+    }
+    return name;
+}
+
+/// True for the instruction that begins content of a layer.
+bool beginsLayer(const PageContent& content, const Operator& op)
+{
+    return (op.name == "BDC" || op.name == "BMC") && !op.operands.empty() && operandName(content, op, 0) == "/OC";
+}
+
 QByteArray bytesOf(const PageContent& content, const Operator& op)
 {
     return content.data.mid(op.begin, op.end - op.begin);
@@ -472,7 +497,8 @@ public:
             m_open = true;
         }
         TextSegment& segment = m_text->segments.back();
-        segment.editable = segment.editable && !painted.hidden;
+        // Invisible text in between is not shown to the user; the line around it is not offered for editing either.
+        segment.editable = segment.editable && !painted.hidden && state.renderMode != 3;
         ++segment.showCount;
         TextShow show;
         show.op = index;
@@ -663,7 +689,7 @@ void findElements(PageContent& content, const PaintRecorder& recorder, TextReade
         hidden = n == "BI" ? engineIndex > 0 && recorder.instructions[engineIndex - 1].hidden : painted.hidden;
         if (n == "BMC" || n == "BDC")
         {
-            marks.push_back(!op.operands.empty() && operandBytes(content, op, 0) == "/OC");
+            marks.push_back(beginsLayer(content, op));
             if (textStart >= 0 && marks.back())
             {
                 fail(QStringLiteral("a layer begins in a text object"));
@@ -1171,7 +1197,7 @@ static PageStream contentStream(const PageContent& content, const PageEdits& edi
         const QByteArray& n = op.name;
         if (n == "BMC" || n == "BDC")
         {
-            layers.push_back(!op.operands.empty() && operandBytes(content, op, 0) == "/OC" ? bytesOf(content, op) : QByteArray());
+            layers.push_back(beginsLayer(content, op) ? bytesOf(content, op) : QByteArray());
         }
         else if (n == "EMC" && !layers.empty())
         {

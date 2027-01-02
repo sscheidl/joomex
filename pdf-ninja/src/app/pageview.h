@@ -47,6 +47,9 @@ public:
     /// The next rectangle drawn (or a click) is the place of a new text; newTextRequested follows. Needs the object tool.
     void startNewText();
     void selectLastElement();      ///< the new text
+    /// Applies what is typed in the line editor, as Return does; needed before saving and closing. False: the change is
+    /// not possible and is dropped, \p error says why.
+    bool finishTextEditing(QString* error);
     QLineEdit* textEditor() const { return m_textEditor; }   ///< null: no line is open
 
     double zoom() const { return m_zoom; }   ///< 1.0 = 100 % (physical size on the screen)
@@ -117,8 +120,9 @@ private:
     QRectF elementViewRect(int element) const;
     void setSelectedElement(int element);
     bool moveSelectedElement(const QPointF& viewDelta);
-    void reportEdit(bool done, const QString& error);
-    void closeTextEditor(bool apply);
+    /// Says what the user has to know about an edit; false: nothing.
+    bool reportEdit(bool done, const QString& error, const QString& notice = QString());
+    bool closeTextEditor(bool apply, QString* error = nullptr);
     void placeTextEditor();
     int elementHandleAt(const QPointF& pos) const;        ///< a corner of the selected object; -1: none
     double resizeFactor() const;                          ///< while a corner is dragged

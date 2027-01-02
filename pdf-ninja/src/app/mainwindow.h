@@ -47,6 +47,8 @@ public:
     PageView* pageView() const { return m_view; }
     /// Starts the object tool and waits for the place of a new text.
     void insertText();
+    /// Applies a line that is still open for editing. False: not possible; the user was told.
+    bool finishTextEditing();
 
     /// The About dialog (name, version, license note, button for the license texts); the caller owns it.
     QDialog* createAboutDialog();

@@ -1675,6 +1675,10 @@ def t_edit_text() -> str:
                 'Fourth', 'Upright text', 'Framed', 'x2+ 1']
     assert [line['text'] for line in lines] == expected, [line['text'] for line in lines]
     assert [lines[0]['parts'], lines[11]['parts']] == [3, 3], lines
+    # Invisible text inside an object is not offered for editing, nor is the line around it.
+    assert [line['text'] for line in tool('texts', source)['pages'][1]['lines']] == ['Below']
+    result, out = export('edit-text-hidden', [name], [{'source': 0, 'page': 1, 'texts': [{'line': 0, 'text': 'Under'}]}])
+    assert result['ok'] and text(out).split() == ['Visible', 'Hidden', 'Under'], text(out)
     before = render(source, 1, 72, 'et')
 
     def words(pdf: Path) -> dict:

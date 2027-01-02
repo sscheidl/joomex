@@ -1093,13 +1093,17 @@ def make_edit_text(out: Path, manifest: dict) -> None:
              b'q 1 0 0 1 300 600 cm 0 1 -1 0 0 0 cm BT /F1 12 Tf (Upright text) Tj ET Q\n'        # 9: turned by 90 degrees
              b'q 72 490 100 30 re W n BT /F1 12 Tf 75 500 Td (Framed) Tj ET Q\n'                  # 10: in a narrow frame
              b'BT /F1 12 Tf 72 460 Td (x) Tj /F1 8 Tf 6 5 Td (2) Tj /F1 12 Tf 4 -5 Td (+ 1) Tj ET\n')                        # 11: raised figure
-    page = pdf.reserve()
-    pdf.set(page, f'<< /Type /Page /Parent {pages_ref} 0 R /MediaBox [0 0 {A4[0]} {A4[1]}] /Resources {resources} 0 R '
-                  f'/Contents {pdf.add(PDF.stream(b"", first))} 0 R >>'.encode())
-    page_tree(pdf, [page], pages_ref)
+    # Page 2: invisible text between visible text of one object, and a text layer of its own.
+    second = (b'BT /F1 12 Tf 72 740 Td (Visible ) Tj 3 Tr (Hidden) Tj 0 Tr 0 -20 Td (Below) Tj ET\n'
+              b'BT 3 Tr /F1 12 Tf 72 600 Td (Recognized) Tj ET\n')
+    refs = [pdf.reserve(), pdf.reserve()]
+    for page, body in zip(refs, (first, second)):
+        pdf.set(page, f'<< /Type /Page /Parent {pages_ref} 0 R /MediaBox [0 0 {A4[0]} {A4[1]}] /Resources {resources} 0 R '
+                      f'/Contents {pdf.add(PDF.stream(b"", body))} 0 R >>'.encode())
+    page_tree(pdf, refs, pages_ref)
     pdf.set(catalog, f'<< /Type /Catalog /Pages {pages_ref} 0 R >>'.encode())
     (out / 'edit-text.pdf').write_bytes(pdf.serialize(catalog))
-    manifest['edit-text.pdf'] = {'pages': [{'markers': {}}], 'secrets': []}
+    manifest['edit-text.pdf'] = {'pages': [{'markers': {}}, {'markers': {}}], 'secrets': []}
 
 
 def make_edit_layers(out: Path, manifest: dict) -> None:
@@ -1114,7 +1118,7 @@ def make_edit_layers(out: Path, manifest: dict) -> None:
     resources = pdf.add(f'<< /Font << /F1 {font} 0 R >> /XObject << /Fm1 {form} 0 R >> /Properties << /L1 {off} 0 R /L2 {on} 0 R >> >>'.encode())
     first = (b'0.9 0.9 0.6 rg 60 200 400 500 re f\n'                                            # 0
              b'/OC /L1 BDC 1 0 0 rg 100 600 80 40 re f EMC\n'                                    # 1: hidden
-             b'/OC /L2 BDC 0 0 1 rg 100 500 80 40 re f\n'                                        # 2: in the visible layer
+             b'/O#43 /L2 BDC 0 0 1 rg 100 500 80 40 re f\n'                                      # 2: in the visible layer
              b'/Span << /Lang (en) >> BDC BT 0 g /F1 14 Tf 72 740 Td (EDIT_IN_LAYER) Tj ET EMC\n'  # 3: also in it
              b'/OC /L1 BDC BT 0 g /F1 14 Tf 72 720 Td (EDIT_NESTED_OFF) Tj ET EMC EMC\n'         # 4: hidden, nested
              b'q 1 0 0 1 300 600 cm /Fm1 Do Q\n'                                                 # 5: hidden form

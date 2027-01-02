@@ -1,8 +1,9 @@
 # Review order for Codex – PDF Ninja 1.4.0-rc.1, everything since 1.3.0
 
 **One accumulated review** (owner's decision of 2027-01-02). The last review (2027-01-01, pull request #86) covered 1.3.0 and the
-design with Phase 0. Nothing after it has been reviewed: not 1.3.1, not the corrections to Phase 0, not the editing. This
-order replaces the separate one for 1.3.1.
+design with Phase 0. Nothing after it has had a full review: not 1.3.1, not the corrections to Phase 0, not the editing.
+Only the automatic Codex comments on pull requests #89 and #90 exist: four findings (one P1, three P2), corrected in
+1.4.0-rc.1 (`CHANGELOG.md`); please check the corrections. This order replaces the separate one for 1.3.1.
 
 | | |
 |---|---|
