@@ -27,7 +27,7 @@ of each version carries the EXE, that archive, the licence texts and `SHA256SUMS
 * Centre: the page. Zoom (Ctrl+wheel, fit width, whole page, 100 %).
 * **Redact**: drag white rectangles over what must disappear. Rectangles can be selected, moved, resized and
   deleted until the file is saved; they are also shown in the thumbnails.
-* **Objects** (unreleased, 1.4.0; `docs/EDITING_DESIGN.md`): select texts, drawings and pictures of a digital PDF;
+* **Objects** (release candidate 1.4.0-rc.1, not in the download above; `docs/EDITING_DESIGN.md`): select texts, drawings and pictures of a digital PDF;
   move, resize, order and delete them; double-click a text to change its line; *Insert text* (Ctrl+T) puts a new text
   anywhere on the page. Deleting an object is not redacting: use *Redact* for what must be gone for sure.
 * **Saving** always writes a new, complete PDF. *Save* (Ctrl+S) writes it over the opened file, under the same name;

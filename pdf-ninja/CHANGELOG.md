@@ -1,6 +1,8 @@
 # Changelog
 
-## Unreleased
+## 1.4.0-rc.1 – not released
+
+Release candidate for the owner's tests and the review (`docs/CODEX_REVIEW_1_4_0.md`): editing of digital PDFs. The download stays 1.3.1.
 
 **New texts, sizes, layers (Phase 3 of 1.4.0; requested by the owner on 2027-01-02).**
 

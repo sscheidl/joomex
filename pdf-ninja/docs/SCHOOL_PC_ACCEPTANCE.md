@@ -34,6 +34,21 @@ computer (model, Windows build), account type and a note.
 | 17 | Check that nothing was written to the user profile: `%APPDATA%`, `%LOCALAPPDATA%` contain no "PDF Ninja" folder | nothing (Windows' own file-dialog history excepted) |
 | 18 | Measure: start time (double-click to window), opening and saving `scan-60.pdf` with 5 masked pages | write down the times and the computer |
 
+## Editing (1.4.0; the owner's own test at any Windows computer, steps E1 to E3 and E7 again at school)
+
+Synthetic files: `edit-text.pdf`, `edit-objects.pdf`, `edit-layers.pdf`, `scan-ocr.pdf`; then own worksheets made with Word.
+
+| # | Step | Expected |
+|---|---|---|
+| E1 | `edit-objects.pdf`, tool *Objects*: click the picture, drag it, drag one of its corners, arrow keys; Ctrl+Z several times | it follows the mouse, keeps its proportions, every step can be undone |
+| E2 | `edit-text.pdf`, tool *Objects*: double-click "Name: fett und weiter", change a word, Return | the line shows the new word in the same font; the word "COLUMN" on the same height stays |
+| E3 | Edit → Insert text (Ctrl+T): draw a rectangle on a free place, type two sentences, choose colour and size, *Insert* | the text is broken at the width of the rectangle; it can be dragged, changed by double-click and deleted |
+| E4 | `edit-layers.pdf`: move the blue rectangle | no red or green rectangle appears |
+| E5 | `scan-ocr.pdf`: insert a text on page 1, save, search for a word of the scan | the word is still found |
+| E6 | Redact a part that was edited or inserted before, save | the result is white there; the text search finds nothing of it |
+| E7 | Save, open the file in the viewer used at school and print the page | looks like in PDF Ninja, on paper too |
+| E8 | A worksheet made with Word and exported as PDF: E1 to E3 and E7 | as above; note every place where the page looks different than before |
+
 ## Result
 
 The school-computer test is passed when steps 1–17 are PASS (or justified NOT RUN, e.g. no USB port allowed).
