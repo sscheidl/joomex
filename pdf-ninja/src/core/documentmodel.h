@@ -124,6 +124,10 @@ public:
     /// Each call is one undo step. False when nothing changed; \p error then says why, if there is a reason.
     bool moveElement(PageUid page, int element, const QPointF& offset, QString* error = nullptr);
     bool deleteElement(PageUid page, int element, QString* error = nullptr);
+    /// The line of the text object \p element at \p point (default user space), with the edits of the page.
+    TextLine textLine(PageUid uid, int element, const QPointF& point) const;
+    /// Gives the line that starts with \p segment (TextLine::segments) a new text. \p notice: what the user should know.
+    bool changeText(PageUid uid, int segment, const QString& text, QString* error = nullptr, QString* notice = nullptr);
     bool orderElement(PageUid page, int element, bool toFront, QString* error = nullptr);
 
     // ---- history ----

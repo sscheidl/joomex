@@ -4,6 +4,7 @@
 
 #include <QContextMenuEvent>
 #include <QKeyEvent>
+#include <QLineEdit>
 #include <QMenu>
 #include <QPainter>
 #include <QScrollBar>
@@ -12,6 +13,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <set>
 
 namespace pdfninja
 {
@@ -43,6 +45,7 @@ PageView::PageView(DocumentModel* document, RenderService* renderer, QWidget* pa
             });
     connect(document, &DocumentModel::changed, this, [this]
             {
+                closeTextEditor(false);   // the line may look different now (undo)
                 const PageEntry* page = entry();
                 if (!page)
                 {
@@ -160,6 +163,7 @@ void PageView::setPage(PageUid uid)
     {
         return;
     }
+    closeTextEditor(true);
     cancelDrag();
     m_page = uid;
     setSelectedMask(0);
@@ -190,6 +194,7 @@ void PageView::setEditActive(bool active)
     {
         return;
     }
+    closeTextEditor(true);
     m_editActive = active;
     cancelDrag();
     setSelectedMask(0);
@@ -267,6 +272,137 @@ bool PageView::orderSelectedElement(bool toFront)
     return done;
 }
 
+bool PageView::editSelectedText(const QPointF& viewPos)
+{
+    closeTextEditor(true);
+    const std::shared_ptr<const PageContent> c = content();
+    if (!c || m_selectedElement < 0 || c->elements[size_t(m_selectedElement)].kind != PageElement::Kind::Text)
+    {
+        return false;
+    }
+    const TextLine line = m_document->textLine(m_page, m_selectedElement, userToView().inverted().map(viewPos));
+    if (line.segments.empty())
+    {
+        Q_EMIT messageRequested(tr("This text cannot be changed."));
+        return false;
+    }
+    if (2 * line.text.count(QChar(QChar::ReplacementCharacter)) > line.text.size())
+    {
+        Q_EMIT messageRequested(tr("The file does not say which letters this text shows. It can only be moved or deleted."));
+        return false;
+    }
+    m_textSegment = line.segments.front();
+    m_textBounds = line.bounds;
+    m_textSize = line.size;
+    m_textEditor = new QLineEdit(line.text, viewport());
+    m_textEditor->setObjectName(QStringLiteral("textEditor"));
+    m_textEditor->setAccessibleName(tr("Text of the line"));
+    m_textEditor->setModified(false);
+    m_textEditor->installEventFilter(this);
+    placeTextEditor();
+    m_textEditor->show();
+    m_textEditor->setFocus();
+    m_textEditor->setCursorPosition(m_textEditor->cursorPositionAt(m_textEditor->mapFrom(viewport(), viewPos.toPoint())));
+    Q_EMIT messageRequested(tr("Return applies the new text, Esc keeps the old one."));
+    return true;
+}
+
+void PageView::placeTextEditor()
+{
+    if (!m_textEditor)
+    {
+        return;
+    }
+    const QRectF line = userToView().mapRect(m_textBounds);
+    QFont font = m_textEditor->font();
+    font.setPixelSize(std::clamp(qRound(m_textSize * pixelsPerPoint() * m_zoom), 12, 40));
+    m_textEditor->setFont(font);
+    const int height = m_textEditor->sizeHint().height();
+    const int width = std::clamp(qRound(line.width()) + 60, 220, std::max(220, viewport()->width() - 8));
+    const int x = std::clamp(qRound(line.left()) - 4, 4, std::max(4, viewport()->width() - width - 4));
+    m_textEditor->setGeometry(x, qRound(line.center().y()) - height / 2, width, height);
+}
+
+void PageView::closeTextEditor(bool apply)
+{
+    if (!m_textEditor)
+    {
+        return;
+    }
+    // First forget the editor: taking the focus away and changing the document come back here.
+    QLineEdit* editor = m_textEditor;
+    m_textEditor = nullptr;
+    editor->removeEventFilter(this);
+    const QString text = editor->text();
+    const bool changed = editor->isModified();
+    const bool hadFocus = editor->hasFocus();
+    editor->hide();
+    editor->deleteLater();
+    if (hadFocus)
+    {
+        setFocus();
+    }
+    if (apply && changed)
+    {
+        QString error, notice;
+        const bool done = m_document->changeText(m_page, m_textSegment, text, &error, &notice);
+        reportEdit(done, error);
+        Q_EMIT messageRequested(done ? notice : error);
+    }
+    else
+    {
+        Q_EMIT messageRequested(QString());
+    }
+    viewport()->update();
+}
+
+bool PageView::eventFilter(QObject* watched, QEvent* event)
+{
+    if (watched == m_textEditor && m_textEditor)
+    {
+        if (event->type() == QEvent::KeyPress)
+        {
+            const int key = static_cast<QKeyEvent*>(event)->key();
+            if (key == Qt::Key_Return || key == Qt::Key_Enter || key == Qt::Key_Escape || key == Qt::Key_Tab)
+            {
+                closeTextEditor(key != Qt::Key_Escape);
+                return true;
+            }
+        }
+        else if (event->type() == QEvent::FocusOut && static_cast<QFocusEvent*>(event)->reason() != Qt::PopupFocusReason &&
+                 static_cast<QFocusEvent*>(event)->reason() != Qt::ActiveWindowFocusReason)
+        {
+            closeTextEditor(true);
+        }
+    }
+    return QAbstractScrollArea::eventFilter(watched, event);
+}
+
+void PageView::mouseDoubleClickEvent(QMouseEvent* event)
+{
+    const std::shared_ptr<const PageContent> c = content();
+    if (event->button() != Qt::LeftButton || !c)
+    {
+        QAbstractScrollArea::mouseDoubleClickEvent(event);
+        return;
+    }
+    // The text at this place, also when something smaller is in front of it.
+    const QPointF point = userToView().inverted().map(event->position());
+    const double tolerance = 3.0 / std::max(0.01, pixelsPerPoint() * m_zoom);
+    const PageEdits edits = m_document->pageEdits(m_page);
+    std::set<int> seen;
+    for (int hit = c->elementAt(point, tolerance, edits); hit >= 0 && seen.insert(hit).second; hit = c->elementAt(point, tolerance, edits, hit))
+    {
+        if (c->elements[size_t(hit)].kind == PageElement::Kind::Text)
+        {
+            cancelDrag();
+            setSelectedElement(hit);
+            editSelectedText(event->position());
+            return;
+        }
+    }
+}
+
 bool PageView::moveSelectedElement(const QPointF& viewDelta)
 {
     if (m_selectedElement < 0)
@@ -315,6 +451,7 @@ void PageView::setZoom(double zoom)
     horizontalScrollBar()->setValue(horizontalScrollBar()->value() + int(std::round(newCenter.x() - center.x())));
     verticalScrollBar()->setValue(verticalScrollBar()->value() + int(std::round(newCenter.y() - center.y())));
     Q_EMIT zoomChanged(m_zoom);
+    placeTextEditor();
     viewport()->update();
 }
 
@@ -323,6 +460,7 @@ void PageView::setZoomMode(ZoomMode mode)
     m_zoomMode = mode;
     applyZoomMode();
     updateScrollBars();
+    placeTextEditor();
     viewport()->update();
 }
 
@@ -572,10 +710,12 @@ void PageView::resizeEvent(QResizeEvent* event)
     QAbstractScrollArea::resizeEvent(event);
     applyZoomMode();
     updateScrollBars();
+    placeTextEditor();
 }
 
 void PageView::scrollContentsBy(int, int)
 {
+    placeTextEditor();
     viewport()->update();
 }
 
@@ -776,6 +916,15 @@ void PageView::keyPressEvent(QKeyEvent* event)
                 return;
             }
             break;
+        case Qt::Key_Return:
+        case Qt::Key_Enter:
+        case Qt::Key_F2:
+            if (m_selectedElement >= 0 && editSelectedText(elementViewRect(m_selectedElement).topLeft()))
+            {
+                event->accept();
+                return;
+            }
+            break;
         case Qt::Key_Left:
         case Qt::Key_Right:
         case Qt::Key_Up:
@@ -830,12 +979,22 @@ void PageView::contextMenuEvent(QContextMenuEvent* event)
             return;
         }
         QMenu menu(this);
+        const QAction* change = nullptr;
+        if (c && c->elements[size_t(m_selectedElement)].kind == PageElement::Kind::Text)
+        {
+            change = menu.addAction(tr("Change text"));
+            menu.addSeparator();
+        }
         const QAction* front = menu.addAction(tr("Bring to front"));
         const QAction* back = menu.addAction(tr("Send to back"));
         menu.addSeparator();
         const QAction* remove = menu.addAction(tr("Delete object"));
         const QAction* chosen = menu.exec(event->globalPos());
-        if (chosen && chosen == remove)
+        if (chosen && chosen == change)
+        {
+            editSelectedText(QPointF(event->pos()));
+        }
+        else if (chosen && chosen == remove)
         {
             deleteSelectedElement();
         }

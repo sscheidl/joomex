@@ -8,6 +8,8 @@
 #include <QAbstractScrollArea>
 #include <QImage>
 
+class QLineEdit;
+
 namespace pdfninja
 {
 
@@ -40,6 +42,9 @@ public:
     int selectedElement() const { return m_selectedElement; }   ///< index in PageContent::elements; -1: none
     bool deleteSelectedElement();
     bool orderSelectedElement(bool toFront);
+    /// Opens the line of the selected text at \p viewPos for editing. Return or a click elsewhere applies, Esc cancels.
+    bool editSelectedText(const QPointF& viewPos);
+    QLineEdit* textEditor() const { return m_textEditor; }   ///< null: no line is open
 
     double zoom() const { return m_zoom; }   ///< 1.0 = 100 % (physical size on the screen)
     void setZoom(double zoom);
@@ -66,6 +71,8 @@ protected:
     void mousePressEvent(QMouseEvent* event) override;
     void mouseMoveEvent(QMouseEvent* event) override;
     void mouseReleaseEvent(QMouseEvent* event) override;
+    void mouseDoubleClickEvent(QMouseEvent* event) override;
+    bool eventFilter(QObject* watched, QEvent* event) override;
     void wheelEvent(QWheelEvent* event) override;
     void keyPressEvent(QKeyEvent* event) override;
     void contextMenuEvent(QContextMenuEvent* event) override;
@@ -105,6 +112,8 @@ private:
     void setSelectedElement(int element);
     bool moveSelectedElement(const QPointF& viewDelta);
     void reportEdit(bool done, const QString& error);
+    void closeTextEditor(bool apply);
+    void placeTextEditor();
     void explainPage();                                   ///< says so when the page cannot be edited
 
     DocumentModel* m_document;
@@ -115,6 +124,10 @@ private:
     int m_selectedElement = -1;
     int m_hoveredElement = -1;
     bool m_keptByPress = false;
+    QLineEdit* m_textEditor = nullptr;
+    int m_textSegment = -1;        ///< the line that is open
+    QRectF m_textBounds;           ///< where it is, default user space
+    double m_textSize = 0.0;
     double m_zoom = 1.0;
     ZoomMode m_zoomMode = ZoomMode::FitWidth;
     MaskUid m_selectedMask = 0;

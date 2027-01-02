@@ -426,6 +426,7 @@ void MainWindow::retranslate()
     m_objects->setText(tr("Edit &objects"));
     m_objects->setIconText(tr("Objects"));
     m_objects->setToolTip(tr("Objects: select, move, order and delete texts, drawings and pictures of the page. Esc ends the tool.\n"
+                             "Double-click a text to change it.\n"
                              "Deleting is not redacting: to remove content for sure, use Redact."));
     m_anonymize->setText(tr("R&edact"));
     m_anonymize->setIconText(tr("Redact"));

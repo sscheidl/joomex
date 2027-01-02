@@ -1,7 +1,7 @@
 # Design: editing text and objects of digital PDFs (PDF Ninja 1.4.0)
 
-Status: **Phase 1 (objects) implemented on 2027-01-01 with another method than first designed: see §4a and rule R13.
-Phase 2 (text) is not implemented.** Sections 2 to 4 describe the first design, with the page content editor of the
+Status: **Phase 1 (objects, §4a) implemented on 2027-01-01 and Phase 2 (text, §4b) on 2027-01-02, both with another
+method than first designed: rule R13.** Sections 2 to 4 describe the first design, with the page content editor of the
 engine; they stay as the reasons for the change. Statements about the engine
 are from reading the sources of PDF4QT 1.7.1.0 as built by PDF Ninja (`Pdf4QtLibCore`, source archive of
 1.3.0-rc.2); they are **NOT MEASURED** unless marked otherwise. Phase 0 measures them.
@@ -123,6 +123,35 @@ the engine does not write masks and spot colours back, does not hold where nothi
 objects taken out and put back at the same place, all at once and one at a time, and objects moved; 171 comparisons,
 0 pixels differ by more than 8 of 255 levels. R9 and R12 stay valid for any use of the engine's editor. R4: tags of untouched objects stay.
 
+## 4b. Changing text (2027-01-02)
+
+Built on §4a (`src/core/textedit.*`); the engine's text editor is not used.
+
+* **What the user edits is a line**, not a text object: Word and LibreOffice write one text object for every change of
+  the format, so "Name: **bold** and more" is three. A line is what follows on the same baseline with a gap of less
+  than 0.8 of the font size (raised and lowered figures included). What follows on the line moves by as much as the text
+  in front of it became longer or shorter; a column further away and all other lines stay. There is no reflow.
+* **Reading.** Codes, widths and `/ToUnicode` come from the font dictionary. The engine's own table keeps one
+  character per code: it reads a "fi" or "tt" ligature as one letter, and a new "i" could get the code of the ligature. A wide
+  gap in a `TJ` array reads as a space. Characters with an `/ActualText` of their own (LibreOffice puts "ä" together
+  from "a" and two dots) are one letter and keep that note, also when the object is only moved.
+* **Changing (R13).** Old and new text are compared by words, then by letters at both ends of a changed word.
+  Characters that stay keep code, font and spacing; instructions without a change keep their bytes. New characters
+  take the format of what they replace, else of what is in front of them.
+* **New characters** get a code of the font only when it is certain: the page uses it already, or exactly one code
+  has that text, a width and an outline (a subset keeps the place of glyphs it does not contain). Else R7.
+* **R7 as built:** the outline of an installed font goes into a Type 3 font of the page; no font program is embedded.
+  First the same family, then Arial, Times New Roman or Courier New by kind, then Segoe UI and Segoe UI Symbol; a
+  font whose `fsType` is *restricted* or *bitmap only* is not used. The status bar names the font and the characters.
+  No permitted font has it: refused, the character is named.
+* **Check:** the page is read again; every character of every text must be there with its text at the calculated place.
+* **Not possible:** text the file gives no letters for (no `/ToUnicode`, only glyph numbers), text in a form XObject,
+  vertical text, text filled with a pattern. A line that gets longer than its frame is cut off there; the status bar says so.
+
+MEASURED 2027-01-02 (Poppler, 72 dpi): 7 files of the owner, 74 changes of lines on the editable pages, none refused, no
+pixel outside the line differs by more than 8 of 255 levels; 14 of them needed a substitute font. Two of the files give no
+letters for part of their text. A worksheet made for the test, written by Word and by LibreOffice: every line can be changed.
+
 ## 5. Rules
 
 * **R1 – only edited pages are rewritten.** Every other page stays byte-for-byte as today.
@@ -175,7 +204,7 @@ objects taken out and put back at the same place, all at once and one at a time,
   keeps its code and its width. Text that is used as a clip path, and instructions where they do not belong (in a
   text object or a path), refuse the page. Phase 2 must keep to it: in a changed text the unchanged characters keep
   their codes; a new character may use only a code whose glyph and width are known and unambiguous, else the edit is
-  refused. Not built yet.
+  refused. Built: §4b.
 
 The numbers R8, R10 and R11 are proposals of the report (tiling patterns, shading patterns, graphics state in text
 that cannot be written back) and not decided. R9 and R12 are applied by the test tool (`PageScan`, report sections 10.10 and 10.11),
@@ -221,7 +250,7 @@ In addition to today's checks (re-open, structure, leak check for masked pages, 
 |---|---|---|
 | **0 – measurement** | `pdf-ninja-testtool edit-roundtrip <in> <out>`: decompose and rebuild every page **without** edits, apply the visual check, list element counts, builder errors, size change, pages refused by R3; for R7, which substitute font Windows supplies for a few test characters and its `fsType`. Synthetic fixtures (standard font, embedded subset TrueType, vectors, image, form XObject, form fields, optional content, tagged page, tiling pattern). The owner runs it on about 20 everyday PDFs – **letters, forms and worksheets** (owner's answer of 2026-12-16) – on the owner's own computer and reports only the numbers (no file leaves the computer). | Results in `docs/EDITING_PHASE0.md`, **MEASURED**; the owner decides go / no-go. |
 | **1 – objects (built 2027-01-01, §4a)** | Model, `buildEditedPage`, Edit tool: select, move, order, delete; export and checks; tests. | 1.4.0-rc.1 |
-| **2 – text** | Inline text editor, markup mapping, fallback font; tests. | 1.4.0-rc.2 |
+| **2 – text (built 2027-01-02, §4b)** | Inline text editor, markup mapping, fallback font; tests. | 1.4.0-rc.2 |
 | 3 – later | New text boxes, resize, optional content (R3). | – |
 
 Tests follow the existing split: `tests/core` (edit list, markup mapping, `buildEditedPage`), `tests/gui` (tool,

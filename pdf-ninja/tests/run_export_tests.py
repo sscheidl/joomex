@@ -13,6 +13,7 @@ from __future__ import annotations
 import argparse
 import copy
 import hashlib
+import html
 import json
 import os
 import platform
@@ -1662,6 +1663,91 @@ def t_edit_objects() -> str:
     return '8 objects moved one at a time, 0 different pixels elsewhere; codes, text and the other page unchanged; delete, order, versions, mask; soft masks and spot colours kept'
 
 
+
+def t_edit_text() -> str:
+    """Changing text, Phase 2 (docs/EDITING_DESIGN.md, section 4b): Poppler reads the new text at the right place, and
+    nothing else changes."""
+    require('pdftotext', 'pdftoppm', 'qpdf')
+    name = 'edit-text.pdf'
+    source = FX / name
+    lines = tool('texts', source)['pages'][0]['lines']
+    expected = ['Name: fett und weiter', 'COLUMN', 'Schifi und Tisch', 'Left right end', 'Gänse', 'First line', 'Second line', 'Third line',
+                'Fourth', 'Upright text', 'Framed', 'x2+ 1']
+    assert [line['text'] for line in lines] == expected, [line['text'] for line in lines]
+    assert [lines[0]['parts'], lines[11]['parts']] == [3, 3], lines
+    before = render(source, 1, 72, 'et')
+
+    def words(pdf: Path) -> dict:
+        data = run(['pdftotext', '-bbox', pdf, '-']).stdout.decode('utf-8')
+        return {html.unescape(m[3]): (float(m[1]), float(m[2])) for m in re.finditer(r'<word xMin="([^"]*)" yMin="([^"]*)"[^>]*>([^<]*)</word>', data)}
+
+    def changed(tag: str, texts: dict, src: Path | str = name, earlier: tuple = ()) -> Path:
+        result, out = export(f'edit-text-{tag}', [src], [{'source': 0, 'page': 0, 'texts': [{'line': k, 'text': v} for k, v in texts.items()]}])
+        assert result['ok'], f'{tag}: {result}'
+        # Everything more than a line away from the changed lines is the same, pixel by pixel.
+        holes = []
+        for k in (*texts, *earlier):
+            x0, y0, x1, y1 = lines[k]['box']
+            holes.append((int(x0) - 3, int(842 - y1) - 3, 595 if k != 9 else int(x1) + 4, int(842 - y0) + 4) if k != 9 else (int(x0) - 3, 0, int(x1) + 4, int(842 - y0) + 4))
+        difference = diff_outside(before, render(out, 1, 72, 'et'), holes, 0)
+        assert difference == (0, 0), f'{tag}: other places changed {difference}'
+        return out
+
+    # The same text again: nothing to do, the page stays as it is.
+    out = changed('same', {0: expected[0]})
+    assert diff_outside(before, render(out, 1, 72, 'et'), [], 0) == (0, 0)
+    # A longer word in the middle of a line of three text objects: what follows moves by exactly the difference; the next
+    # column stays (checked in changed()). 4 letters of 500 become "breit" (4 x 500 + 250 for the i).
+    old, new = words(source), words(changed('word', {0: 'Name: breit und weiter'}))
+    assert abs(new['weiter'][0] - old['weiter'][0] - 3.0) < 0.02, (old['weiter'], new['weiter'])
+    assert new['COLUMN'] == old['COLUMN'] if 'COLUMN' in new else True
+    assert 'breit' in new and 'fett' not in new, new
+    # The new word has the style of the old one.
+    raw = decompressed(WORK / 'edit-text-word.pdf')
+    assert re.search(rb'/F2 12 Tf 105 760 Td\s*\[<6272656974>\] TJ', raw), 'the new word is not in the bold font'
+    # A ligature counts as the letters it shows, and stays one code; an "i" is never written with its code.
+    out = changed('ligature', {2: 'Schifi und Fisch'})
+    assert 'Schifi und Fisch' in text(out, 1), text(out, 1)
+    raw = decompressed(out)
+    assert b'<53636869802075' in raw and raw.count(b'80') < 20 and b'46697363' in raw, 'codes of the ligature line'
+    # A gap that reads as a space, and the kerning that stays.
+    out = changed('gap', {3: 'Left right ending'})
+    assert 'Left right ending' in text(out, 1) and b'-400' in decompressed(out), text(out, 1)
+    # A composed letter keeps the note how it reads.
+    out = changed('composed', {4: 'Gänseblume'})
+    assert 'Gänseblume' in text(out, 1), text(out, 1)
+    # Lines that follow each other with ' and ": only the changed one is different, at the same place.
+    old, new = words(source), words(changed('lines', {6: 'Another line', 7: 'Third row'}))
+    assert new['Another'] == old['Second'] and new['Fourth'] == old['Fourth'] and new['First'] == old['First'], (old, new)
+    assert 'Third row' in text(WORK / 'edit-text-lines.pdf', 1)
+    # Turned text, a raised figure.
+    out = changed('turned', {9: 'Upright and longer'})
+    assert 'longer' in text(out, 1)
+    old, new = words(source), words(changed('raised', {11: 'xy2+ 1'}))
+    assert abs(new['1'][0] - old['1'][0] - 7.0) < 0.02, (old, new)   # 500 and the character spacing that " has set
+    # A character the font cannot write comes from an installed font as an outline; no font program gets into the file.
+    out = changed('substitute', {1: 'COLΩMN', 0: 'Name: fett und Ωeiter'})
+    assert 'COLΩMN' in text(out, 1) and 'Ωeiter' in text(out, 1), text(out, 1)
+    raw = decompressed(out)
+    assert raw.count(b'/Type3') == 1 and b'/FontFile' not in raw, 'substitute font'
+    # The saved file can be changed again, with the font of the line and not with the substitute.
+    again = tool('texts', out)['pages'][0]['lines']
+    assert again[1]['text'] == 'COLΩMN', again
+    out = changed('again', {1: 'COLΩMNS'}, out, (0,))
+    assert 'COLΩMNS' in text(out, 1) and decompressed(out).count(b'/Type3') == 1, text(out, 1)
+    # A character that no font has: refused, and the character is named.
+    result, _ = export('edit-text-missing', [name], [{'source': 0, 'page': 0, 'texts': [{'line': 0, 'text': 'Name: \u0378'}]}])
+    assert not result.get('ok') and '\u0378' in json.dumps(result, ensure_ascii=False), result
+    # An emptied line is gone, also from the file.
+    out = changed('empty', {1: ''})
+    assert 'COLUMN' not in text(out, 1) and b'COLUMN' not in decompressed(out)
+    # Text and place at the same time, and a mask over the result.
+    result, out = export('edit-text-mask', [name], [{'source': 0, 'page': 0, 'edits': [{'element': 3, 'dx': 0, 'dy': -400}],
+                                                     'texts': [{'line': 1, 'text': 'SECRET'}], 'masks': [[380, 340, 500, 380]]}])
+    assert result['ok'] and text(out).strip() == '' and b'SECRET' not in decompressed(out), result
+    return 'lines of several objects, ligature, gap, composed letter, next-line operators, turned and raised text, substitute font, second change'
+
+
 def main() -> int:
     global TOOL, WORK, FX, MANIFEST, ONLY
     # Details may contain any Unicode character (subscripts, arrows); a Windows console code page must not end the run.
@@ -1718,6 +1804,7 @@ def main() -> int:
     record('S03', 'review A1-C3: originals protected after a save', t_s03)
     record('S02', 'damaged, encrypted, signed, oversized', t_s02)
     record('P01', '60-page scan', t_p01)
+    record('E03', 'changing text: the new text is there and nothing else changes', t_edit_text)
     record('E02', 'editing objects: an edit changes the edited object and nothing else', t_edit_objects)
     record('E01', 'editing design, Phase 0: round trip of the page content editor without edits', t_edit_roundtrip)
 

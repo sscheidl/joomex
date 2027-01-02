@@ -1063,6 +1063,45 @@ def make_edit_objects(out: Path, manifest: dict) -> None:
     manifest['edit-objects.pdf'] = {'pages': [{'markers': {}}, {'markers': {}}], 'secrets': []}
 
 
+def make_edit_text(out: Path, manifest: dict) -> None:
+    """Changing text (docs/EDITING_DESIGN.md, section 4b). Every line shows one way in which programs write text."""
+    pdf = PDF()
+    catalog, pages_ref = pdf.reserve(), pdf.reserve()
+    widths = [500] * 224
+    widths[0] = 250
+    widths[ord('W') - 32] = 900
+    widths[ord('i') - 32] = 250
+    numbers = ' '.join(map(str, widths)).encode()
+    descriptor = lambda name, flags, weight: pdf.add(b'<< /Type /FontDescriptor /FontName /' + name + b' /Flags %d /FontWeight %d /ItalicAngle 0 /Ascent 718 '
+                                                     b'/Descent -207 /CapHeight 718 /StemV 88 /FontBBox [-166 -225 1000 931] >>' % (flags, weight))
+    font = lambda name, weight, extra: pdf.add(b'<< /Type /Font /Subtype /Type1 /BaseFont /' + name + b' /FirstChar 32 /LastChar 255 /Widths [' + numbers +
+                                               b'] /FontDescriptor %d 0 R ' % descriptor(name, 32, weight) + extra + b' >>')
+    regular = font(b'Helvetica', 400, b'/Encoding /WinAnsiEncoding')
+    bold = font(b'Helvetica-Bold', 700, b'/Encoding /WinAnsiEncoding')
+    # One code that reads as two letters: 0x80 = "fi" (the engine keeps one character per code and reads it as "i").
+    cmap = (b'/CIDInit /ProcSet findresource begin 12 dict begin begincmap /CMapType 2 def 1 begincodespacerange <00> <FF> endcodespacerange '
+            b'1 beginbfrange <20> <7E> <0020> endbfrange 1 beginbfchar <80> <00660069> endbfchar endcmap end end')
+    ligature = font(b'Helvetica', 400, b'/Encoding << /Type /Encoding /BaseEncoding /WinAnsiEncoding /Differences [128 /fi] >> /ToUnicode %d 0 R' %
+                    pdf.add(PDF.stream(b'', cmap)))
+    resources = pdf.add(f'<< /Font << /F1 {regular} 0 R /F2 {bold} 0 R /F3 {ligature} 0 R >> >>'.encode())
+    first = (b'BT /F1 12 Tf 72 760 Td (Name: ) Tj ET BT /F2 12 Tf 105 760 Td (fett) Tj ET BT /F1 12 Tf 129 760 Td ( und weiter) Tj ET\n'   # 0
+             b'BT /F1 12 Tf 400 760 Td (COLUMN) Tj ET\n'                                          # 1: the next cell, stays
+             b'BT /F3 12 Tf 72 730 Td (Schi\\200 und Tisch) Tj ET\n'                              # 2: ligature
+             b'BT /F1 12 Tf 72 700 Td [(Left)-400(right)30( end)] TJ ET\n'                        # 3: a gap instead of a space
+             b'BT /F1 12 Tf 72 670 Td (G) Tj /Span << /ActualText <FEFF00E4> >> BDC [(a)500(\\250)] TJ EMC (nse) Tj ET\n'   # 4: composed letter
+             b'BT /F1 12 Tf 20 TL 72 640 Td (First line) Tj (Second line) \' 2 1 (Third line) " T* (Fourth) Tj ET\n'         # 5 to 8
+             b'q 1 0 0 1 300 600 cm 0 1 -1 0 0 0 cm BT /F1 12 Tf (Upright text) Tj ET Q\n'        # 9: turned by 90 degrees
+             b'q 72 490 100 30 re W n BT /F1 12 Tf 75 500 Td (Framed) Tj ET Q\n'                  # 10: in a narrow frame
+             b'BT /F1 12 Tf 72 460 Td (x) Tj /F1 8 Tf 6 5 Td (2) Tj /F1 12 Tf 4 -5 Td (+ 1) Tj ET\n')                        # 11: raised figure
+    page = pdf.reserve()
+    pdf.set(page, f'<< /Type /Page /Parent {pages_ref} 0 R /MediaBox [0 0 {A4[0]} {A4[1]}] /Resources {resources} 0 R '
+                  f'/Contents {pdf.add(PDF.stream(b"", first))} 0 R >>'.encode())
+    page_tree(pdf, [page], pages_ref)
+    pdf.set(catalog, f'<< /Type /Catalog /Pages {pages_ref} 0 R >>'.encode())
+    (out / 'edit-text.pdf').write_bytes(pdf.serialize(catalog))
+    manifest['edit-text.pdf'] = {'pages': [{'markers': {}}], 'secrets': []}
+
+
 def make_signed(out: Path, manifest: dict) -> None:
     """A document with a signature dictionary (/ByteRange); the signature itself is not valid - only for detection."""
     pdf = PDF()
@@ -1105,6 +1144,7 @@ def main() -> int:
     make_broken(out, manifest)
     make_edit_roundtrip(out, manifest)
     make_edit_objects(out, manifest)
+    make_edit_text(out, manifest)
     make_scans(out, 'scan-60.pdf', 60, ocr=True, manifest=manifest)
     (out / 'fixtures.json').write_text(json.dumps(manifest, indent=1))
     return 0

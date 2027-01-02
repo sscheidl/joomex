@@ -435,6 +435,40 @@ bool DocumentModel::deleteElement(PageUid uid, int element, QString* error)
     return applyEdits(uid, std::move(edits), tr("Delete object"), error);
 }
 
+TextLine DocumentModel::textLine(PageUid uid, int element, const QPointF& point) const
+{
+    const std::shared_ptr<const PageContent> content = pageContent(uid);
+    return content ? textLineAt(*content, pageEdits(uid), element, point) : TextLine();
+}
+
+bool DocumentModel::changeText(PageUid uid, int segment, const QString& text, QString* error, QString* notice)
+{
+    const std::shared_ptr<const PageContent> content = pageContent(uid);
+    PageEdits edits = pageEdits(uid);
+    QString reason, remark;
+    if (!content || !content->isEditable() || !content->text)
+    {
+        return false;
+    }
+    if (!changeLineText(*content, edits, segment, text, &reason, &remark))
+    {
+        if (error)
+        {
+            *error = reason;
+        }
+        return false;
+    }
+    if (!applyEdits(uid, std::move(edits), tr("Change text"), error))
+    {
+        return false;
+    }
+    if (notice)
+    {
+        *notice = remark;
+    }
+    return true;
+}
+
 bool DocumentModel::orderElement(PageUid uid, int element, bool toFront, QString* error)
 {
     PageEdits edits = pageEdits(uid);

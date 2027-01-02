@@ -356,6 +356,72 @@ private slots:
         QVERIFY(!view->editActive());
     }
 
+    /// Changing text (docs/EDITING_DESIGN.md, section 4b): double-click opens the line, Return applies, Esc does not.
+    void objectToolChangesText()
+    {
+        MainWindow w;
+        w.resize(1100, 800);
+        w.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&w));
+        QVERIFY(w.openFile(fixture("edit-text.pdf")));
+        DocumentModel* doc = w.document();
+        PageView* view = w.pageView();
+        view->setZoomMode(PageView::ZoomMode::FitPage);
+        const PageUid page = view->page();
+        const auto at = [view](const QPointF& user)
+        {
+            const double scale = view->zoom() * view->logicalDpiX() / 72.0;
+            const double left = std::round((view->viewport()->width() - 595.28 * scale) / 2.0);
+            return QPoint(qRound(left + user.x() * scale), qRound(16.0 + (841.89 - user.y()) * scale));
+        };
+        const auto lineText = [&](const QPointF& user)
+        {
+            const auto content = doc->pageContent(page);
+            const int element = content->elementAt(user, 1.0, doc->pageEdits(page));
+            return element < 0 ? QString() : doc->textLine(page, element, user).text;
+        };
+        const QPointF bold(112, 764);
+        QTest::mouseDClick(view->viewport(), Qt::LeftButton, Qt::NoModifier, at(bold));
+        QVERIFY(!view->textEditor());   // only with the object tool
+        view->setEditActive(true);
+        QSignalSpy messages(view, &PageView::messageRequested);
+        QTest::mouseDClick(view->viewport(), Qt::LeftButton, Qt::NoModifier, at(bold));
+        QVERIFY(view->textEditor());
+        QCOMPARE(view->textEditor()->text(), QStringLiteral("Name: fett und weiter"));   // three text objects, one line
+        // Return without a change is no step; Esc drops what was typed.
+        QTest::keyClick(view->textEditor(), Qt::Key_Return);
+        QVERIFY(!view->textEditor() && !doc->canUndo());
+        QTest::mouseDClick(view->viewport(), Qt::LeftButton, Qt::NoModifier, at(bold));
+        QVERIFY(view->textEditor());
+        QTest::keyClicks(view->textEditor(), "abc");
+        QTest::keyClick(view->textEditor(), Qt::Key_Escape);
+        QVERIFY(!view->textEditor() && !doc->canUndo() && view->editActive());
+        // A new text, one undo step; the line can be opened again with the keyboard.
+        QTest::mouseDClick(view->viewport(), Qt::LeftButton, Qt::NoModifier, at(bold));
+        view->textEditor()->selectAll();
+        QTest::keyClicks(view->textEditor(), "Name: breit und weiter");
+        QTest::keyClick(view->textEditor(), Qt::Key_Return);
+        QVERIFY(!view->textEditor());
+        QCOMPARE(lineText(bold), QStringLiteral("Name: breit und weiter"));
+        QCOMPARE(doc->editedPageCount(), 1);
+        view->setFocus();
+        QTest::keyClick(view, Qt::Key_F2);
+        QVERIFY(view->textEditor());
+        QCOMPARE(view->textEditor()->text(), QStringLiteral("Name: breit und weiter"));
+        QVERIFY(doc->undo());
+        QVERIFY(!view->textEditor());   // the line it showed is gone
+        QCOMPARE(lineText(bold), QStringLiteral("Name: fett und weiter"));
+        QVERIFY(!doc->isModified());
+        // A character no font has: the text stays, and the window says why.
+        QTest::mouseDClick(view->viewport(), Qt::LeftButton, Qt::NoModifier, at(bold));
+        view->textEditor()->insert(QString(QChar(0x0378)));
+        QVERIFY(view->textEditor()->isModified());
+        messages.clear();
+        view->setEditActive(false);     // leaving the tool applies, like a click elsewhere
+        QVERIFY(!doc->canUndo());
+        QVERIFY(std::any_of(messages.begin(), messages.end(), [](const auto& m) { return m.front().toString().contains(QChar(0x0378)); }));
+    }
+
     void masksAreShownWhiteAndFollowRotation()
     {
         auto w = open("geometry.pdf");
