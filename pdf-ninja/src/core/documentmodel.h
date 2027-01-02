@@ -116,7 +116,7 @@ public:
     bool removeMask(PageUid page, MaskUid mask);
 
     // ---- objects of a page (docs/EDITING_DESIGN.md) ----
-    /// The unedited content of the page with its objects; read once and kept for the last pages. Null: no such page.
+    /// The content of the page with its objects, without the edits but with new texts; read once and kept for the last pages. Null: no such page.
     std::shared_ptr<const PageContent> pageContent(PageUid page) const;
     /// The edits of the page (empty when it is not edited).
     PageEdits pageEdits(PageUid page) const;
@@ -128,6 +128,10 @@ public:
     TextLine textLine(PageUid uid, int element, const QPointF& point) const;
     /// Gives the line that starts with \p segment (TextLine::segments) a new text. \p notice: what the user should know.
     bool changeText(PageUid uid, int segment, const QString& text, QString* error = nullptr, QString* notice = nullptr);
+    /// Makes the object larger or smaller; the point \p fixed (default user space) stays where it is.
+    bool scaleElement(PageUid page, int element, double factor, const QPointF& fixed, QString* error = nullptr);
+    /// Puts a new text on the page; it is the last object of pageContent() then.
+    bool addText(PageUid page, const AddedText& text, QString* error = nullptr);
     bool orderElement(PageUid page, int element, bool toFront, QString* error = nullptr);
 
     // ---- history ----

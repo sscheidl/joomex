@@ -35,7 +35,7 @@ pdf4qt_core (static)          PDFDocumentReader · PDFRenderer/PDFPrecompiledPag
 * `SourceDocument`: a loaded file (immutable `pdf::PDFDocument` in a `shared_ptr`, page geometries, flags
   `encrypted`, `signatures`). Sources stay loaded for the whole session of a document (undo can return to pages of
   an imported file). Files are read completely into memory and closed; they are never written.
-* `PageEntry { uid, source, sourcePage, userQuarter, masks }`. The uid is independent of the visible page number.
+* `PageEntry { uid, source, sourcePage, userQuarter, masks, edited }`. The uid is independent of the visible page number.
   Masks, rotation and undo refer to the uid, so they follow the page through reordering, import, deletion and
   duplication; a duplicate gets a new uid and copies of the masks with new mask ids.
 * Undo/redo: every edit stores the page list before and after (snapshot). Page lists are small (no images), so this
@@ -43,6 +43,15 @@ pdf4qt_core (static)          PDFDocumentReader · PDFRenderer/PDFPrecompiledPag
 * **Undo boundary:** after a successful save, the saved file is loaded as the new document and the history is
   cleared. Removed content of the new file can therefore not be "undone" back into it; the original file is still
   unchanged on disk.
+
+## Editing (`src/core/contentedit.*`, `textedit.*`; design: `docs/EDITING_DESIGN.md` §4a to §4c)
+
+* `PageContent`: the content streams of a page as instructions with their own bytes, and the objects they paint.
+* `EditedPage`: immutable version of one page (`PageEntry::edited`; null: as in the source) with its edits, new texts and a
+  document for the view. `buildEditedPage` cuts out and repeats only the edited object (rule R13), reads the result
+  again and refuses an edit that does not give exactly the expected objects.
+* `textedit`: lines of text, codes and fonts, substitute letters of installed fonts, new texts.
+* The export puts the edited pages of a source into one copy of it before anything else; redaction works on that copy.
 
 ## Coordinates (`src/core/pagegeometry.*`)
 

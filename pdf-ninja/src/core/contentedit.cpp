@@ -219,6 +219,7 @@ public:
         bool paints = false;
         bool image = false;
         bool invisibleText = false;
+        bool hidden = false;        ///< in a layer that is switched off
         // The state of the text, for the instructions that show text.
         pdf::PDFFontPointer font;
         double fontSize = 0.0;
@@ -250,6 +251,7 @@ protected:
         {
             Painted painted;
             painted.name = QByteArray(text.constData(), text.size());
+            painted.hidden = isContentSuppressed();
             instructions.push_back(painted);
         }
     }
@@ -275,6 +277,10 @@ protected:
     bool performOriginalImagePainting(const pdf::PDFImage&, const pdf::PDFStream*, pdf::PDFObjectReference) override
     {
         const QRectF box = getGraphicState()->getCurrentTransformationMatrix().mapRect(QRectF(0, 0, 1, 1));
+        if (isContentSuppressed())
+        {
+            return true;
+        }
         if (m_depth == 0)
         {
             QRectF& target = inlineImages[instructions.size()];
@@ -466,6 +472,7 @@ public:
             m_open = true;
         }
         TextSegment& segment = m_text->segments.back();
+        segment.editable = segment.editable && !painted.hidden;
         ++segment.showCount;
         TextShow show;
         show.op = index;
@@ -602,6 +609,8 @@ void findElements(PageContent& content, const PaintRecorder& recorder, TextReade
     int pathStart = -1;
     bool pathClips = false;
     double minX = 0, minY = 0, maxX = 0, maxY = 0;
+    bool hidden = false;
+    std::vector<bool> marks;             // open marked parts; true: a layer
     bool pathHasPoint = false;
     size_t engineIndex = 0;
 
@@ -622,7 +631,8 @@ void findElements(PageContent& content, const PaintRecorder& recorder, TextReade
         element.kind = kind;
         element.firstOperator = first;
         element.lastOperator = last;
-        element.bounds = bounds;
+        // What a switched-off layer holds is not seen and cannot be selected; it stays as it is.
+        element.bounds = hidden ? QRectF() : bounds;
         element.movable = movable;
         content.elements.push_back(element);
     };
@@ -650,6 +660,23 @@ void findElements(PageContent& content, const PaintRecorder& recorder, TextReade
             painted = recorder.instructions[engineIndex++];
         }
 
+        hidden = n == "BI" ? engineIndex > 0 && recorder.instructions[engineIndex - 1].hidden : painted.hidden;
+        if (n == "BMC" || n == "BDC")
+        {
+            marks.push_back(!op.operands.empty() && operandBytes(content, op, 0) == "/OC");
+            if (textStart >= 0 && marks.back())
+            {
+                fail(QStringLiteral("a layer begins in a text object"));
+            }
+        }
+        else if (n == "EMC" && !marks.empty())
+        {
+            if (textStart >= 0 && marks.back())
+            {
+                fail(QStringLiteral("a layer ends in a text object"));
+            }
+            marks.pop_back();
+        }
         if (textStart >= 0 && n != "ET" && !isAllowedInText(n))
         {
             fail(QStringLiteral("instruction in a text object: ") + QString::fromLatin1(n));
@@ -989,7 +1016,7 @@ QRectF PageContent::editedBounds(int element, const PageEdits& edits) const
     {
         box = edit->second.textBounds;
     }
-    return edit->second.deleted ? QRectF() : box.translated(edit->second.offset);
+    return edit->second.deleted || box.isEmpty() ? QRectF() : edit->second.matrix().mapRect(box);
 }
 
 /// Splits the content of a page and finds its objects; no rules applied. Used for the page and for the check of an
@@ -1054,13 +1081,9 @@ std::shared_ptr<const PageContent> readPageContent(const pdf::PDFDocument& docum
             return content;
         }
         const PageFindings findings = scanPage(&document, document.getCatalog()->getPage(size_t(pageIndex)));
-        // Soft masks (R9) and spot colours (R12) do not refuse a page here: their instructions are kept as they are
-        // and repeated with the object (owner's decision of 2027-01-01 after the measurement, design section 5).
-        if (findings.optionalContent)
-        {
-            content->error = notEditable(QObject::tr("it has layers that can be switched on and off."));   // R3
-        }
-        else if (!findings.incomplete.isEmpty())
+        // Layers (R3), soft masks (R9) and spot colours (R12) do not refuse a page here: their instructions are kept as
+        // they are and repeated with the object (design sections 4a, 4c and 5).
+        if (!findings.incomplete.isEmpty())
         {
             content->error = notEditable(QObject::tr("it could not be examined completely."));
             content->detail = findings.incomplete.join(QStringLiteral("; "));
@@ -1091,7 +1114,17 @@ PageStream::PageStream(const PageStream&) = default;
 PageStream& PageStream::operator=(const PageStream&) = default;
 PageStream::~PageStream() = default;
 
-PageStream editedContentStream(const PageContent& content, const PageEdits& edits)
+bool losesInvisibleText(const PageContent& content, const PageEdits& edits)
+{
+    const int original = int(content.elements.size()) - content.newTexts;
+    return std::any_of(edits.begin(), edits.end(), [original](const auto& edit) { return edit.first < original && !edit.second.isNothing(); });
+}
+
+EditedPage::EditedPage() = default;
+EditedPage::~EditedPage() = default;
+
+/// \p rewrite: also without edits, so that the graphics state at the end is the one of the start.
+static PageStream contentStream(const PageContent& content, const PageEdits& edits, bool rewrite)
 {
     PageStream stream;
     // Ranges whose painting instructions go: edited objects (written again elsewhere if moved) and invisible text.
@@ -1109,14 +1142,17 @@ PageStream editedContentStream(const PageContent& content, const PageEdits& edit
             ranges[element.firstOperator] = { element.lastOperator, index };
         }
     }
-    if (ranges.empty())
+    if (ranges.empty() && !rewrite)
     {
         stream.data = content.data;
         return stream;
     }
     for (const auto& [first, last] : content.invisibleText)
     {
-        ranges[first] = { last, -1 };
+        if (losesInvisibleText(content, edits))
+        {
+            ranges[first] = { last, -1 };
+        }
     }
 
     LiveState live;
@@ -1127,11 +1163,20 @@ PageStream editedContentStream(const PageContent& content, const PageEdits& edit
     QByteArray copy;                   // the edited object on its own
     int pathStart = -1;
     bool pathClips = false;
+    std::vector<QByteArray> layers;    // open marked parts: the instruction that begins a layer, empty for others
 
     for (int i = 0; i < int(content.operators.size()); ++i)
     {
         const Operator& op = content.operators[size_t(i)];
         const QByteArray& n = op.name;
+        if (n == "BMC" || n == "BDC")
+        {
+            layers.push_back(!op.operands.empty() && operandBytes(content, op, 0) == "/OC" ? bytesOf(content, op) : QByteArray());
+        }
+        else if (n == "EMC" && !layers.empty())
+        {
+            layers.pop_back();
+        }
         if (const auto found = ranges.find(i); found != ranges.end())
         {
             range = found->second;
@@ -1142,9 +1187,10 @@ PageStream editedContentStream(const PageContent& content, const PageEdits& edit
                 if (!edit.deleted)
                 {
                     copy = "q\n";
-                    if (!edit.offset.isNull())
+                    if (!edit.staysInPlace())
                     {
-                        copy += "1 0 0 1 " + pdfNumber(edit.offset.x()) + ' ' + pdfNumber(edit.offset.y()) + " cm\n";
+                        const QByteArray scale = QByteArray::number(edit.scale, 'f', 9);
+                        copy += scale + " 0 0 " + scale + ' ' + pdfNumber(edit.offset.x()) + ' ' + pdfNumber(edit.offset.y()) + " cm\n";
                     }
                     copy += live.all();
                     if (!edit.text.empty())
@@ -1225,6 +1271,14 @@ PageStream editedContentStream(const PageContent& content, const PageEdits& edit
                 const int layer = edits.at(range.element).layer;
                 if (layer != 0)
                 {
+                    // Away from its place, but still in its layers.
+                    for (auto outer = layers.rbegin(); outer != layers.rend(); ++outer)
+                    {
+                        if (!outer->isEmpty())
+                        {
+                            copy = outer->trimmed() + '\n' + copy + "EMC\n";
+                        }
+                    }
                     (layer > 0 ? front : back)[layer] += copy;
                 }
                 else
@@ -1249,6 +1303,11 @@ PageStream editedContentStream(const PageContent& content, const PageEdits& edit
         result += entry.second;
     }
     return stream;
+}
+
+PageStream editedContentStream(const PageContent& content, const PageEdits& edits)
+{
+    return contentStream(content, edits, false);
 }
 
 std::shared_ptr<const pdf::PDFDocument> documentWithContents(const pdf::PDFDocument& document,
@@ -1323,7 +1382,8 @@ static bool holdsExpectedElements(const PageContent& before, PageEdits& edits, c
         }
     }
     std::stable_sort(order.begin(), order.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
-    if (order.size() != after.elements.size() || !after.invisibleText.empty())
+    if (order.size() != after.elements.size() ||
+        after.invisibleText.size() != (losesInvisibleText(before, edits) ? 0 : before.invisibleText.size()))
     {
         return false;
     }
@@ -1343,7 +1403,7 @@ static bool holdsExpectedElements(const PageContent& before, PageEdits& edits, c
         }
         if (edit != edits.end() && !edit->second.text.empty() && edit->second.textBounds.isNull())
         {
-            edit->second.textBounds = actual.bounds.translated(-edit->second.offset);
+            edit->second.textBounds = edit->second.matrix().inverted().mapRect(actual.bounds);
             if (actual.kind != PageElement::Kind::Text)
             {
                 return false;
@@ -1351,7 +1411,9 @@ static bool holdsExpectedElements(const PageContent& before, PageEdits& edits, c
             continue;
         }
         const QRectF expected = before.editedBounds(order[i].second, edits);
-        const double tolerance = 0.02 + 1e-6 * (std::abs(expected.right()) + std::abs(expected.bottom()));
+        // The frame around thin lines is as wide for a large object as for a small one.
+        const double frame = edit == edits.end() ? 0.0 : 0.3 * std::abs(edit->second.scale - 1.0);
+        const double tolerance = 0.02 + frame + 1e-6 * (std::abs(expected.right()) + std::abs(expected.bottom()));
         if (actual.kind != before.elements[size_t(order[i].second)].kind || expected.isEmpty() != actual.bounds.isEmpty() ||
             (!expected.isEmpty() && (std::abs(expected.left() - actual.bounds.left()) > tolerance ||
                                      std::abs(expected.top() - actual.bounds.top()) > tolerance ||
@@ -1377,7 +1439,7 @@ std::shared_ptr<const EditedPage> buildEditedPage(const pdf::PDFDocument& docume
     for (const auto& [index, edit] : edits)
     {
         if (index < 0 || index >= int(content.elements.size()) ||
-            (!edit.deleted && !edit.offset.isNull() && !content.elements[size_t(index)].movable))
+            (!edit.deleted && !edit.staysInPlace() && !content.elements[size_t(index)].movable))
         {
             *error = QObject::tr("This object cannot be moved: it is filled with a pattern that is fixed to the page.");
             return nullptr;
@@ -1399,6 +1461,80 @@ std::shared_ptr<const EditedPage> buildEditedPage(const pdf::PDFDocument& docume
     }
     catch (const pdf::PDFException&)
     {
+    }
+    catch (const std::exception&)
+    {
+    }
+    *error = QObject::tr("The edit was not applied: the page would change in other places as well.");
+    return nullptr;
+}
+
+/// Puts what belongs to new texts into an edited page that was built from them.
+static std::shared_ptr<const EditedPage> withNewTexts(const std::shared_ptr<const EditedPage>& edited, const EditedPage& texts)
+{
+    if (!edited)
+    {
+        return nullptr;
+    }
+    auto result = std::make_shared<EditedPage>(*edited);
+    result->added = texts.added;
+    result->base = texts.base;
+    result->baseDocument = texts.baseDocument;
+    result->baseFonts = texts.baseFonts;
+    result->stream.fonts.insert(result->stream.fonts.begin(), texts.baseFonts.begin(), texts.baseFonts.end());
+    return result;
+}
+
+std::shared_ptr<const EditedPage> changeEdits(const pdf::PDFDocument& source, int pageIndex, const PageContent& content,
+                                              const std::shared_ptr<const EditedPage>& previous, PageEdits edits, QString* error)
+{
+    if (!previous || !previous->base)
+    {
+        return buildEditedPage(source, pageIndex, content, std::move(edits), error);
+    }
+    return withNewTexts(buildEditedPage(*previous->baseDocument, pageIndex, *previous->base, std::move(edits), error), *previous);
+}
+
+std::shared_ptr<const EditedPage> addTextToPage(const pdf::PDFDocument& source, int pageIndex, const PageContent& content,
+                                                const std::shared_ptr<const EditedPage>& previous, const AddedText& text, QString* error)
+{
+    if (!content.isEditable())
+    {
+        *error = content.error;
+        return nullptr;
+    }
+    try
+    {
+        EditedPage texts;
+        texts.added = previous ? previous->added : std::vector<AddedText>();
+        texts.added.push_back(text);
+        PageStream stream = contentStream(content, {}, true);
+        for (const AddedText& added : texts.added)
+        {
+            stream.data += addedTextObject(added, content.text->substitutePrefix, &stream.fonts);
+        }
+        texts.baseFonts = stream.fonts;
+        texts.baseDocument = documentWithContents(source, { { pageIndex, stream } });
+        auto base = std::make_shared<PageContent>();
+        readObjects(*texts.baseDocument, pageIndex, *base);
+        base->newTexts = int(texts.added.size());
+        texts.base = base;
+        // The page must be as it was, with one more object for every new text.
+        PageContent old = *base;
+        PageEdits none;
+        if (base->elements.size() == content.elements.size() + texts.added.size())
+        {
+            old.elements.resize(content.elements.size());
+            if (holdsExpectedElements(content, none, old))
+            {
+                return withNewTexts(buildEditedPage(*texts.baseDocument, pageIndex, *base, previous ? previous->edits : PageEdits(), error), texts);
+            }
+        }
+    }
+    catch (const pdf::PDFException& exception)
+    {
+        *error = exception.getMessage();
+        return nullptr;
     }
     catch (const std::exception&)
     {

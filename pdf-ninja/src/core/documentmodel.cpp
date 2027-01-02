@@ -362,6 +362,10 @@ std::shared_ptr<const PageContent> DocumentModel::pageContent(PageUid uid) const
     {
         return nullptr;
     }
+    if (entry->edited && entry->edited->base)
+    {
+        return entry->edited->base;
+    }
     const auto found = std::find_if(m_contents.begin(), m_contents.end(), [entry](const CachedContent& c)
                                     { return c.source == entry->source && c.page == entry->sourcePage; });
     if (found != m_contents.end())
@@ -402,10 +406,10 @@ bool DocumentModel::applyEdits(PageUid uid, PageEdits edits, const QString& text
         return false;
     }
     std::shared_ptr<const EditedPage> edited;
-    if (!edits.empty())
+    if (!edits.empty() || (entry->edited && entry->edited->base))
     {
         QString reason;
-        edited = buildEditedPage(*source(entry->source)->document, entry->sourcePage, *content, std::move(edits), &reason);
+        edited = changeEdits(*source(entry->source)->document, entry->sourcePage, *content, entry->edited, std::move(edits), &reason);
         if (!edited)
         {
             if (error)
@@ -426,6 +430,48 @@ bool DocumentModel::moveElement(PageUid uid, int element, const QPointF& offset,
     PageEdits edits = pageEdits(uid);
     edits[element].offset += offset;
     return applyEdits(uid, std::move(edits), tr("Move object"), error);
+}
+
+bool DocumentModel::scaleElement(PageUid uid, int element, double factor, const QPointF& fixed, QString* error)
+{
+    PageEdits edits = pageEdits(uid);
+    ElementEdit& edit = edits[element];
+    if (factor <= 0 || edit.scale * factor < 0.02 || edit.scale * factor > 50)
+    {
+        return false;
+    }
+    edit.scale *= factor;
+    edit.offset = edit.offset * factor + fixed * (1 - factor);
+    return applyEdits(uid, std::move(edits), tr("Resize object"), error);
+}
+
+bool DocumentModel::addText(PageUid uid, const AddedText& text, QString* error)
+{
+    PageEntry* entry = mutablePage(uid);
+    const SourceDocument* src = entry ? source(entry->source) : nullptr;
+    if (!src || text.text.trimmed().isEmpty())
+    {
+        return false;
+    }
+    // The content of the source, not the one with the new texts: they are all added again.
+    const std::shared_ptr<const EditedPage> previous = entry->edited;
+    entry->edited.reset();
+    const std::shared_ptr<const PageContent> content = pageContent(uid);
+    entry->edited = previous;
+    QString reason;
+    std::shared_ptr<const EditedPage> edited = addTextToPage(*src->document, entry->sourcePage, *content, previous, text, &reason);
+    if (!edited)
+    {
+        if (error)
+        {
+            *error = reason;
+        }
+        return false;
+    }
+    std::vector<PageEntry> before = m_pages;
+    entry->edited = std::move(edited);
+    commit(tr("Insert text"), std::move(before));
+    return true;
 }
 
 bool DocumentModel::deleteElement(PageUid uid, int element, QString* error)

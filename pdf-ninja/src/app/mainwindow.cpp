@@ -5,6 +5,7 @@
 #include "exporter.h"
 #include "icons.h"
 #include "language.h"
+#include "newtextdialog.h"
 #include "pageview.h"
 #include "pdfengine.h"
 #include "safefile.h"
@@ -157,6 +158,7 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent)
                 m_objects->setChecked(false);
             });
     connect(m_view, &PageView::messageRequested, this, [this](const QString& text) { statusBar()->showMessage(text, 10000); });
+    connect(m_view, &PageView::newTextRequested, this, &MainWindow::addNewText);
     connect(m_view, &PageView::selectedMaskChanged, this, &MainWindow::updateActions);
     connect(m_view, &PageView::zoomChanged, this, [this](double zoom) { m_zoomButton->setText(QStringLiteral("%1 %").arg(qRound(zoom * 100))); });
     connect(m_view, &PageView::nextPageRequested, this, [this]
@@ -229,6 +231,7 @@ void MainWindow::createActions()
     m_objects = new QAction(objectsIcon(), QString(), this);
     m_objects->setCheckable(true);
     connect(m_objects, &QAction::toggled, this, &MainWindow::setObjectToolActive);
+    m_insertText = make(QIcon(), { QKeySequence(Qt::CTRL | Qt::Key_T) }, [this] { insertText(); });
 
     m_removeMask = make(QIcon::fromTheme(TI::EditDelete), {}, [this] { m_view->deleteSelectedMask(); });
     m_rotateLeft = make(rotateIcon(false), { QKeySequence(Qt::CTRL | Qt::Key_L) }, [this] { rotateSelection(-1); });
@@ -285,6 +288,7 @@ void MainWindow::createMenusAndToolBar()
     m_editMenu->addAction(m_selectAll);
     m_editMenu->addSeparator();
     m_editMenu->addAction(m_objects);
+    m_editMenu->addAction(m_insertText);
     m_editMenu->addAction(m_anonymize);
     m_editMenu->addAction(m_removeMask);
     m_editMenu->addSeparator();
@@ -425,6 +429,7 @@ void MainWindow::retranslate()
     setActionTexts(m_selectAll, tr("Select all pa&ges"));
     m_objects->setText(tr("Edit &objects"));
     m_objects->setIconText(tr("Objects"));
+    m_insertText->setText(tr("Insert te&xt"));
     m_objects->setToolTip(tr("Objects: select, move, order and delete texts, drawings and pictures of the page. Esc ends the tool.\n"
                              "Double-click a text to change it.\n"
                              "Deleting is not redacting: to remove content for sure, use Redact."));
@@ -498,6 +503,7 @@ void MainWindow::updateActions()
     m_redo->setToolTip(m_document.canRedo() ? tr("Redo: %1 (Ctrl+Y)").arg(m_document.redoText()) : tr("Redo (Ctrl+Y)"));
     m_anonymize->setEnabled(hasDocument && !m_busy);
     m_objects->setEnabled(hasDocument && !m_busy);
+    m_insertText->setEnabled(hasDocument && !m_busy);
     m_removeMask->setEnabled(m_view->selectedMask() != 0 && !m_busy);
     for (QAction* a : { m_rotateLeft, m_rotateRight, m_duplicate, m_delete })
     {
@@ -555,6 +561,38 @@ void MainWindow::setObjectToolActive(bool active)
                                     "Alt+click: the object below."), 10000);
     }
     m_view->setEditActive(active);   // after the hint: it may say that this page cannot be edited
+}
+
+void MainWindow::insertText()
+{
+    m_objects->setChecked(true);
+    m_view->setFocus();
+    m_view->startNewText();
+}
+
+void MainWindow::addNewText(const AddedText& place)
+{
+    AddedText start = place;
+    start.family = m_lastText.family;
+    start.bold = m_lastText.bold;
+    start.italic = m_lastText.italic;
+    start.colour = m_lastText.colour;
+    NewTextDialog dialog(start, this);
+    const PageUid page = m_view->page();
+    if (dialog.exec() != QDialog::Accepted)
+    {
+        return;
+    }
+    const AddedText text = dialog.result();
+    m_lastText = text;
+    QString error;
+    if (!m_document.addText(page, text, &error))
+    {
+        QMessageBox::warning(this, tr("Insert text"), error.isEmpty() ? tr("The text was not inserted.") : error);
+        return;
+    }
+    m_view->selectLastElement();
+    statusBar()->showMessage(tr("Text inserted. Drag it to move it, double-click a line to change it, Del deletes it."), 10000);
 }
 
 void MainWindow::setToolActive(bool active)

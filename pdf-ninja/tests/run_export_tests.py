@@ -1748,6 +1748,138 @@ def t_edit_text() -> str:
     return 'lines of several objects, ligature, gap, composed letter, next-line operators, turned and raised text, substitute font, second change'
 
 
+def t_edit_new() -> str:
+    """Resizing and new texts, Phase 3 (docs/EDITING_DESIGN.md, section 4c): the edited object has the new size, a new
+    text is there as ordinary text, and nothing else changes."""
+    require('pdftotext', 'pdftoppm', 'pdffonts', 'qpdf')
+    name = 'edit-objects.pdf'
+    source = FX / name
+    height = 842
+    before = render(source, 1, 72, 'en')
+    boxes = [e['box'] for e in tool('objects', source)['pages'][0]['elements']]
+
+    def hole(box: list) -> tuple:
+        return (int(box[0]) - 3, int(height - box[3]) - 3, int(box[2]) + 4, int(height - box[1]) + 4)
+
+    def made(tag: str, page: dict, holes: list, number: int = 0) -> Path:
+        result, out = export(f'edit-new-{tag}', [name], [{'source': 0, 'page': number, **page}])
+        assert result['ok'], f'{tag}: {result}'
+        original = before if number == 0 else render(source, number + 1, 72, 'en')
+        difference = diff_outside(original, render(out, 1, 72, 'en'), holes, 0)
+        assert difference == (0, 0), f'{tag}: other places changed {difference}'
+        return out
+
+    # Every movable object smaller and larger, the lower left corner fixed.
+    for index, box in enumerate(boxes):
+        if index in (0, 7):
+            continue
+        for scale in (0.5, 1.25):
+            x, y = box[0], box[1]
+            wanted = [x, y, x + (box[2] - x) * scale, y + (box[3] - y) * scale]
+            out = made(f'size{index}-{int(scale * 100)}', {'edits': [{'element': index, 'scale': scale, 'dx': x * (1 - scale), 'dy': y * (1 - scale)}]},
+                       [hole(box), hole(wanted)])
+            found = tool('objects', out)['pages'][0]['elements'][index]['box']
+            assert all(abs(a - b) < 0.5 for a, b in zip(found, wanted)), f'object {index} at {scale}: {found}, expected {wanted}'
+            assert sorted(text(out, 1).split()) == sorted(text(source, 1).split()), f'object {index}: text'
+    result, _ = export('edit-new-pattern', [name], [{'source': 0, 'page': 0, 'edits': [{'element': 7, 'scale': 0.5}]}])
+    assert not result.get('ok'), 'an object with a fixed pattern was resized'
+
+    # A new text: broken at its width, in a standard font (no outlines, no font program), with its colour. The page has
+    # one Q too many at the end; the new text must not be affected by it.
+    note = {'text': 'Notiz: Übung für Größe (5 €) und weiter in der nächsten Zeile\nneuer Absatz', 'x': 330, 'y': 300, 'width': 150, 'size': 12, 'colour': 0xC00000}
+    out = made('note', {'add': [note]}, [(328, height - 302, 484, height - 215)])
+    lines = [line.strip() for line in text(out, 1).splitlines()]
+    assert ' '.join(note['text'].split()) in ' '.join(text(out, 1).split()), lines
+    assert 'neuer Absatz' in lines and not any('Notiz' in line and 'Zeile' in line for line in lines), lines
+    image = render(out, 1, 72, 'en')
+    red = [(x, y) for y in range(height - 302, height - 215) for x in range(328, 484)
+           if image[2][(y * image[0] + x) * 3] > 150 and image[2][(y * image[0] + x) * 3 + 1] < 90]
+    assert len(red) > 100 and min(y for _, y in red) >= height - 301, len(red)
+    fonts = run(['pdffonts', out]).stdout.decode()
+    assert 'Type 3' not in fonts, fonts
+    # All looks, two texts, and characters that only an installed font has.
+    for family, bold, italic, font in ((0, True, False, 'Helvetica-Bold'), (1, False, True, 'Times-Italic'), (2, True, True, 'Courier-BoldOblique'), (1, False, False, 'Times-Roman')):
+        out = made(f'look{family}{bold}{italic}', {'add': [{**note, 'text': 'Look', 'family': family, 'bold': bold, 'italic': italic}]}, [(328, height - 302, 484, height - 270)])
+        assert font in run(['pdffonts', out]).stdout.decode() and 'Look' in text(out, 1), font
+    out = made('two', {'add': [{**note, 'text': 'One Ω ≤ 3'}, {**note, 'text': 'Two Ω', 'y': 260}]}, [(328, height - 302, 484, height - 240)])
+    assert 'One Ω ≤ 3' in text(out, 1) and 'Two Ω' in text(out, 1), text(out, 1)
+    assert b'/FontFile' not in decompressed(out), 'a font program was embedded'
+    # A word longer than the line is cut, nothing is lost.
+    out = made('long', {'add': [{**note, 'text': 'x' * 60}]}, [(328, height - 302, 484, height - 230)])
+    assert text(out, 1).count('x') == text(source, 1).count('x') + 60, text(out, 1)
+    # Together with edits before and after: object 1 deleted; the new text (object 10) moved and resized, then deleted.
+    gone = hole(boxes[1])
+    out = made('moved', {'edits': [{'element': 1, 'delete': True}], 'add': [{**note, 'text': 'Moved'}], 'after': [{'element': 10, 'dx': -400, 'dy': -250, 'scale': 1.5}]},
+               [gone, (92, height - 203, 200, height - 170), (328, height - 302, 484, height - 270)])
+    assert 'EDIT_BULLET' not in text(out, 1) and 'Moved' in text(out, 1), text(out, 1)
+    out = made('deleted', {'add': [note], 'after': [{'element': 10, 'delete': True}]}, [])
+    assert 'Notiz' not in text(out, 1) and b'Notiz' not in decompressed(out), text(out, 1)
+    # The saved text is an ordinary line that can be changed.
+    out = made('saved', {'add': [{**note, 'text': 'A note'}]}, [(328, height - 302, 484, height - 270)])
+    assert 'A note' in [line['text'] for line in tool('texts', out)['pages'][0]['lines']]
+    # A note on a page with an invisible text layer leaves the page searchable; an edit of the page itself does not (R2).
+    out = made('scan', {'add': [{**note, 'y': 200, 'text': 'On a scan'}]}, [(328, height - 202, 484, height - 170)], 1)
+    assert 'EDIT_HIDDEN_LAYER' in text(out) and 'On a scan' in text(out), text(out)
+    # Redaction over the new text.
+    result, out = export('edit-new-mask', [name], [{'source': 0, 'page': 0, 'add': [{**note, 'text': 'SECRET'}], 'masks': [[320, 270, 500, 305]]}])
+    assert result['ok'] and text(out).strip() == '' and b'SECRET' not in decompressed(out), result
+    # A character that no font has is refused and named.
+    result, _ = export('edit-new-missing', [name], [{'source': 0, 'page': 0, 'add': [{**note, 'text': 'a\u0378'}]}])
+    assert not result.get('ok') and '\u0378' in json.dumps(result, ensure_ascii=False), result
+    return '8 objects in two sizes, new texts in all looks, line breaks, substitute letters, later edits, invisible layer kept, redaction; 0 different pixels elsewhere'
+
+
+def t_edit_layers() -> str:
+    """Pages with layers: what is hidden stays hidden and unedited, and a moved or reordered object still belongs to
+    its layer. Poppler shows it with the layers switched the other way round."""
+    require('pdftotext', 'pdftoppm', 'qpdf')
+    name = 'edit-layers.pdf'
+    source = FX / name
+    pages = tool('objects', source)['pages']
+    elements = pages[0]['elements']
+    assert [e['kind'] for e in elements] == ['path', 'path', 'path', 'text', 'text', 'form', 'path'], elements
+    empty = [e['box'][0] == e['box'][2] for e in elements]
+    assert empty == [False, True, False, False, True, True, False], elements
+    assert pages[1]['error'] and not pages[1]['elements'], pages[1]
+
+    def switched(pdf: Path) -> Path:
+        """The same file with the hidden layer on and the visible one off."""
+        raw = decompressed(pdf)
+        names = {n: int(re.search(rb'(\d+) 0 obj\n<<(?:(?!endobj).)*?\(' + n + rb'\)', raw, re.S)[1]) for n in (b'EDIT_LAYER_OFF', b'EDIT_LAYER_ON')}
+        changed, count = re.subn(rb'(/OFF \[\s*)%d 0 R' % names[b'EDIT_LAYER_OFF'], rb'\g<1>%d 0 R' % names[b'EDIT_LAYER_ON'], raw)
+        assert count == 1, 'the layer that is off is not listed once'
+        out = WORK / f'{pdf.stem}-switched.pdf'
+        out.write_bytes(changed)
+        return out
+
+    height = 842
+    hole = lambda box, dx=0, dy=0: (int(box[0] + dx) - 3, int(height - box[3] - dy) - 3, int(box[2] + dx) + 4, int(height - box[1] - dy) + 4)
+    before, before_switched = render(source, 1, 72, 'el'), render(switched(source), 1, 72, 'el')
+    assert diff_outside(before, before_switched, [], 0)[1] > 0.005, 'the layers do not differ'
+    cases = {
+        'move': ([{'element': 2, 'dx': 200, 'dy': -150}], [hole(elements[2]['box']), hole(elements[2]['box'], 200, -150)], False),
+        'text': ([{'element': 3, 'dx': 100, 'dy': 20}], [hole(elements[3]['box']), hole(elements[3]['box'], 100, 20)], False),
+        'front': ([{'element': 2, 'layer': 1}], [hole(elements[2]['box'])], False),
+        'back': ([{'element': 2, 'layer': -1}], [hole(elements[2]['box'])], False),
+        'outside': ([{'element': 6, 'dx': 100}], [hole(elements[6]['box']), hole(elements[6]['box'], 100)], True),
+    }
+    for tag, (edits, holes, shown) in cases.items():
+        result, out = export(f'edit-layers-{tag}', [name], [{'source': 0, 'page': 0, 'edits': edits}])
+        assert result['ok'], f'{tag}: {result}'
+        assert diff_outside(before, render(out, 1, 72, 'el'), holes, 0) == (0, 0), f'{tag}: other places changed'
+        # With the layers the other way round, an object of the visible layer is gone wherever it is now.
+        other = render(switched(out), 1, 72, 'el')
+        difference = diff_outside(before_switched, other, holes if shown else [], 0)
+        assert difference == (0, 0), f'{tag}: an object left its layer {difference}'
+    # A new text belongs to no layer, and a page with a layer inside a text object is refused.
+    result, out = export('edit-layers-new', [name], [{'source': 0, 'page': 0, 'add': [{'text': 'Note', 'x': 300, 'y': 300}]}])
+    assert result['ok'] and 'Note' in text(out), result
+    assert 'Note' in text(switched(out)), 'the new text is in a layer'
+    result, _ = export('edit-layers-refused', [name], [{'source': 0, 'page': 1, 'edits': [{'element': 0, 'dx': 5}]}])
+    assert not result.get('ok'), result
+    return '5 edits, each looked at with the layers as they are and the other way round; hidden objects untouched; layer inside a text object refused'
+
+
 def main() -> int:
     global TOOL, WORK, FX, MANIFEST, ONLY
     # Details may contain any Unicode character (subscripts, arrows); a Windows console code page must not end the run.
@@ -1806,6 +1938,8 @@ def main() -> int:
     record('P01', '60-page scan', t_p01)
     record('E03', 'changing text: the new text is there and nothing else changes', t_edit_text)
     record('E02', 'editing objects: an edit changes the edited object and nothing else', t_edit_objects)
+    record('E04', 'resizing objects, new texts', t_edit_new)
+    record('E05', 'editing pages with layers: every object stays in its layer', t_edit_layers)
     record('E01', 'editing design, Phase 0: round trip of the page content editor without edits', t_edit_roundtrip)
 
     environment = {'platform': platform.platform(), 'python': platform.python_version(),

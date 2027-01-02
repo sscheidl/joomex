@@ -297,18 +297,14 @@ struct SystemGlyph
     SubstituteFont::Glyph glyph;
 };
 
-/// The character from an installed font that resembles \p font, or nothing.
-std::optional<SystemGlyph> systemGlyph(const TextFont& font, char32_t character)
+/// The character from the first installed font of \p families that has it, or nothing.
+std::optional<SystemGlyph> systemGlyph(const QStringList& families, bool bold, bool italic, char32_t character)
 {
     static std::mutex mutex;
     const std::lock_guard<std::mutex> lock(mutex);
-    QStringList families = font.families;
-    const pdf::FontDescriptor* descriptor = font.engineFont()->getFontDescriptor();
-    families << (descriptor->isFixedPitch() ? QStringLiteral("Courier New") : descriptor->isSerif() ? QStringLiteral("Times New Roman") : QStringLiteral("Arial"))
-             << QStringLiteral("Segoe UI") << QStringLiteral("Segoe UI Symbol");
     for (const QString& family : families)
     {
-        const SystemFont* candidate = systemFont(family, font.bold, font.italic);
+        const SystemFont* candidate = systemFont(family, bold, italic);
         const FT_UInt index = candidate ? FT_Get_Char_Index(candidate->face, FT_ULong(character)) : 0;
         if (index == 0 || FT_Load_Glyph(candidate->face, index, FT_LOAD_NO_SCALE | FT_LOAD_NO_BITMAP) != 0 ||
             candidate->face->glyph->format != FT_GLYPH_FORMAT_OUTLINE)
@@ -381,6 +377,35 @@ std::optional<SystemGlyph> systemGlyph(const TextFont& font, char32_t character)
         return SystemGlyph{ candidate->family, { character, candidate->face->glyph->metrics.horiAdvance * path.scale, path.data } };
     }
     return std::nullopt;
+}
+
+/// The character from an installed font that resembles \p font, or nothing.
+std::optional<SystemGlyph> systemGlyph(const TextFont& font, char32_t character)
+{
+    QStringList families = font.families;
+    const pdf::FontDescriptor* descriptor = font.engineFont()->getFontDescriptor();
+    families << (descriptor->isFixedPitch() ? QStringLiteral("Courier New") : descriptor->isSerif() ? QStringLiteral("Times New Roman") : QStringLiteral("Arial"))
+             << QStringLiteral("Segoe UI") << QStringLiteral("Segoe UI Symbol");
+    return systemGlyph(families, font.bold, font.italic, character);
+}
+
+/// The code of a character in WinAnsiEncoding; 0: it has none.
+unsigned char winAnsiCode(char32_t character)
+{
+    static constexpr char32_t high[32] = { 0x20AC, 0, 0x201A, 0x0192, 0x201E, 0x2026, 0x2020, 0x2021, 0x02C6, 0x2030, 0x0160, 0x2039, 0x0152, 0, 0x017D, 0,
+                                           0, 0x2018, 0x2019, 0x201C, 0x201D, 0x2022, 0x2013, 0x2014, 0x02DC, 0x2122, 0x0161, 0x203A, 0x0153, 0, 0x017E, 0x0178 };
+    if ((character >= 32 && character < 127) || (character >= 160 && character < 256 && character != 0xAD))
+    {
+        return static_cast<unsigned char>(character);
+    }
+    for (int i = 0; i < 32; ++i)
+    {
+        if (high[i] != 0 && high[i] == character)
+        {
+            return static_cast<unsigned char>(128 + i);
+        }
+    }
+    return 0;
 }
 
 /// How a piece of a changed text is drawn.
@@ -552,8 +577,9 @@ std::optional<Place> placeOf(const PageContent& content, const PageEdits& edits,
     place.pieces = edit ? edit->pieces : originalPieces(text, index);
     place.shift = edit ? edit->shift : 0.0;
     const std::optional<Laid> laid = layOut(text, index, place.pieces);
-    const QPointF origin = segment.matrix.map(QPointF(0, 0));
-    const QPointF x = segment.matrix.map(QPointF(1, 0)) - origin, y = segment.matrix.map(QPointF(0, 1)) - origin;
+    const QTransform moved = element != edits.end() ? segment.matrix * element->second.matrix() : segment.matrix;
+    const QPointF origin = moved.map(QPointF(0, 0));
+    const QPointF x = moved.map(QPointF(1, 0)) - origin, y = moved.map(QPointF(0, 1)) - origin;
     place.scale = std::hypot(x.x(), x.y());
     if (!laid || place.pieces.empty() || place.scale < 1e-9)
     {
@@ -565,8 +591,7 @@ std::optional<Place> placeOf(const PageContent& content, const PageEdits& edits,
     {
         place.size = std::max(place.size, text.shows[size_t(s)].size * std::hypot(y.x(), y.y()));
     }
-    const QPointF offset = element != edits.end() ? element->second.offset : QPointF();
-    place.start = origin + offset + x * place.shift;
+    place.start = moved.map(QPointF(place.shift, 0));
     place.end = place.start + x * place.length;
     return place;
 }
@@ -925,6 +950,23 @@ pdf::PDFObject substituteFontObject(pdf::PDFDocumentBuilder& builder, const Subs
         return pdf::PDFObject::createReference(
             builder.addObject(pdf::PDFObject::createStream(pdf::PDFStream(std::move(dictionary), std::move(data)))));
     };
+    if (!font.standardName.isEmpty())
+    {
+        pdf::PDFArrayBuilder widths;
+        for (const double width : font.standardWidths)
+        {
+            widths.appendItem(pdf::PDFObject::createReal(width));
+        }
+        pdf::PDFDictionaryBuilder result;
+        result.setEntry(key("Type"), pdf::PDFObject::createName("Font"));
+        result.setEntry(key("Subtype"), pdf::PDFObject::createName("Type1"));
+        result.setEntry(key("BaseFont"), pdf::PDFObject::createName(font.standardName));
+        result.setEntry(key("Encoding"), pdf::PDFObject::createName("WinAnsiEncoding"));
+        result.setEntry(key("FirstChar"), pdf::PDFObject::createInteger(32));
+        result.setEntry(key("LastChar"), pdf::PDFObject::createInteger(255));
+        result.setEntry(key("Widths"), pdf::PDFObject::createArray(std::move(widths)));
+        return pdf::PDFObject::createDictionary(std::move(result));
+    }
     pdf::PDFArrayBuilder widths, differences, box, matrix;
     pdf::PDFDictionaryBuilder procedures;
     QByteArray map = "/CIDInit /ProcSet findresource begin\n12 dict begin\nbegincmap\n/CMapType 2 def\n"
@@ -1010,7 +1052,7 @@ QByteArray editedTextObject(const PageContent& content, int element, const Eleme
     {
         const SystemGlyph& wanted = *drawn.substitute;
         auto font = std::find_if(substitutes->begin(), substitutes->end(), [&](const SubstituteFont& f)
-                                 { return f.family == wanted.family && f.bold == drawn.wanted->bold && f.italic == drawn.wanted->italic && f.glyphs.size() < 200; });
+                                 { return f.standardName.isEmpty() && f.family == wanted.family && f.bold == drawn.wanted->bold && f.italic == drawn.wanted->italic && f.glyphs.size() < 200; });
         if (font == substitutes->end())
         {
             SubstituteFont added;
@@ -1179,6 +1221,171 @@ QByteArray editedTextObject(const PageContent& content, int element, const Eleme
     return result;
 }
 
+QByteArray addedTextObject(const AddedText& added, const QByteArray& prefix, std::vector<SubstituteFont>* fonts)
+{
+    using Family = AddedText::Family;
+    const QString family = added.family == Family::Serif ? QStringLiteral("Times New Roman") : added.family == Family::Mono ? QStringLiteral("Courier New") : QStringLiteral("Arial");
+    const char* const style = added.bold ? (added.italic ? "-BoldOblique" : "-Bold") : added.italic ? "-Oblique" : "";
+    const char* const timesStyle = added.bold ? (added.italic ? "-BoldItalic" : "-Bold") : added.italic ? "-Italic" : "-Roman";
+    const QByteArray name = added.family == Family::Serif ? QByteArray("Times") + timesStyle : QByteArray(added.family == Family::Mono ? "Courier" : "Helvetica") + style;
+
+    const auto fontIndex = [&](const auto& same, auto make)
+    {
+        const auto found = std::find_if(fonts->begin(), fonts->end(), same);
+        if (found != fonts->end())
+        {
+            return size_t(found - fonts->begin());
+        }
+        SubstituteFont font = make();
+        font.resource = prefix + QByteArray::number(int(fonts->size()) + 1);
+        font.bold = added.bold;
+        font.italic = added.italic;
+        fonts->push_back(std::move(font));
+        return fonts->size() - 1;
+    };
+    const size_t standard = fontIndex([&](const SubstituteFont& f) { return f.standardName == name; }, [&]
+    {
+        SubstituteFont font;
+        font.standardName = name;
+        font.family = family;
+        // Arial, Times New Roman and Courier New have the widths of the standard fonts.
+        std::array<char32_t, 256> characters{};
+        for (char32_t c = 32; c < 0x2200; ++c)
+        {
+            if (const unsigned char code = winAnsiCode(c))
+            {
+                characters[code] = c;
+            }
+        }
+        for (int code = 32; code < 256; ++code)
+        {
+            const char32_t c = characters[size_t(code)];
+            const std::optional<SystemGlyph> glyph = c ? systemGlyph({ family }, added.bold, added.italic, c) : std::nullopt;
+            if (!glyph && c == U'A')
+            {
+                throw pdf::PDFException(QObject::tr("The font %1 is not installed.").arg(family));
+            }
+            font.standardWidths.push_back(glyph ? std::round(glyph->glyph.width) : 0.0);
+        }
+        return font;
+    });
+
+    struct Letter
+    {
+        char32_t character = 0;
+        size_t font = 0;
+        char code = 0;
+        double width = 0.0;
+    };
+    const auto letterOf = [&](char32_t character)
+    {
+        const unsigned char code = winAnsiCode(character);
+        if (code && (*fonts)[standard].standardWidths[size_t(code) - 32] > 0)
+        {
+            return Letter{ character, standard, char(code), (*fonts)[standard].standardWidths[size_t(code) - 32] };
+        }
+        const std::optional<SystemGlyph> glyph = systemGlyph({ family, QStringLiteral("Segoe UI"), QStringLiteral("Segoe UI Symbol") }, added.bold, added.italic, character);
+        if (!glyph)
+        {
+            throw pdf::PDFException(QObject::tr("No installed font may be used for the character %1.").arg(QString::fromUcs4(&character, 1)));
+        }
+        const size_t index = fontIndex([&](const SubstituteFont& f) { return f.standardName.isEmpty() && f.family == glyph->family && f.bold == added.bold &&
+                                                                                 f.italic == added.italic && f.glyphs.size() < 200; },
+                                       [&] { SubstituteFont font; font.family = glyph->family; return font; });
+        std::vector<SubstituteFont::Glyph>& glyphs = (*fonts)[index].glyphs;
+        auto known = std::find_if(glyphs.begin(), glyphs.end(), [&](const auto& g) { return g.character == character; });
+        if (known == glyphs.end())
+        {
+            glyphs.push_back(glyph->glyph);
+            known = std::prev(glyphs.end());
+        }
+        return Letter{ character, index, char(FIRST_SUBSTITUTE_CODE + int(known - glyphs.begin())), glyph->glyph.width };
+    };
+
+    // Lines: at every line break of the text, and between words where the width ends. A word longer than a line is cut.
+    std::vector<std::vector<Letter>> lines;
+    QString text = added.text;
+    text.replace(QLatin1String("\r\n"), QLatin1String("\n")).replace(QLatin1Char('\t'), QLatin1String("    "));
+    while (text.endsWith(QLatin1Char('\n')) || text.endsWith(QLatin1Char(' ')))
+    {
+        text.chop(1);
+    }
+    const double room = added.width > 0 ? added.width / added.size * 1000 : 1e12;
+    for (const QString& paragraph : text.split(QLatin1Char('\n')))
+    {
+        std::vector<Letter> line;
+        double width = 0.0;
+        size_t lastSpace = 0;   // behind the last space of the line; 0: none
+        for (const uint character : paragraph.toUcs4())
+        {
+            line.push_back(letterOf(char32_t(character)));
+            width += line.back().width;
+            if (character == ' ')
+            {
+                lastSpace = line.size();
+                continue;
+            }
+            if (width > room && line.size() > 1)
+            {
+                const size_t cut = lastSpace > 0 ? lastSpace : line.size() - 1;
+                std::vector<Letter> rest(line.begin() + std::ptrdiff_t(cut), line.end());
+                line.resize(cut);
+                lines.push_back(std::move(line));
+                line = std::move(rest);
+                width = 0.0;
+                for (const Letter& letter : line)
+                {
+                    width += letter.width;
+                }
+                lastSpace = 0;
+            }
+        }
+        lines.push_back(std::move(line));
+    }
+
+    const QTransform& m = added.matrix;
+    QByteArray result = "q\n";
+    for (const double value : { m.m11(), m.m12(), m.m21(), m.m22(), m.dx(), m.dy() })
+    {
+        result += formatted(value) + ' ';
+    }
+    result += "cm\nBT\n";
+    for (const int shift : { 16, 8, 0 })
+    {
+        result += formatted(((added.colour >> shift) & 0xFF) / 255.0) + ' ';
+    }
+    result += "rg\n" + formatted(added.size * 1.2) + " TL\n0 " + formatted(-added.size * 0.95) + " Td";
+    size_t current = fonts->size();
+    for (size_t i = 0; i < lines.size(); ++i)
+    {
+        if (i > 0)
+        {
+            result += "\nT*";
+        }
+        QByteArray codes;
+        const auto show = [&]
+        {
+            if (!codes.isEmpty())
+            {
+                result += "\n<" + codes.toHex() + "> Tj";
+                codes.clear();
+            }
+        };
+        for (const Letter& letter : lines[i])
+        {
+            if (letter.font != current)
+            {
+                show();
+                current = letter.font;
+                result += "\n/" + (*fonts)[current].resource + ' ' + formatted(added.size) + " Tf";
+            }
+            codes += letter.code;
+        }
+        show();
+    }
+    return result + "\nET\nQ\n";
+}
+
 std::vector<PlacedText> placedText(const PageContent& content, int element, const ElementEdit* edit)
 {
     const PageText& text = *content.text;
@@ -1207,8 +1414,8 @@ std::vector<PlacedText> placedText(const PageContent& content, int element, cons
             {
                 if (!item.drawn.code.isEmpty() || item.drawn.substitute)
                 {
-                    result.push_back({ item.drawn.text, segment.matrix.map(QPointF(item.x + (changed ? changed->shift : 0.0), 0)) +
-                                                            (edit ? edit->offset : QPointF()) });
+                    const QPointF origin = segment.matrix.map(QPointF(item.x + (changed ? changed->shift : 0.0), 0));
+                    result.push_back({ item.drawn.text, edit ? edit->matrix().map(origin) : origin });
                 }
             }
         }
@@ -1260,8 +1467,10 @@ TextLine textLineAt(const PageContent& content, const PageEdits& edits, int elem
         result.segments.push_back(place.segment);
         result.size = std::max(result.size, place.size);
         const TextSegment& segment = content.text->segments[size_t(place.segment)];
-        const double height = place.size / std::max(1e-9, std::abs(segment.matrix.determinant()) / place.scale);
-        const QTransform m = segment.matrix * QTransform::fromTranslate(place.start.x() - segment.matrix.dx(), place.start.y() - segment.matrix.dy());
+        const auto edit = edits.find(segment.element);
+        const QTransform linear = edit == edits.end() ? segment.matrix : segment.matrix * edit->second.matrix();
+        const double height = place.size / std::max(1e-9, std::abs(linear.determinant()) / place.scale);
+        const QTransform m = linear * QTransform::fromTranslate(place.start.x() - linear.dx(), place.start.y() - linear.dy());
         result.bounds = result.bounds.united(m.mapRect(QRectF(QPointF(0, -0.25 * height), QPointF(place.length, 0.85 * height))));
         if (&place == &line.front())
         {
@@ -1473,11 +1682,10 @@ bool changeLineText(const PageContent& content, PageEdits& edits, int segment, c
         const double end = changed.shift + laid->length;
         if (end > place.shift + place.length + 0.01)
         {
-            const QRectF room = own.clip.isNull() ? content.pageBox : content.pageBox.intersected(own.clip);
             const auto element = edits.find(own.element);
             const QPointF tip = own.matrix.map(QPointF(end, 0));
-            const QPointF offset = element != edits.end() ? element->second.offset : QPointF();
-            cutOff = cutOff || !room.adjusted(-1, -1, 1, 1).contains(tip) || !content.pageBox.adjusted(-1, -1, 1, 1).contains(tip + offset);
+            const QPointF now = element != edits.end() ? element->second.matrix().map(tip) : tip;
+            cutOff = cutOff || (!own.clip.isNull() && !own.clip.adjusted(-1, -1, 1, 1).contains(tip)) || !content.pageBox.adjusted(-1, -1, 1, 1).contains(now);
         }
         moved += (laid->length - place.length) * place.scale;
         ElementEdit& element = edits[own.element];

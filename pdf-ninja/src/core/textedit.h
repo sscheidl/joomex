@@ -135,6 +135,8 @@ struct SubstituteFont
         QByteArray outline;        ///< path instructions
     };
     QByteArray resource;
+    QByteArray standardName;       ///< not empty: one of the standard fonts every viewer has (new texts), no outlines
+    std::vector<double> standardWidths;   ///< codes 32 to 255
     QString family;
     bool bold = false;
     bool italic = false;
@@ -146,6 +148,10 @@ pdf::PDFObject substituteFontObject(pdf::PDFDocumentBuilder& builder, const Subs
 /// Writes the text object \p element with its edits; \p substitutes collects the substitute fonts of the page.
 QByteArray editedTextObject(const PageContent& content, int element, const ElementEdit& edit,
                             std::vector<SubstituteFont>* substitutes);
+
+/// The instructions that show a new text, broken into lines. Throws pdf::PDFException with a message for the user
+/// when a character has no font.
+QByteArray addedTextObject(const AddedText& text, const QByteArray& prefix, std::vector<SubstituteFont>* fonts);
 
 /// Where every character with a code is, in painting order. To compare an edited page with what was wanted.
 struct PlacedText

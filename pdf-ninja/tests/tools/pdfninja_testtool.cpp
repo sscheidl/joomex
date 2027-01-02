@@ -90,7 +90,7 @@ static QList<TextLine> pageLines(const PageContent& content, const PageEdits& ed
         }
         const auto edit = edits.find(segment.element);
         const TextLine line = textLineAt(content, edits, segment.element,
-                                         segment.matrix.map(QPointF(0, 0)) + (edit == edits.end() ? QPointF() : edit->second.offset));
+                                         edit == edits.end() ? segment.matrix.map(QPointF(0, 0)) : edit->second.matrix().map(segment.matrix.map(QPointF(0, 0))));
         if (!line.segments.empty() && !seen.count(line.segments.front()))
         {
             seen.insert(line.segments.begin(), line.segments.end());
@@ -145,14 +145,14 @@ static bool readJob(const QString& path, ExportJob* job, ExportOptions* options,
         }
         // Edits of the page's objects: [{"element": 3, "dx": 10, "dy": 0, "layer": 0, "delete": false}, ...]
         std::shared_ptr<const EditedPage> edited;
-        if (p.contains("edits") || p.contains("texts"))
+        if (p.contains("edits") || p.contains("texts") || p.contains("add"))
         {
             PageEdits changes;
             for (const QJsonValue& e : p.value("edits").toArray())
             {
                 const QJsonObject o = e.toObject();
                 changes[o.value("element").toInt()] = { o.value("delete").toBool(), QPointF(o.value("dx").toDouble(), o.value("dy").toDouble()),
-                                                        o.value("layer").toInt() };
+                                                        o.value("layer").toInt(), o.value("scale").toDouble(1.0) };
             }
             const auto content = readPageContent(*job->documents[page.source], page.sourcePage);
             // [{"line": 0, "text": "..."}]: a new text for the line that starts at this index of "lines" (command "texts").
@@ -167,10 +167,42 @@ static bool readJob(const QString& path, ExportJob* job, ExportOptions* options,
                 }
                 QTextStream(stderr) << "notice: " << notice << Qt::endl;
             }
-            edited = buildEditedPage(*job->documents[page.source], page.sourcePage, *content, changes, error);
-            if (!edited)
+            if (!changes.empty() || !p.contains("add"))
             {
-                return false;
+                edited = buildEditedPage(*job->documents[page.source], page.sourcePage, *content, changes, error);
+                if (!edited)
+                {
+                    return false;
+                }
+            }
+            // [{"text": "...", "x": .., "y": .., "width": .., "size": .., "family": 0..2, "bold": .., "italic": .., "colour": ..}]
+            for (const QJsonValue& a : p.value("add").toArray())
+            {
+                const QJsonObject o = a.toObject();
+                const AddedText text{ o.value("text").toString(), QTransform::fromTranslate(o.value("x").toDouble(), o.value("y").toDouble()),
+                                      o.value("width").toDouble(), o.value("size").toDouble(12), AddedText::Family(o.value("family").toInt()),
+                                      o.value("bold").toBool(), o.value("italic").toBool(), unsigned(o.value("colour").toInt()) };
+                edited = addTextToPage(*job->documents[page.source], page.sourcePage, *content, edited, text, error);
+                if (!edited)
+                {
+                    return false;
+                }
+            }
+            // Edits after the new texts; their objects follow those of the page.
+            if (p.contains("after"))
+            {
+                PageEdits later = edited->edits;
+                for (const QJsonValue& e : p.value("after").toArray())
+                {
+                    const QJsonObject o = e.toObject();
+                    later[o.value("element").toInt()] = { o.value("delete").toBool(), QPointF(o.value("dx").toDouble(), o.value("dy").toDouble()),
+                                                          o.value("layer").toInt(), o.value("scale").toDouble(1.0) };
+                }
+                edited = changeEdits(*job->documents[page.source], page.sourcePage, *content, edited, later, error);
+                if (!edited)
+                {
+                    return false;
+                }
             }
         }
         edits.push_back(edited);
