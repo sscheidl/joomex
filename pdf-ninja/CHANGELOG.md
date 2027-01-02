@@ -4,6 +4,8 @@
 
 Release candidate for the owner's tests and the review (`docs/CODEX_REVIEW_1_4_0.md`): editing of digital PDFs. The download stays 1.3.1.
 
+* Version 1.4.0-rc.1 in the Windows workflow (owner's approval of 2027-01-02).
+
 **New texts, sizes, layers (Phase 3 of 1.4.0; requested by the owner on 2027-01-02).**
 
 * *Edit → Insert text* (Ctrl+T, or the right mouse button with the *Objects* tool): draw a rectangle or click, type the
